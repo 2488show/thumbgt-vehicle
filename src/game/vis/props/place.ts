@@ -418,7 +418,9 @@ export function place(inp: PlaceInput): Placement {
         push(`signKm${km}` as Kind, upright(s, -(B(s, -1) + 1.0), { dy: -0.02 }));
         count('sign');
       }
-      push('signStage', upright(28, -(B(28, -1) + 1.4), { dy: -0.02 }));
+      // 赛段牌：起点后 28 m 右侧；那里是木屋村时放到村子后面
+      const sStage = villages.length ? villages[0].s1 + 15 : 28;
+      push('signStage', upright(sStage, -(B(sStage, -1) + 1.4), { dy: -0.02 }));
       count('sign');
     }
     let inBend = false;
