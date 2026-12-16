@@ -132,10 +132,17 @@ export const inked = (geometry: THREE.BufferGeometry, material: THREE.Material, 
  * afterwards was most of the time it took to build a course.
  */
 export class Soup {
-  private pos = new Float32Array(9 * 256);
-  private col = new Float32Array(9 * 256);
-  private nor = new Float32Array(9 * 256);
+  private pos: Float32Array<ArrayBuffer>;
+  private col: Float32Array<ArrayBuffer>;
+  private nor: Float32Array<ArrayBuffer>;
   private n = 0;
+
+  /** `triangles`: a first guess at the size, to save regrowing a big soup. */
+  constructor(triangles = 256) {
+    this.pos = new Float32Array(9 * triangles);
+    this.col = new Float32Array(9 * triangles);
+    this.nor = new Float32Array(9 * triangles);
+  }
 
   get triangles(): number {
     return this.n / 9;

@@ -275,24 +275,43 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   const centreIdx: number[] = [];
   for (let i = 0; i < N; i += 2) centreIdx.push(i);
   const nearLists: (Int32Array | undefined)[] = new Array(gnx * gnz);
+  // Centre points bucketed by cell, so each cell's list comes from a few rings of neighbours, not the whole road.
+  const buckets: number[][] = Array.from({ length: gnx * gnz }, () => []);
+  for (const i of centreIdx) buckets[cellOf(X[i], Z[i])].push(i);
   const nearListOf = (cell: number): Int32Array => {
     let list = nearLists[cell];
     if (list) return list;
-    const cx = gx0 + ((cell % gnx) + 0.5) * G;
-    const cz = gz0 + (Math.floor(cell / gnx) + 0.5) * G;
+    const cix = cell % gnx;
+    const ciz = Math.floor(cell / gnx);
+    const cx = gx0 + (cix + 0.5) * G;
+    const cz = gz0 + (ciz + 0.5) * G;
+    // Grow rings of cells until no unseen cell can hold a point within (nearest + cell diagonal).
+    const cand: number[] = [];
     let m = 1e12;
-    const d2s = new Float64Array(centreIdx.length);
-    for (let k = 0; k < centreIdx.length; k++) {
-      const i = centreIdx[k];
-      const dx = X[i] - cx;
-      const dz = Z[i] - cz;
-      const d2 = dx * dx + dz * dz;
-      d2s[k] = d2;
-      if (d2 < m) m = d2;
+    for (let r = 0; r < Math.max(gnx, gnz); r++) {
+      if (m < 1e12 && (r - 0.5) * G > Math.sqrt(m) + 2 * halfDiag) break;
+      for (let iz = ciz - r; iz <= ciz + r; iz++) {
+        if (iz < 0 || iz >= gnz) continue;
+        for (let ix = cix - r; ix <= cix + r; ix++) {
+          if (ix < 0 || ix >= gnx) continue;
+          if (r > 0 && Math.abs(ix - cix) !== r && Math.abs(iz - ciz) !== r) continue;
+          for (const i of buckets[iz * gnx + ix]) {
+            cand.push(i);
+            const dx = X[i] - cx;
+            const dz = Z[i] - cz;
+            const d2 = dx * dx + dz * dz;
+            if (d2 < m) m = d2;
+          }
+        }
+      }
     }
     const lim = (Math.sqrt(m) + 2 * halfDiag + 0.01) ** 2;
     const keep: number[] = [];
-    for (let k = 0; k < centreIdx.length; k++) if (d2s[k] <= lim) keep.push(centreIdx[k]);
+    for (const i of cand) {
+      const dx = X[i] - cx;
+      const dz = Z[i] - cz;
+      if (dx * dx + dz * dz <= lim) keep.push(i);
+    }
     list = Int32Array.from(keep);
     nearLists[cell] = list;
     return list;
@@ -364,7 +383,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   };
 
   /* ── road, paint, verges, barriers ── */
-  const soup = new Soup();
+  const soup = new Soup(N * 48);
   const cAsphalt = lin(PAL.asphalt);
   const cAsphaltDark = lin(PAL.asphaltDark);
   const cPaint = lin(PAL.paint);
@@ -642,7 +661,8 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   {
     const b = track.bounds;
     const pad = 420;
-    const cell = 9;
+    // [戊] 12 m cells (was 9): the terrain is mostly far hills, and this mesh was a third of the build time.
+    const cell = 12;
     const x0 = b.min.x - pad;
     const z0 = b.min.z - pad;
     const nx = Math.ceil((b.max.x - b.min.x + 2 * pad) / cell);
@@ -843,8 +863,11 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     for (let n = 0; n < 1500 && pines.length + broads.length < 1150; n++) {
       const x = b.min.x - 200 + rand() * (b.max.x - b.min.x + 400);
       const z = b.min.z - 200 + rand() * (b.max.z - b.min.z + 400);
-      const near = nearestCentre(x, z);
-      if (near.d < Math.max(BL[near.i], BR[near.i]) + shelf + 4) continue;
+      // (The rough distance is good to a few tens of metres: only near the road is the exact search needed.)
+      if (roughDist(x, z) < 90) {
+        const near = nearestCentre(x, z);
+        if (near.d < Math.max(BL[near.i], BR[near.i]) + shelf + 4) continue;
+      }
       if (noise2(x / 60, z / 60) < -0.25) continue;
       place(x, z, rand(), 0.9 + rand() * 1.1);
     }
