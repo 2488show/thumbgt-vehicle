@@ -165,6 +165,7 @@ export const buildTune = (spec: CarSpec): CarTune => {
   for (let g = 2; g <= n; g++) downRpm[g] = (0.84 * upRpm[g - 1] * ratios[g - 1]) / ratios[g - 2];
 
   const massRef = spec.mass + spec.fuel;
+  const travel = spec.susp as { maxDroop?: number; maxTravel?: number; bumpStopTravel?: number };
   // First gear is for getting away. Where it can push harder than the driven tyres can hold (every rear-drive car
   // here), a driver takes hairpins in second: the automatic box does the same and only drops to first near walking pace.
   const drivenShare = spec.frontDrive >= 1 ? spec.frontWeight : spec.frontDrive <= 0 ? 1 - spec.frontWeight : 1;
@@ -226,10 +227,11 @@ export const buildTune = (spec: CarSpec): CarTune => {
       reboundR: spec.susp.reboundR,
       arbF: spec.susp.arbF,
       arbR: spec.susp.arbR,
-      bumpStopTravel: 0.085,
+      // Travel limits: the long-travel rally suspension (工作包戊) may give its own in spec.susp; else the old ones.
+      bumpStopTravel: travel.bumpStopTravel ?? 0.085,
       bumpStopK: 500_000,
-      maxDroop: 0.11,
-      maxTravel: 0.16,
+      maxDroop: travel.maxDroop ?? 0.11,
+      maxTravel: travel.maxTravel ?? 0.16,
       frontShare: spec.frontWeight,
       bottomingClearance: 0.012,
       plankK: 400_000,

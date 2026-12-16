@@ -28,10 +28,10 @@ const log = (s: string): void => console.log(s);
 
 type RawPoint = [number, number, number] | [number, number, number, { width?: number; barrierL?: number; barrierR?: number }];
 
-/** Two 2.4 km straights joined by 200 m radius semicircles, 150 m of asphalt across so there is room to slide. */
+/** Two 2.4 km straights joined by 200 m radius semicircles, 380 m of asphalt across so there is room to slide and to straighten up again (the barrier is 230 m out). */
 const padPoints = (): RawPoint[] => {
   const pts: RawPoint[] = [];
-  const o = { barrierL: 110, barrierR: 110 };
+  const o = { barrierL: 230, barrierR: 230 };
   for (let z = 0; z <= 2300; z += 500) pts.push([0, 0, z, o]);
   for (let k = 1; k <= 5; k++) {
     const th = (Math.PI * k) / 6;
@@ -52,7 +52,7 @@ export const PAD_DEF: TrackDefinition = {
   grandPrixName: 'Test',
   country: 'XX',
   location: 'Nowhere',
-  defaultWidth: 150,
+  defaultWidth: 380,
   controlPoints: buildControlPoints(padPoints()),
   sectorEndCps: [8, 16],
   pitLane: { entryCp: 22, exitCp: 1, side: 1 },
@@ -477,7 +477,8 @@ const pilotRun = (spec: CarSpec, assists: Assists, v0Kmh: number, thumb: (tt: nu
     inp.steer = x;
     stepAll(s);
     const b = rearSlip(car, t);
-    const tgt = Math.sign(x) * Math.pow(Math.abs(x), 1.4) * max;
+    // (What the feel model asks for this thumb position, for this car: see feelSteer.)
+    const tgt = Math.sign(x) * Math.pow(Math.abs(x), 1.4) * max * (spec.slide ?? 1);
     if (x !== 0) {
       if (reach < 0 && Math.abs(tgt) > 0.05 && b * Math.sign(tgt) > Math.abs(tgt) * 0.8) reach = tt;
       peak = Math.max(peak, b * Math.sign(tgt || 1));
@@ -510,8 +511,7 @@ const pilotRun = (spec: CarSpec, assists: Assists, v0Kmh: number, thumb: (tt: nu
 };
 
 if (args.includes('pilot')) {
-  const yaArg = args.find((a) => a.startsWith('ya='))?.slice(3);
-  const P = { ...CONTROL_PRESETS.thumb, ...(yaArg ? { yawAssist: Number(yaArg) } : {}) };
+  const P = CONTROL_PRESETS.thumb;
   const only = args.find((a) => a.startsWith('car='))?.slice(4);
   const specs = CAR_SPECS.filter((c) => !only || c.id === only);
   log('=== DRIFT PILOT: thumb 0.8 left for 3 s, then released ===');
@@ -520,8 +520,6 @@ if (args.includes('pilot')) {
   for (const spec of specs) pilotRun(spec, P, 90, (tt) => (tt < 1.5 ? 0.8 : tt < 3 ? -0.8 : 0), 6, 'switch');
   log('=== DRIFT PILOT: small input 0.25 (steering, no slide) ===');
   for (const spec of specs) pilotRun(spec, P, 90, (tt) => (tt < 3 ? 0.25 : 0), 5, 'steer');
-  log('=== SPEED LOST IN THE SLIDE: with no compensation / with ===');
-  for (const spec of specs) for (const c of [0, P.slideComp ?? 0.5]) pilotRun(spec, { ...P, slideComp: c }, 110, (tt) => (tt < 3 ? 0.8 : 0), 4, `comp ${c}`);
 }
 
 /* ───────────────────────── how tight does it turn for how much thumb ───────────────────────── */
