@@ -7,6 +7,12 @@
 import { CONTROL_PRESETS } from '../core/controls';
 import { ARC, PILOT } from '../physics/CarSim';
 import { FEEL_PRESETS, type FeelPreset } from '../physics/feelPresets';
+import { COURSES } from '../core/courses';
+import type { TrackDefinition } from '../core/types';
+
+/** [界声] Courses offered in the garage: the rally stages. Flat circuits and the test mountain road are hidden. */
+export const inGarage = (c: TrackDefinition): boolean => !c.flat && c.id !== 'brands-touge';
+export const GARAGE_COURSES: TrackDefinition[] = COURSES.filter(inGarage);
 
 export interface Settings {
   /** 赛段（一条赛段计时、奖牌、影子车）或无限公路（不停地开，记里程）。 */
@@ -49,6 +55,8 @@ export interface Settings {
   control: TouchScheme;
   /** [界] Control schemes whose first-race tip has been shown. */
   taught: TouchScheme[];
+  /** [界声] The first-race tip on the stored drift charge (漂移攒能量 · 开进加速带自动放) has been shown. */
+  taughtBoost: boolean;
 }
 
 /** [界] The two touch schemes (see Controls.ts). */
@@ -62,7 +70,7 @@ export const SCHEME_TIP: Record<TouchScheme, string> = {
 
 const KEY = 'thumb-gt.v6';
 
-export const defaultSettings = (): Settings => ({ mode: 'stage', endlessBestKm: {}, endlessBestDrift: {}, carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: 'grippy', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'chase', control: 'swipe', taught: [] });
+export const defaultSettings = (): Settings => ({ mode: 'stage', endlessBestKm: {}, endlessBestDrift: {}, carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: 'grippy', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'chase', control: 'swipe', taught: [], taughtBoost: false });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();
@@ -78,6 +86,10 @@ export const loadSettings = (): Settings => {
   // [界] Saves from before the two touch schemes: dragging, and its tip already seen if the old help was.
   if (s.control !== 'swipe' && s.control !== 'tap') s.control = 'swipe';
   if (!Array.isArray(s.taught)) s.taught = s.seenHelp ? ['swipe'] : [];
+  if (typeof s.taughtBoost !== 'boolean') s.taughtBoost = false;
+  // [界声] The garage lists rally stages only: a save pointing at a hidden course (flat circuits, the test mountain
+  // road) starts on 秋林砂石 instead. (The courses stay in the code for the regression tests.)
+  if (!GARAGE_COURSES.some((c) => c.id === s.trackId)) s.trackId = 'rally-test';
   live = s;
   return s;
 };

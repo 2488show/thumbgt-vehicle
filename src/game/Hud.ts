@@ -13,6 +13,7 @@ import { upcoming, type Pacenote } from '../race/Pacenotes';
 import { MEDAL_NAME, type StageTargets } from '../race/targets';
 import type { ControlsView } from './Controls';
 import { HAPTIC, buzz, type Buzz } from './haptic';
+import { events } from '../core/events';
 
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, x));
 
@@ -34,6 +35,11 @@ const thumbFor = (share: number, full: number): number => {
 
 /** The car's full slide angle (rad), the way the feel model works it out. */
 const fullAngle = (car: CarState): number => Math.max(ARC.steerAngle + 0.05, (CONTROL_PRESETS.thumb.driftMax ?? 0.7) * (specOf(car.specId).slide ?? 1));
+
+/** [界声] engine.driftCharge (0..1 of a full charge) in cells: one full slide fills one cell. */
+const CELL_PER_CHARGE = 1;
+/** [界声] First race with the stored charge: how it works. */
+const BOOST_TIP = '漂移攒能量（最多 3 格）· 开进加速带自动放';
 
 export const HUD_CSS = /* css */ `
 .hud{position:absolute;inset:0;pointer-events:none;color:var(--ink);font-family:var(--zh);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden}
@@ -139,6 +145,67 @@ export const HUD_CSS = /* css */ `
 .hud.land .padtip{bottom:calc(128px + env(safe-area-inset-bottom))}.hud.land .padtip.l{left:calc(30px + env(safe-area-inset-left))}.hud.land .padtip.r{right:calc(30px + env(safe-area-inset-right))}
 .hud .padtip.on{opacity:1;animation:pbob 1s ease-in-out infinite alternate}
 @keyframes pbob{to{transform:translateY(-4px)}}
+/* [界声] 攒能槽：三格，漂移时往下一格里“灌”（青色斜纹流动），存满发光；竖屏在速度表上方，横屏在速度表右边，车内视角在底部中间 */
+.hud .bst{position:absolute;left:50%;bottom:calc(var(--gh,110px) + 2px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:5px;opacity:0;transition:opacity .25s}
+.hud .bst.on{opacity:1}
+.hud .bst .k{position:absolute;right:100%;top:50%;margin-right:9px;font:900 11.5px/1 var(--zh);background:var(--ink);color:var(--paper);padding:3px 7px 3px 6px;transform:translateY(-50%) skewX(-14deg);white-space:nowrap;box-shadow:2px 2px 0 rgba(26,20,32,.35);transition:opacity .2s}
+.hud .bst.ahead .k{opacity:0}
+.hud .bst .k>span{display:inline-block;transform:skewX(14deg)}
+.hud .bst .c{position:relative;width:40px;height:15px;background:rgba(244,236,216,.9);border:2.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);transform:skewX(-20deg);overflow:hidden}
+.hud .bst .c i{position:absolute;top:0;bottom:0;left:0;width:0}
+.hud .bst .c .f{background:linear-gradient(180deg,#fff1b8 0,var(--sun) 40%,#ff9a2e 100%)}
+.hud .bst .c .p{background:repeating-linear-gradient(-60deg,#2bd3b3 0 4px,#8ff5e2 4px 8px);background-size:18px 100%;animation:bpour .45s linear infinite;box-shadow:inset -2px 0 0 #fff}
+@keyframes bpour{to{background-position:18px 0}}
+.hud .bst .c.pop{animation:bcell .35s ease-out}
+@keyframes bcell{0%{transform:skewX(-20deg) scale(1.35);background:#fff}100%{transform:skewX(-20deg) scale(1)}}
+.hud .bst.full .c{border-color:#1a1420;animation:bglow .8s ease-in-out infinite alternate}
+@keyframes bglow{0%{box-shadow:2px 2px 0 var(--ink),0 0 4px 1px rgba(255,198,90,.6)}100%{box-shadow:2px 2px 0 var(--ink),0 0 12px 5px rgba(255,170,60,.95)}}
+.hud .bst.full .k{background:var(--hot);color:#fff}
+.hud .bst.fire .c{animation:bfire .5s ease-out}
+@keyframes bfire{0%{background:#fff;transform:skewX(-20deg) translateY(-3px) scale(1.2)}100%{transform:skewX(-20deg)}}
+.hud .bst.teach{animation:bteach .7s ease-in-out infinite alternate}
+@keyframes bteach{to{filter:drop-shadow(0 0 6px #fff)}}
+.hud .bst .ah{position:absolute;right:100%;margin-right:9px;top:50%;transform:translateY(-50%) skewX(-10deg);background:var(--teal);color:#fff;border:2px solid var(--ink);box-shadow:2px 2px 0 var(--ink);font:900 11px/1 var(--zh);padding:3px 7px;white-space:nowrap;opacity:0;transition:opacity .2s}
+.hud .bst .ah.on{opacity:1}
+.hud .bst .ah.near{animation:bnear .3s steps(2) infinite}
+@keyframes bnear{50%{background:var(--sun);color:var(--ink)}}
+.hud.port .auto{bottom:calc(var(--gh,110px) + 30px + env(safe-area-inset-bottom))}
+.hud.land .bst{left:calc(50% + var(--gw,240px) / 2 + 16px);bottom:calc(16px + env(safe-area-inset-bottom));transform:none}
+.hud.land .bst .k{right:auto;left:-4px;top:auto;bottom:100%;margin:0 0 7px;transform:skewX(-14deg)}
+.hud.land .bst .ah{right:auto;left:48px;top:auto;bottom:100%;margin:0 0 7px;transform:skewX(-10deg)}
+.hud.land .bst.ahead .k{opacity:1}
+.hud.cock .bst,.hud.cock.land .bst{left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%)}
+.hud.cock.tap.port .bst{bottom:calc(122px + env(safe-area-inset-bottom))}
+.hud.cock .bst .k,.hud.cock.land .bst .k{left:auto;right:100%;top:50%;bottom:auto;margin:0 9px 0 0;transform:translateY(-50%) skewX(-14deg)}
+.hud.cock .bst .ah,.hud.cock.land .bst .ah{left:50%;right:auto;top:auto;bottom:100%;margin:0 0 8px;transform:translateX(-50%) skewX(-10deg)}
+.hud.cock .bst.ahead .k{opacity:1}
+/* [界声] 放能大字（集中线背景）和落地弹字 */
+.hud .bz{position:absolute;left:50%;top:31%;transform:translate(-50%,-50%);pointer-events:none;opacity:0;white-space:nowrap;text-align:center;z-index:1}
+.hud .bz::before{content:'';position:absolute;left:50%;top:50%;width:440px;height:300px;margin:-150px 0 0 -220px;background:repeating-conic-gradient(from 3deg,rgba(255,255,255,0) 0 6deg,rgba(255,244,214,.75) 6deg 8deg);-webkit-mask:radial-gradient(closest-side,transparent 30%,#000 52%,transparent 100%);mask:radial-gradient(closest-side,transparent 30%,#000 52%,transparent 100%);z-index:-1}
+.hud .bz b{display:block;font:900 48px/1.05 var(--zh);color:var(--sun);-webkit-text-stroke:4px var(--ink);paint-order:stroke fill;text-shadow:5px 5px 0 var(--ink);transform:skewX(-10deg)}
+.hud .bz small{display:inline-block;margin-top:6px;font:900 13px/1 var(--zh);background:var(--ink);color:var(--sun);padding:3px 10px;transform:skewX(-10deg)}
+.hud .bz.l2 b{color:#ff8a3d;font-size:46px}
+.hud .bz.l3 b{color:#fff;font-size:44px;text-shadow:5px 5px 0 var(--hot),9px 9px 0 var(--ink)}
+.hud .bz.l3 small{background:var(--hot);color:#fff}
+.hud .bz.go{animation:bzPop 1.15s cubic-bezier(.2,1.5,.4,1) both}
+.hud .bz.l3.go{animation:bzPop 1.4s cubic-bezier(.2,1.5,.4,1) both,bzShake .09s linear 3 .12s}
+@keyframes bzPop{0%{opacity:0;transform:translate(-50%,-50%) scale(2.4) rotate(-6deg)}14%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(-3deg)}78%{opacity:1;transform:translate(-50%,-50%) scale(1.04) rotate(-3deg)}100%{opacity:0;transform:translate(-50%,-62%) scale(1.1) rotate(-3deg)}}
+@keyframes bzShake{50%{margin-left:4px}}
+.hud .ld{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);pointer-events:none;opacity:0;white-space:nowrap;text-align:center}
+.hud .ld b{display:block;font:900 34px/1.05 var(--zh);color:var(--paper);-webkit-text-stroke:3px var(--ink);paint-order:stroke fill;text-shadow:4px 4px 0 var(--ink);transform:skewX(-10deg)}
+.hud .ld small{display:inline-block;margin-top:4px;font:900 12.5px/1 var(--zh);background:var(--ink);color:var(--paper);padding:3px 9px;transform:skewX(-10deg)}
+.hud .ld small .num{font-size:15px}
+.hud .ld.perfect b{color:#2bd3b3;font-size:40px}
+.hud .ld.perfect small{background:#2bd3b3;color:var(--ink);border:2px solid var(--ink)}
+.hud .ld.rough b{color:#ff7a5c}
+.hud .ld.go{animation:ldPop 1.05s cubic-bezier(.2,1.6,.4,1) both}
+.hud .ld.rough.go{animation:ldDrop .95s cubic-bezier(.3,1.4,.5,1) both}
+@keyframes ldPop{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}16%{opacity:1;transform:translate(-50%,-50%) scale(1.08)}28%{transform:translate(-50%,-50%) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-58%)}}
+@keyframes ldDrop{0%{opacity:0;transform:translate(-50%,-120%)}18%{opacity:1;transform:translate(-50%,-40%) scaleY(.82)}30%{transform:translate(-50%,-50%) scaleY(1)}80%{opacity:1}100%{opacity:0}}
+.hud.land .bz{top:28%}.hud.land .ld{top:42%}.hud.land .bz b{font-size:44px}
+.hud .rush{position:absolute;inset:0;opacity:0;pointer-events:none;background:radial-gradient(ellipse at 50% 60%,transparent 48%,rgba(255,198,90,.28) 78%,rgba(255,150,50,.55) 100%),repeating-conic-gradient(from 0deg at 50% 60%,rgba(255,255,255,0) 0 5deg,rgba(255,248,225,.5) 5deg 6deg);-webkit-mask:radial-gradient(ellipse at 50% 60%,transparent 52%,#000 90%);mask:radial-gradient(ellipse at 50% 60%,transparent 52%,#000 90%)}
+.hud .rush.go{animation:rush var(--t,.8s) ease-out both}
+@keyframes rush{0%{opacity:0;transform:scale(1.08)}12%{opacity:1}100%{opacity:0;transform:scale(1)}}
 
 `;
 
@@ -244,6 +311,24 @@ export class Hud {
   private autoHold = 0;
   private readonly padTips: HTMLElement[];
   private padTipTimer = 0;
+  // [界声] Stored drift charge (three cells), the boost strip ahead, the release and landing call-outs.
+  private readonly bst: HTMLElement;
+  private readonly bstKey: HTMLElement;
+  private readonly cells: { c: HTMLElement; f: HTMLElement; p: HTMLElement }[] = [];
+  private readonly ahead: HTMLElement;
+  private readonly bz: HTMLElement;
+  private readonly ld: HTMLElement;
+  private readonly rush: HTMLElement;
+  /** Shown level (cells): follows the store, drains visibly after a release. */
+  private store = 0;
+  private storeKey = '';
+  private aheadKey = '';
+  private bstOn = false;
+  /** Seconds since the last release / landing call-out (the game's own push words are held back meanwhile). */
+  private sinceCall = 9;
+  /** The player's car id (events are for every car). */
+  private me = -1;
+  private teachBoost = 0;
 
   constructor(parent: HTMLElement) {
     this.root = el('div', 'hud', parent);
@@ -308,12 +393,35 @@ export class Hud {
     this.hint = el('div', 'hint', this.root);
     this.autoEl = el('div', 'auto', this.root);
     this.padTips = [el('div', 'padtip l', this.root, '按住 · 向左甩'), el('div', 'padtip r', this.root, '向右甩 · 按住')];
+    this.bst = el('div', 'bst', this.root);
+    this.bstKey = el('div', 'k', this.bst, '<span>能量</span>');
+    for (let i = 0; i < 3; i++) {
+      const c = el('div', 'c', this.bst);
+      this.cells.push({ c, f: el('i', 'f', c), p: el('i', 'p', c) });
+    }
+    this.ahead = el('div', 'ah', this.bst);
+    this.bz = el('div', 'bz', this.root);
+    this.ld = el('div', 'ld', this.root);
+    this.rush = el('div', 'rush', this.root);
     this.edge = el('div', 'edge', this.root);
     HAPTIC.onFlash = (kind, k) => this.flash(kind, k);
+    // [界声] The Hud lives as long as the game: one subscription each, filtered to the player's car.
+    this.offs.push(
+      events.on('car:boost-zone', ({ carId, charge }) => {
+        if (carId === this.me) this.boostZone(charge);
+      }),
+      events.on('car:landing', ({ carId, airtime, quality, boost }) => {
+        if (carId === this.me) this.landing(airtime, quality, boost);
+      }),
+    );
     this.layout();
   }
 
+  private offs: (() => void)[] = [];
+
   dispose(): void {
+    for (const off of this.offs) off();
+    this.offs = [];
     this.root.remove();
   }
 
@@ -362,6 +470,18 @@ export class Hud {
     this.autoEl.classList.remove('on');
     this.padTipTimer = 0;
     for (const t of this.padTips) t.classList.remove('on');
+    this.me = -1;
+    this.store = 0;
+    this.storeKey = '';
+    this.aheadKey = '';
+    this.bstOn = false;
+    this.sinceCall = 9;
+    this.teachBoost = 0;
+    this.bst.className = 'bst';
+    this.ahead.className = 'ah';
+    this.bz.className = 'bz';
+    this.ld.className = 'ld';
+    this.rush.className = 'rush';
     this.teach(touchScheme());
   }
 
@@ -387,6 +507,7 @@ export class Hud {
     this.gaugeW = this.portrait ? Math.min(tap ? 220 : 240, Math.round(w * (tap ? 0.5 : 0.56))) : Math.min(300, Math.round(Math.min(w * 0.3, h * 0.62)));
     this.gaugeH = Math.round(this.gaugeW * 0.5);
     this.root.style.setProperty('--gh', `${this.gaugeH + 8}px`);
+    this.root.style.setProperty('--gw', `${this.gaugeW}px`);
     this.gauge.width = Math.round(this.gaugeW * this.dpr);
     this.gauge.height = Math.round(this.gaugeH * this.dpr);
     this.gauge.style.width = `${this.gaugeW}px`;
@@ -562,6 +683,9 @@ export class Hud {
   }
 
   say(text: string, seconds = 2.2): void {
+    // [界声] The game names the push as it fires (完美!! / 漂亮! / 不错); a boost strip or a landing push already has
+    // its own call-out, so the word would be a second one on top.
+    if (this.sinceCall < 1 && (text === '完美!!' || text === '漂亮!' || text === '不错')) return;
     this.note.textContent = text;
     this.note.classList.add('on');
     this.noteTimer = seconds;
@@ -724,6 +848,8 @@ export class Hud {
     z[1] = thumbFor(ARC.sweetLo, this.full);
     z[2] = thumbFor(ARC.sweetHi, this.full);
     this.drawAuto(car, dt);
+    this.me = world.playerCarId;
+    this.drawBoost(world, car, dt);
     this.drawGauge(car);
     if (this.frame % 2 === 0) this.drawMap(world, car);
     if (this.showChassis && this.frame % 2 === 1) this.drawChassis(car);
@@ -812,6 +938,125 @@ export class Hud {
     g.lineWidth = 2.5;
     g.strokeStyle = '#14101e';
     g.stroke();
+  }
+
+  /**
+   * [界声] The three cells of stored drift charge (engine.boostStore, 0..3, from the physics; nothing is shown when the
+   * field is missing). The charge of the slide in progress (engine.driftCharge, 0..1 = one cell) pours into the next
+   * cell as moving teal stripes; a cell that fills pops; all three full glow. With charge stored and a boost strip
+   * within 120 m ahead, a tag says how far.
+   */
+  private drawBoost(world: World, car: CarState, dt: number): void {
+    this.sinceCall += dt;
+    const eng = car.engine as CarState['engine'] & { boostStore?: number };
+    const has = typeof eng.boostStore === 'number';
+    const race = world.race.phase;
+    const on = has && race !== 'formation';
+    if (on !== this.bstOn) {
+      this.bstOn = on;
+      this.bst.classList.toggle('on', on);
+    }
+    if (!has) return;
+    const want = clamp(eng.boostStore ?? 0, 0, 3);
+    // Up: quickly (a few frames); down: drains at 6 cells/s so a release is seen emptying.
+    if (want > this.store) this.store = Math.min(want, this.store + Math.max(0.02, (want - this.store) * Math.min(1, dt * 14)));
+    else this.store = Math.max(want, this.store - dt * 6);
+    const pour = Math.min(3 - this.store, clamp(eng.driftCharge ?? 0, 0, 1) * CELL_PER_CHARGE);
+    const key = `${Math.round(this.store * 60)}|${Math.round(pour * 60)}`;
+    if (key !== this.storeKey) {
+      const was = this.storeKey ? Number(this.storeKey.split('|')[0]) / 60 : 0;
+      this.storeKey = key;
+      for (let i = 0; i < 3; i++) {
+        const { c, f, p } = this.cells[i];
+        const fill = clamp(this.store - i, 0, 1);
+        const wet = clamp(this.store + pour - i, 0, 1) - fill;
+        f.style.width = `${(fill * 100).toFixed(1)}%`;
+        p.style.left = `${(fill * 100).toFixed(1)}%`;
+        p.style.width = `${(wet * 100).toFixed(1)}%`;
+        // A cell just filled up.
+        if (was < i + 0.97 && this.store >= i + 0.97 && want >= this.store - 0.01) {
+          c.classList.remove('pop');
+          void c.offsetWidth;
+          c.classList.add('pop');
+        }
+      }
+      const full = this.store >= 2.97;
+      if (full !== this.bst.classList.contains('full')) {
+        this.bst.classList.toggle('full', full);
+        (this.bstKey.firstElementChild as HTMLElement).textContent = full ? '满能!' : '能量';
+      }
+    }
+    // The first time the cells are seen: one line on how they work (after the control tip, if that is still up).
+    const s = this.settings;
+    if (s && !s.taughtBoost && race === 'racing' && this.hintTimer <= 0) {
+      s.taughtBoost = true;
+      saveSettings(s);
+      this.tip(BOOST_TIP, 7);
+      this.teachBoost = 7;
+      this.bst.classList.add('teach');
+    }
+    if (this.teachBoost > 0 && (this.teachBoost -= dt) <= 0) this.bst.classList.remove('teach');
+    // The next boost strip ahead, when there is something to let go on it.
+    let txt = '';
+    let near = false;
+    const zones = world.track.boostZones;
+    if (want > 0.05 && zones && zones.length && this.frame % 3 === 0) {
+      const L = world.track.length;
+      const s0 = car.track.s;
+      let best = Infinity;
+      for (const z of zones) {
+        const d = (((z.s0 - s0) % L) + L) % L;
+        if (d < best) best = d;
+      }
+      if (best < 120) {
+        txt = `前方加速带 ${Math.max(1, Math.round(best / 5) * 5)} m`;
+        near = best < 35;
+      }
+    } else if (this.frame % 3 !== 0) return;
+    const ak = `${txt}|${near}`;
+    if (ak !== this.aheadKey) {
+      this.aheadKey = ak;
+      if (txt) this.ahead.textContent = txt;
+      this.ahead.classList.toggle('on', !!txt);
+      this.ahead.classList.toggle('near', near);
+      this.bst.classList.toggle('ahead', !!txt);
+    }
+  }
+
+  /** [界声] The stored charge went off on a boost strip: big words by how many cells, the cells empty, the edges rush. */
+  boostZone(charge: number): void {
+    if (!(charge > 0.05)) return;
+    const n = charge >= 2.9 ? 3 : charge >= 1.9 ? 2 : 1;
+    const word = n === 3 ? '三倍加速!!!' : n === 2 ? '双倍加速!!' : '加速!';
+    this.sinceCall = 0;
+    this.bz.className = 'bz';
+    this.bz.innerHTML = `<b>${word}</b><small>能量 ×${charge >= 2.9 ? 3 : charge.toFixed(1).replace(/\.0$/, '')} 释放</small>`;
+    void this.bz.offsetWidth;
+    this.bz.className = `bz l${n} go`;
+    this.bst.classList.remove('fire');
+    void this.bst.offsetWidth;
+    this.bst.classList.add('fire');
+    buzz(n === 3 ? 'perfect' : 'boost', n / 3);
+    if (HAPTIC.flash) {
+      const r = this.rush;
+      r.classList.remove('go');
+      r.style.setProperty('--t', `${(0.55 + 0.3 * n).toFixed(2)}s`);
+      void r.offsetWidth;
+      r.classList.add('go');
+    }
+  }
+
+  /** [界声] Back on the ground after a jump: how it went, and for how long the car flew. Little hops say nothing. */
+  landing(airtime: number, quality: 'perfect' | 'ok' | 'rough', boost: boolean): void {
+    if (airtime < (quality === 'ok' ? 0.35 : 0.2)) return;
+    const word = quality === 'perfect' ? '完美落地!' : quality === 'rough' ? '重重落地' : '落地';
+    this.sinceCall = 0;
+    this.ld.className = 'ld';
+    this.ld.innerHTML = `<b>${word}</b><small>腾空 <span class="num">${airtime.toFixed(1)}</span> s${quality === 'perfect' && boost ? ' · 加速' : ''}</small>`;
+    void this.ld.offsetWidth;
+    this.ld.className = `ld ${quality} go`;
+    if (quality === 'perfect') buzz('perfect');
+    else if (quality === 'rough') buzz('wall', clamp(airtime / 1.2, 0.3, 1));
   }
 
   /**

@@ -3,7 +3,7 @@
  * sheet with the feel sliders. Plain DOM over the 3D view; the car being chosen stands on the start line behind it.
  */
 import { CAR_SPECS, peakPower, specOf, type CarSpec } from '../core/cars';
-import { LEVELS, SCHEME_NAME, TUNABLES, baseValues, choosePreset, resetTuning, setTunable, type Settings, type TouchScheme, type Tunable } from './settings';
+import { GARAGE_COURSES, LEVELS, SCHEME_NAME, TUNABLES, baseValues, choosePreset, resetTuning, setTunable, type Settings, type TouchScheme, type Tunable } from './settings';
 import { COURSES } from '../core/courses';
 import { FEEL_PRESETS } from '../physics/feelPresets';
 import { buzz, canVibrate } from './haptic';
@@ -48,6 +48,8 @@ export const MENU_CSS = /* css */ `
 .menu .opt{display:flex;gap:5px}
 .menu .opt.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
 .menu .opt.g3 button{padding:5px 1px}
+.menu .opt.gt{display:grid;grid-template-columns:repeat(var(--n,3),minmax(0,1fr));gap:5px}
+.menu .opt.gt button{padding:6px 1px;font-size:12px;overflow:hidden;text-overflow:ellipsis}
 .menu .pair{grid-column:1/3;display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:6px 8px;align-items:center}
 .menu .pb{grid-column:1/3;display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;font-weight:800;background:var(--ink);color:var(--paper);padding:4px 8px}
 .menu .pb .num{font:italic 900 16px var(--num);color:var(--sun);white-space:nowrap}
@@ -120,7 +122,7 @@ export const MENU_CSS = /* css */ `
 .menu.land .sheet{justify-content:flex-start;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:0 6px 6px 0;scrollbar-width:thin}
 .menu.land .sheet>:first-child{margin-top:auto}
 .menu.land .go{position:sticky;bottom:0;z-index:1}
-@media (max-height:520px) and (orientation:landscape){.menu .opt.g3{grid-template-columns:repeat(4,minmax(0,1fr))}.menu .opt.g3 button{padding:4px 1px;font-size:11px}.menu .feelhint{font-size:10px}.menu .title h1{font-size:32px}.menu .car .tag,.menu .how{display:none}.menu .stats{grid-template-columns:auto 1fr auto auto 1fr auto;gap:2px 6px;font-size:10.5px}.menu .stats .v{font-size:11.5px}.menu .car{padding:6px 10px 7px}.menu .car .name b{font-size:19px}.menu .car .nav{width:34px;height:34px}.menu .car .badges{margin:5px 0}.menu .opts{padding:6px 8px;gap:4px 8px;font-size:11.5px}.menu .opt button{padding:4px 2px;font-size:11.5px}.menu.land .sheet{top:calc(6px + env(safe-area-inset-top));gap:6px;width:min(400px,50vw)}.menu .go{font-size:19px;padding:5px 0 6px}.menu .gear{right:auto;left:calc(14px + env(safe-area-inset-left));top:auto;bottom:calc(12px + env(safe-area-inset-bottom))}}
+@media (max-height:520px) and (orientation:landscape){.menu .opt.g3{grid-template-columns:repeat(4,minmax(0,1fr))}.menu .opt.g3 button,.menu .opt.gt button{padding:4px 1px;font-size:11px}.menu .feelhint{font-size:10px}.menu .title h1{font-size:32px}.menu .car .tag,.menu .how{display:none}.menu .stats{grid-template-columns:auto 1fr auto auto 1fr auto;gap:2px 6px;font-size:10.5px}.menu .stats .v{font-size:11.5px}.menu .car{padding:6px 10px 7px}.menu .car .name b{font-size:19px}.menu .car .nav{width:34px;height:34px}.menu .car .badges{margin:5px 0}.menu .opts{padding:6px 8px;gap:4px 8px;font-size:11.5px}.menu .opt button{padding:4px 2px;font-size:11.5px}.menu.land .sheet{top:calc(6px + env(safe-area-inset-top));gap:6px;width:min(400px,50vw)}.menu .go{font-size:19px;padding:5px 0 6px}.menu .gear{right:auto;left:calc(14px + env(safe-area-inset-left));top:auto;bottom:calc(12px + env(safe-area-inset-bottom))}}
 @media (orientation:portrait){.menu .title h1{font-size:36px}.menu .title p{font-size:11px}.menu .how small{display:none}.menu .opts{gap:5px 8px}}
 @media (max-height:720px) and (orientation:portrait){.menu .car .tag{min-height:0}.menu .how{display:none}}
 `;
@@ -265,14 +267,17 @@ export class Menu {
       });
       this.optButtons.push({ key: 'mode', value: m, b });
     }
-    // Nine courses: three rows of three.
+    // [界声] Rally stages only (flat circuits and the test mountain road are hidden, see GARAGE_COURSES): one row of
+    // three or four; five or more wrap in rows of three.
     option(
       '赛道',
       'trackId',
-      COURSES.map((c) => [c.name, c.id] as [string, string]),
+      GARAGE_COURSES.map((c) => [c.name, c.id] as [string, string]),
       opts,
-      'opt g3',
+      'opt gt',
     );
+    const trk = opts.querySelector<HTMLElement>('.opt.gt');
+    if (trk) trk.style.setProperty('--n', String(GARAGE_COURSES.length <= 4 ? GARAGE_COURSES.length : 3));
     const pair = el('div', 'pair', opts);
     option(
       '视角',
