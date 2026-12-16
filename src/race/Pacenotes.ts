@@ -3,7 +3,10 @@
  *
  * - 弯：曲率连续超过 1/250 m 的一段算一个弯，按最小半径分级（拉力赛的 6 级制：6 最快、1 最慢），
  *   转过 140° 以上且半径小于 40 米的叫“发卡”，转过 100° 以上的加“长”。只有发卡和 1 级弯标“小心”。
- * - 起伏：hump = 坡顶，kicker = 飞跳，washboard = 搓板（来自赛道的 relief 数据）。
+ * - 起伏（来自赛道的 relief 数据）：kicker =「▲ 跳台」；hump 按坡顶的竖直曲率算腾空临界速度 v = √(g/κ)，
+ *   不到 FLY_KMH 的报「▲ 坡顶可飞」（vFly 带上临界速度），否则报「坡顶」；首尾相距不到 15 米的几个 hump 并成一条
+ *  「连续起伏 ×N」；washboard = 搓板。
+ * - 加速带：「▶▶ 加速带」，每条一条，位置是加速带起点。
  * - 路面：沿中线（以及左右半边）路面类型变化的地方报“砂石 / 雪地 / 冰 / 泥 / 柏油”。
  *
  * 只依赖 TrackSpline，不碰画面；HUD 按车速提前若干米把下一条（和紧跟着的一条）显示出来。
@@ -11,7 +14,7 @@
 import type { TrackSpline } from '../core/track/TrackSpline';
 import type { LooseSurface } from '../core/types';
 
-export type PacenoteKind = 'corner' | 'crest' | 'jump' | 'rough' | 'surface';
+export type PacenoteKind = 'corner' | 'crest' | 'jump' | 'rough' | 'surface' | 'boost';
 
 export interface Pacenote {
   /** 赛道上的位置（米，起点线为 0）：弯的入口、坡顶的起点、路面变化处。 */
@@ -24,13 +27,19 @@ export interface Pacenote {
   /** 显示用：图标和文字分开，HUD 自己排版。 */
   icon: string;
   text: string;
-  /** 需要特别小心（发卡、飞跳、冰）。 */
+  /** 需要特别小心（发卡、1 级弯、飞跳（跳台和能飞的坡顶）、冰）。 */
   warn: boolean;
+  /** 坡顶/连续起伏：多快会飞起来（km/h）。 */
+  vFly?: number;
 }
 
 const STEP = 2;
 const K_ON = 1 / 250;
 const SURF_NAME: Record<LooseSurface | 'asphalt', string> = { dirt: '砂石', mud: '泥', snow: '雪地', ice: '冰', asphalt: '柏油' };
+
+/** 坡顶腾空临界速度低于这个（km/h）才报「坡顶可飞」：比这快的坡顶在这些赛段上开不到。 */
+const FLY_KMH = 170;
+const G = 9.81;
 
 const gradeOf = (r: number): number => (r >= 150 ? 6 : r >= 100 ? 5 : r >= 70 ? 4 : r >= 45 ? 3 : r >= 28 ? 2 : 1);
 
@@ -107,14 +116,38 @@ export const buildPacenotes = (track: TrackSpline): Pacenote[] => {
     notes.push({ s: r.i0 * STEP, kind: 'corner', dir: left ? 1 : -1, grade, icon, text, warn: hairpin || grade <= 1 });
   }
 
-  // 2. 起伏。
+  // 2. 起伏。坡顶的临界速度用实际路面高度（底下的坡道也算上）求：一段里最凸处的 κ = −y''。
+  const vFlyOver = (s0: number, len: number): number => {
+    const H = 2;
+    let k = 0;
+    for (let x = 0; x <= len; x += 0.5) {
+      const s = s0 + x;
+      k = Math.max(k, -(track.heightAt(s + H) - 2 * track.heightAt(s) + track.heightAt(s - H)) / (H * H));
+    }
+    return k > 1e-6 ? Math.sqrt(G / k) * 3.6 : Infinity;
+  };
+  const humps = track.reliefs.filter((f) => f.kind === 'hump' && f.amp >= 0.15).sort((a, b) => a.s0 - b.s0);
+  for (let i = 0; i < humps.length; ) {
+    let j = i;
+    while (j + 1 < humps.length && humps[j + 1].s0 - (humps[j].s0 + humps[j].len) < 15) j++;
+    const s0 = humps[i].s0;
+    const len = humps[j].s0 + humps[j].len - s0;
+    const v = vFlyOver(s0, len);
+    const fly = v <= FLY_KMH;
+    const vFly = Math.round(v / 5) * 5;
+    if (j > i) notes.push({ s: s0, kind: 'crest', dir: 0, grade: 0, icon: '▲', text: `连续起伏 ×${j - i + 1}`, warn: false, ...(fly ? { vFly } : {}) });
+    else notes.push({ s: s0, kind: 'crest', dir: 0, grade: 0, icon: '▲', text: fly ? '坡顶可飞' : '坡顶', warn: fly, ...(fly ? { vFly } : {}) });
+    i = j + 1;
+  }
   for (const f of track.reliefs) {
-    if (f.kind === 'hump' && f.amp >= 0.15) notes.push({ s: f.s0, kind: 'crest', dir: 0, grade: 0, icon: '▲', text: '坡顶', warn: f.amp >= 0.3 });
-    else if (f.kind === 'kicker') notes.push({ s: f.s0, kind: 'jump', dir: 0, grade: 0, icon: '▲', text: '飞跳', warn: true });
+    if (f.kind === 'kicker') notes.push({ s: f.s0, kind: 'jump', dir: 0, grade: 0, icon: '▲', text: '跳台', warn: true });
     else if (f.kind === 'washboard') notes.push({ s: f.s0, kind: 'rough', dir: 0, grade: 0, icon: '≋', text: '搓板', warn: false });
   }
 
-  // 3. 路面变化：中线，以及只铺了半边的。
+  // 3. 加速带（长直道入口、飞跃落地处）。
+  for (const z of track.boostZones) notes.push({ s: z.s0, kind: 'boost', dir: 0, grade: 0, icon: '▶▶', text: '加速带', warn: false });
+
+  // 4. 路面变化：中线，以及只铺了半边的。
   const at = (s: number, lat: number): LooseSurface | 'asphalt' => track.looseSurfaceAt(s, lat) ?? 'asphalt';
   let prevC = at(0, 0);
   let prevL = at(0, 2);

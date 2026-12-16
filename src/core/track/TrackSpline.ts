@@ -330,6 +330,9 @@ export class TrackSpline {
       limitEndD: pitLength - transition * 0.75,
     };
 
+    // [赛] Boost strips: hand-placed ones are already in; add the ones found on long straights.
+    this.boostZones = mergeBoostZones(this.boostZones, this.findBoostZones(this.boostZones), this.length);
+
     // DRS zones.
     this.drsZones = def.drsZones.map((z: DrsZoneDef, i) => ({
       index: i,
@@ -834,6 +837,80 @@ export class TrackSpline {
     return out.copy(this.sample(s, _scratchSample).left);
   }
 
+  /**
+   * [赛] 自动加速带：长直道的入口。直道 = 20 米平均曲率持续小于 1/400（半径 400 米以上）的一段；
+   * 够格的直道至少 150 米长，且从直道开头起 220 米内没有急弯（半径 50 米以内）。加速带放在直道开头（曲率回到 1/200 以下处）12 米后，长 30 米。
+   * 连续弯里不放：直道不够长就不算。和别的加速带（手放的也算）隔不到 300 米的不放；直道上已有手放的（入口前 50 米到
+   * 入口后 250 米）也不放。一圈找不到 2 处就逐级放宽（短直道、宽一点的“直”、近一点的弯），保证至少 2 处。
+   */
+  findBoostZones(existing: readonly { s0: number; len: number }[] = this.boostZones): { s0: number; len: number }[] {
+    const n = this.samples.length;
+    const sp = this.spacing;
+    const L = this.length;
+    // 曲率再做 ±10 米平均（实景公路的控制点有小折角）。
+    const w = Math.max(1, Math.round(10 / sp));
+    const k = new Float64Array(n);
+    let acc = 0;
+    for (let j = -w; j <= w; j++) acc += this.samples[(j + n) % n].curvature;
+    for (let i = 0; i < n; i++) {
+      k[i] = Math.abs(acc / (2 * w + 1));
+      acc += this.samples[(i + w + 1) % n].curvature - this.samples[(i - w + n) % n].curvature;
+    }
+    const levels = [
+      { kStraight: 1 / 400, minLen: 150, sharpR: 50, clear: 220 },
+      { kStraight: 1 / 300, minLen: 120, sharpR: 40, clear: 170 },
+      { kStraight: 1 / 220, minLen: 90, sharpR: 30, clear: 120 },
+    ];
+    const OFFSET = 12;
+    const LEN = 30;
+    const GAP = 300;
+    // 一圈至少 2 处；长路每 2.5 公里至少 1 处。
+    const want = Math.max(2, Math.floor(L / 2500));
+    const found: { s0: number; len: number }[] = [];
+    for (const lv of levels) {
+      // 从一个弯里开始扫，免得一条直道被起点线切成两半。
+      let start = 0;
+      for (let i = 0; i < n; i++) if (k[i] >= lv.kStraight) {
+        start = i;
+        break;
+      }
+      const runs: { i0: number; len: number }[] = [];
+      let cur: { i0: number; len: number } | null = null;
+      for (let m = 0; m < n; m++) {
+        const i = (start + m) % n;
+        if (k[i] < lv.kStraight) {
+          if (!cur) cur = { i0: i, len: 0 };
+          cur.len++;
+        } else if (cur) {
+          runs.push(cur);
+          cur = null;
+        }
+      }
+      if (cur) runs.push(cur);
+      const out = found;
+      const near = (s: number, list: readonly { s0: number }[]): boolean =>
+        list.some((z) => Math.abs(loopDelta(z.s0, s, L)) < GAP);
+      for (const r of runs) {
+        if (r.len * sp < lv.minLen) continue;
+        // 平均曲率会把直道起点往后拖：顺着未平均的曲率退回到弯真正结束的地方。
+        let i0 = r.i0;
+        for (let back = 0; back < 3 * w && Math.abs(this.samples[(i0 - 1 + n) % n].curvature) < 1 / 200; back++) i0 = (i0 - 1 + n) % n;
+        const s0 = i0 * sp;
+        const zs = wrap(s0 + OFFSET, L);
+        // 前方 clear 米内有急弯就不放（放了推力也只会被限速保护吃掉，还会把人推进弯里）。
+        let sharp = false;
+        for (let d = 0; d <= lv.clear && !sharp; d += sp) if (k[Math.round(wrap(s0 + d, L) / sp) % n] > 1 / lv.sharpR) sharp = true;
+        if (sharp) continue;
+        // 这条直道已经有手放的加速带（比如飞跃落地处）。
+        if (existing.some((z) => { const d = wrap(z.s0 - s0, L); return d < r.len * sp || d > L - 50; })) continue;
+        if (near(zs, existing) || near(zs, out)) continue;
+        out.push({ s0: zs, len: LEN });
+      }
+      if (existing.length + found.length >= want) break;
+    }
+    return found;
+  }
+
   /** True on a boost strip. */
   boostAt(s: number): boolean {
     if (!this.boostZones.length) return false;
@@ -855,6 +932,18 @@ export class TrackSpline {
 }
 
 const TAU2 = Math.PI * 2;
+
+/** [赛] 两组加速带合在一起：按 s0 排序，重叠或首尾相接的并成一条。 */
+function mergeBoostZones(a: readonly { s0: number; len: number }[], b: readonly { s0: number; len: number }[], length: number): { s0: number; len: number }[] {
+  const all = [...a, ...b].map((z) => ({ s0: wrap(z.s0, length), len: z.len })).sort((x, y) => x.s0 - y.s0);
+  const out: { s0: number; len: number }[] = [];
+  for (const z of all) {
+    const p = out[out.length - 1];
+    if (p && z.s0 <= p.s0 + p.len + 1) p.len = Math.max(p.len, z.s0 + z.len - p.s0);
+    else out.push({ ...z });
+  }
+  return out;
+}
 
 /** Height added along the road at s by humps, kickers and washboard. */
 function reliefAlong(list: Relief[], s: number, length: number): number {
