@@ -37,6 +37,7 @@ import { Recorder } from './Recorder';
 import { buildTrackScene, type TrackScene } from './TrackScene';
 import { buildRoadsideProps, type RoadsideProps } from './vis/props';
 import { Look } from './vis/look'; // [光]
+import { visQuality } from './vis/quality'; // [光]
 import { applyTunable, installTuning, loadSettings, saveSettings, type Settings, LOOK } from './settings';
 import { pilotBot } from '../sim/bots';
 
@@ -354,9 +355,12 @@ export class Game {
 
   private placeShadow(shadow: THREE.Mesh, view: CarView, groundY: number, normal?: THREE.Vector3): void {
     const p = view.root.position;
+    // [光] 有真阴影时（mid / high）这块只当车底的接触阴影：放正下方、淡一些；low 关了阴影贴图，才往背阳方向偏。
+    const real = visQuality() !== 'low';
     const sd = this.trackScene.sunDir;
+    const off0 = real ? 0 : 0.55;
     // Thrown away from the low sun, lying on the ground: on a slope or crossfall it tilts with the road.
-    shadow.position.set(p.x - sd.x * 0.55, groundY + 0.035, p.z - sd.z * 0.55);
+    shadow.position.set(p.x - sd.x * off0, groundY + 0.035, p.z - sd.z * off0);
     _e.setFromQuaternion(view.root.quaternion, 'YXZ');
     shadow.quaternion.setFromAxisAngle(_up, _e.y);
     if (normal) shadow.quaternion.premultiply(_tilt.setFromUnitVectors(_up, normal));
@@ -369,7 +373,7 @@ export class Game {
     if (ud.rest === undefined || off < ud.rest) ud.rest = off;
     else ud.rest += (off - ud.rest) * 0.01;
     const lift = Math.max(0, off - ud.rest);
-    mat.opacity = ud.base * (1 - smooth(0.05, 2.2, lift) * 0.85);
+    mat.opacity = ud.base * (real ? 0.55 : 1) * (1 - smooth(0.05, 2.2, lift) * 0.85);
     const k = 1 + Math.min(0.5, lift * 0.22);
     shadow.scale.set(k, k, k);
   }
