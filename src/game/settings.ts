@@ -6,7 +6,7 @@
  */
 import { CONTROL_PRESETS } from '../core/controls';
 import { ARC, PILOT } from '../physics/CarSim';
-import { FEEL_PRESETS } from '../physics/feelPresets';
+import { FEEL_PRESETS, type FeelPreset } from '../physics/feelPresets';
 
 export interface Settings {
   carId: string;
@@ -23,7 +23,7 @@ export interface Settings {
   /** Only the sliders that differ from the chosen feel preset (see `baseValues`). */
   tuning: Record<string, number>;
   seenHelp: boolean;
-  /** Id of the chosen feel preset (src/physics/feelPresets.ts). */
+  /** Id of the chosen feel preset (src/physics/feelPresets.ts); '' = none chosen, the sliders' own defaults. */
   feel: string;
   /** Buzz the phone (Android vibrate; the iPhone switch trick). */
   vibrate: boolean;
@@ -39,7 +39,7 @@ export interface Settings {
 
 const KEY = 'thumb-gt.v5';
 
-export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'brands-touge', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: FEEL_PRESETS[0]?.id ?? '', vibrate: true, flash: true, chassis: true, thumbGuide: true, driftBest: {} });
+export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'brands-touge', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, flash: true, chassis: true, thumbGuide: true, driftBest: {} });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();
@@ -180,8 +180,8 @@ export const applyTunable = (id: string, value: number, targets: TuningTargets |
 /** Expose the tunables the way the ohmygame tuning panel expects, and re-apply anything saved earlier. */
 export const installTuning = (settings: Settings, targets: TuningTargets, onChange: () => void): void => {
   targetsRef = targets;
-  if (!presetOf(settings.feel)) settings.feel = FEEL_PRESETS[0]?.id ?? '';
-  else settings.feel = presetOf(settings.feel).id;
+  // Nothing is applied until the player picks a preset: the game starts as the sliders' defaults say.
+  if (!presetOf(settings.feel)) settings.feel = '';
   prune(settings);
   applyAll(settings, targets);
   (window as unknown as { __OHMYGAME_TUNING__: unknown }).__OHMYGAME_TUNING__ = {
@@ -204,7 +204,7 @@ export const TUNABLE_DEFAULTS: Readonly<Record<string, number>> = Object.freeze(
 
 let targetsRef: TuningTargets | null = null;
 
-export const presetOf = (id: string) => FEEL_PRESETS.find((p) => p.id === id) ?? FEEL_PRESETS[0];
+export const presetOf = (id: string): FeelPreset | undefined => FEEL_PRESETS.find((p) => p.id === id);
 
 /** What every slider is with no change of the player's own: the defaults, overlaid by the chosen feel preset. */
 export const baseValues = (s: Settings): Record<string, number> => ({ ...TUNABLE_DEFAULTS, ...(presetOf(s.feel)?.values ?? {}) });

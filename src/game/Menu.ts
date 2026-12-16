@@ -498,7 +498,7 @@ export class Menu {
     const note = el('div', 'feelnote', d);
     const sync = (): void => {
       const p = FEEL_PRESETS.find((x) => x.id === this.s.feel);
-      note.textContent = p ? `「${p.name}」：${p.note}` : '';
+      note.textContent = p ? `「${p.name}」：${p.note}` : '还没选手感方案：现在用的是滑杆的默认值。点上面的按钮切换，同一条路连跑几次比较。';
     };
     const tune = el('div', 'tune', d);
     const rows: { id: string; input: HTMLInputElement; val: HTMLElement; mark: HTMLElement }[] = [];
@@ -546,7 +546,7 @@ export class Menu {
           resetTuning(this.s);
           this.cb.onChange();
           syncRows();
-          this.toast('滑杆已恢复为当前手感方案的数值');
+          this.toast(this.s.feel ? '滑杆已恢复为所选手感方案的数值' : '滑杆已恢复默认值');
         },
       ],
       [
