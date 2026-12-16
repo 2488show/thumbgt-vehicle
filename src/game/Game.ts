@@ -653,6 +653,11 @@ export class Game {
           saveSettings(this.settings);
         }
       }),
+      // A boost strip fires: the flames and rush a frame or two before Fx would notice by itself.
+      events.on('car:boost-zone', ({ carId, charge }) => {
+        const car = world.cars[carId];
+        if (car) this.fx.boostBurst(car, charge);
+      }),
       events.on('race:split', ({ carId, index, time, delta }) => {
         if (carId !== me || this.settings.mode === 'endless') return;
         this.hud.split(index, world.race.splitCount, time, delta);
@@ -984,6 +989,7 @@ export class Game {
     if (this.phase !== 'race') {
       this.post.blur = 0; // [丙]
       this.post.flash = 0;
+      this.post.aberr = 0;
     }
     this.post.sunGlow = this.computeSunBloom();
     this.post.render(this.scene, this.camera);

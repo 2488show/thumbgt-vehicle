@@ -19,7 +19,7 @@ import type { CarEntryConfig, CarState, SessionConfig, World } from '../../src/c
 import { createDefaultInput, createEnvironment } from '../../src/core/world';
 import { AIDrivers } from '../../src/ai/AIDrivers';
 import { VehiclePhysics } from '../../src/physics/VehiclePhysics';
-import { RaceDirector } from '../../src/race/RaceDirector';
+import { StageDirector } from '../../src/race/StageDirector';
 import { pilotBot } from '../../src/sim/bots';
 import { Camera } from '../../src/game/Camera';
 
@@ -39,7 +39,7 @@ const run = (bumps: boolean): void => {
   const entries: CarEntryConfig[] = [{ carId: 0, driverId: DRIVERS[0].id, teamId: DRIVERS[0].teamId, isPlayer: true, compound: 'medium', gridPosition: 1 }];
   const physics = new VehiclePhysics();
   const ai = new AIDrivers();
-  const race = new RaceDirector();
+  const race = new StageDirector();
   const partial = { trackDef: def, track: spline, teams: TEAMS, drivers: DRIVERS, teamById: TEAM_BY_ID, driverById: DRIVER_BY_ID, config };
   const cars = physics.createSession(partial, entries);
   physics.setAssists(0, CONTROL_PRESETS.thumb);
