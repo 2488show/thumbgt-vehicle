@@ -82,7 +82,7 @@ const base: LookPreset = {
   cloudColor: 0xf6efe6,
   fogColor: 0x9fb2c6,
   fogSunColor: 0xffdcaa,
-  fogSun: 0.75,
+  fogSun: 0.6,
   fogNear: 18,
   fogScale: 900,
   fogMax: 0.9,

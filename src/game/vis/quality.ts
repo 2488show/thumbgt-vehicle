@@ -107,3 +107,11 @@ export const reportFrame = (dt: number): void => {
     }
   } else goodFor = 0;
 };
+
+/** 测试、截图用：window.__visQuality('low') 手动换档（同时固定，不再自动调）。 */
+if (typeof window !== 'undefined') {
+  (window as unknown as { __visQuality?: (q: VisQuality) => void }).__visQuality = (q: VisQuality) => {
+    pinned = q;
+    setVisQuality(q);
+  };
+}

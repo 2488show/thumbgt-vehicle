@@ -113,15 +113,19 @@ export class Post {
         uniform vec2 uTexel, uSunUv;
         uniform float uThr, uExp, uAspect;
         void main(){
-          // 4 个双线性采样 = 4×4 像素的平均（缩到 1/4）。按亮度加权（Karis 平均），
-          // 轮毂、车漆上一两个像素的高光不会变成一块方形的亮斑。
-          vec3 s0 = texture2D(tMap, vUv + uTexel * vec2(-1.0, -1.0)).rgb;
-          vec3 s1 = texture2D(tMap, vUv + uTexel * vec2(1.0, -1.0)).rgb;
-          vec3 s2 = texture2D(tMap, vUv + uTexel * vec2(-1.0, 1.0)).rgb;
-          vec3 s3 = texture2D(tMap, vUv + uTexel * vec2(1.0, 1.0)).rgb;
-          vec4 lw = 1.0 / (1.0 + vec4(dot(s0, vec3(0.2126, 0.7152, 0.0722)), dot(s1, vec3(0.2126, 0.7152, 0.0722)), dot(s2, vec3(0.2126, 0.7152, 0.0722)), dot(s3, vec3(0.2126, 0.7152, 0.0722))) * uExp);
-          vec3 c = (s0 * lw.x + s1 * lw.y + s2 * lw.z + s3 * lw.w) / (lw.x + lw.y + lw.z + lw.w);
-          c = min(c * uExp, vec3(12.0));
+          // 4×4 像素逐个取（采在像素中心，不依赖半浮点图的线性过滤，有的设备不支持），按亮度加权平均（Karis 平均）：
+          // 轮毂、车漆上一两个像素的高光不会变成方形亮斑。
+          vec3 acc = vec3(0.0);
+          float wsum = 0.0;
+          for (int y = 0; y < 4; y++) {
+            for (int x = 0; x < 4; x++) {
+              vec3 t = texture2D(tMap, vUv + uTexel * vec2(float(x) - 1.5, float(y) - 1.5)).rgb;
+              float wt = 1.0 / (1.0 + dot(t, vec3(0.2126, 0.7152, 0.0722)) * uExp);
+              acc += t * wt;
+              wsum += wt;
+            }
+          }
+          vec3 c = min(acc / wsum * uExp, vec3(12.0));
           float l = dot(c, vec3(0.2126, 0.7152, 0.0722));
           // 软门槛：门槛以下平滑过渡，不会一圈硬边。
           float knee = uThr * 0.5;
@@ -144,12 +148,12 @@ export class Post {
         uniform sampler2D tMap;
         uniform vec2 uDir;
         void main(){
-          // 9 抽头高斯，用双线性采样合成 5 次读取。
-          vec3 c = texture2D(tMap, vUv).rgb * 0.227027;
-          c += texture2D(tMap, vUv + uDir * 1.384615).rgb * 0.316216;
-          c += texture2D(tMap, vUv - uDir * 1.384615).rgb * 0.316216;
-          c += texture2D(tMap, vUv + uDir * 3.230769).rgb * 0.070270;
-          c += texture2D(tMap, vUv - uDir * 3.230769).rgb * 0.070270;
+          // 9 抽头高斯，每个抽头正好采在像素中心（不依赖线性过滤）。
+          vec3 c = texture2D(tMap, vUv).rgb * 0.2270;
+          c += (texture2D(tMap, vUv + uDir).rgb + texture2D(tMap, vUv - uDir).rgb) * 0.1946;
+          c += (texture2D(tMap, vUv + uDir * 2.0).rgb + texture2D(tMap, vUv - uDir * 2.0).rgb) * 0.1216;
+          c += (texture2D(tMap, vUv + uDir * 3.0).rgb + texture2D(tMap, vUv - uDir * 3.0).rgb) * 0.0541;
+          c += (texture2D(tMap, vUv + uDir * 4.0).rgb + texture2D(tMap, vUv - uDir * 4.0).rgb) * 0.0162;
           gl_FragColor = vec4(c, 1.0);
         }`,
     });
@@ -389,12 +393,15 @@ export class Post {
       }
       const tw = 1 / this.qA.width;
       const th = 1 / this.qA.height;
-      this.blurMat.uniforms.tMap.value = this.qA.texture;
-      (this.blurMat.uniforms.uDir.value as THREE.Vector2).set(tw * 1.4, 0);
-      this.pass(this.blurMat, this.qB);
-      this.blurMat.uniforms.tMap.value = this.qB.texture;
-      (this.blurMat.uniforms.uDir.value as THREE.Vector2).set(0, th * 1.4);
-      this.pass(this.blurMat, this.qA);
+      // 横、竖各一次；高档再来一遍（泛光更宽更柔）。
+      for (let it = q === 'high' ? 2 : 1; it > 0; it--) {
+        this.blurMat.uniforms.tMap.value = this.qA.texture;
+        (this.blurMat.uniforms.uDir.value as THREE.Vector2).set(tw, 0);
+        this.pass(this.blurMat, this.qB);
+        this.blurMat.uniforms.tMap.value = this.qB.texture;
+        (this.blurMat.uniforms.uDir.value as THREE.Vector2).set(0, th);
+        this.pass(this.blurMat, this.qA);
+      }
       this.mat.uniforms.tBloom.value = this.qA.texture;
     }
     const u = this.mat.uniforms;
