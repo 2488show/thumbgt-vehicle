@@ -12,7 +12,7 @@ import { CAM } from './Camera';
 
 const CELLS = 4;
 const CELL_PX = 128;
-export const SPRITE = { smokeA: 0, smokeB: 1, dust: 2, star: 3, flame: 4, bang: 5, swish: 6, clang: 7, pop: 8, hiss: 9, spark: 10, stone: 11 } as const;
+export const SPRITE = { smokeA: 0, smokeB: 1, dust: 2, star: 3, flame: 4, bang: 5, swish: 6, clang: 7, pop: 8, hiss: 9, spark: 10, stone: 11, snow: 12, snowChunk: 13 } as const;
 
 const drawAtlas = (): HTMLCanvasElement => {
   const cv = document.createElement('canvas');
@@ -163,6 +163,38 @@ const drawAtlas = (): HTMLCanvasElement => {
     g.arc(cx - 6, cy - 8, 9, 0, Math.PI * 2);
     g.fill();
   });
+  // Snow spray: a cold white cloud with ice-blue shading, and a chunk of packed snow.
+  cell(SPRITE.snow, puff('#f6fbff', '#c9def2', 1.3));
+  cell(SPRITE.snowChunk, (cx, cy) => {
+    const pts = [
+      [-26, -10],
+      [-8, -26],
+      [18, -20],
+      [28, 2],
+      [14, 22],
+      [-10, 24],
+      [-26, 10],
+    ];
+    const path = (sc: number): void => {
+      g.beginPath();
+      pts.forEach(([x, y], k) => (k ? g.lineTo(cx + x * sc, cy + y * sc) : g.moveTo(cx + x * sc, cy + y * sc)));
+      g.closePath();
+    };
+    path(1.3);
+    g.fillStyle = ink;
+    g.fill();
+    path(1.0);
+    g.fillStyle = '#e4f0fb';
+    g.fill();
+    g.fillStyle = '#b8d2ea';
+    g.beginPath();
+    g.arc(cx + 6, cy + 8, 10, 0, Math.PI * 2);
+    g.fill();
+    g.fillStyle = '#ffffff';
+    g.beginPath();
+    g.arc(cx - 7, cy - 8, 8, 0, Math.PI * 2);
+    g.fill();
+  });
   return cv;
 };
 
@@ -259,7 +291,7 @@ export class Fx {
           float depth = max(0.05, -mv.z);
           float size = iData.x;
           vFade = 1.0;
-          if (iData.z < 2.5) {
+          if (iData.z < 2.5 || abs(iData.z - 12.0) < 0.5) {
             // Smoke and dust (B4): never bigger than a set share of the screen, and gone before they reach the lens.
             // Low in the frame (where the angle arc and the rev counter sit) they clear out sooner.
             size = min(size, depth * 0.2);
@@ -515,15 +547,16 @@ export class Fx {
         if (rate <= 0) continue;
         const scale = this.quality * (car.isPlayer ? 1 : 0.55);
         this.emitAcc[key] += rate * dt * scale;
-        const isSnowStage = world.trackDef.environment.theme === 'snow' || w.surface === 'snow' || w.surface === 'ice';
-        const tint = isSnowStage ? 0xeaf4ff : w.surface === 'grass' ? 0xc4d79a : 0xffffff;
+        // Snow and ice (or anything loose on the snow stage, e.g. the banks): white spray and snow chunks, never brown dirt.
+        const isSnowStage = w.surface === 'snow' || w.surface === 'ice' || world.trackDef.environment.theme === 'snow';
+        const tint = isSnowStage ? 0xffffff : w.surface === 'grass' ? 0xc4d79a : 0xffffff;
         const gy = w.worldPos.y - radius;
         while (this.emitAcc[key] >= 1) {
           this.emitAcc[key] -= 1;
           const dust = cell === SPRITE.dust;
           const big = dust ? (isSnowStage ? 0.92 : 0.75) + Math.min(0.65, car.speedAbs * 0.014) : 0.5;
           this.spawn(
-            dust ? SPRITE.dust : Math.random() < 0.5 ? SPRITE.smokeA : SPRITE.smokeB,
+            dust ? (isSnowStage ? SPRITE.snow : SPRITE.dust) : Math.random() < 0.5 ? SPRITE.smokeA : SPRITE.smokeB,
             w.worldPos.x + (Math.random() - 0.5) * 0.3,
             dust ? gy + 0.16 : w.worldPos.y - 0.1,
             w.worldPos.z + (Math.random() - 0.5) * 0.3,
@@ -542,7 +575,7 @@ export class Fx {
             for (let k = 0; k < 2; k++) {
               const side = (Math.random() - 0.5) * 3;
               this.spawn(
-                SPRITE.stone,
+                isSnowStage ? SPRITE.snowChunk : SPRITE.stone,
                 w.worldPos.x,
                 gy + 0.1,
                 w.worldPos.z,
@@ -552,7 +585,7 @@ export class Fx {
                 0.07,
                 0.1 + Math.random() * 0.07,
                 0.45 + Math.random() * 0.2,
-                isSnowStage ? 0xdbeaff : 0xffffff,
+                0xffffff,
                 0.15,
                 (Math.random() - 0.5) * 12,
                 16,
