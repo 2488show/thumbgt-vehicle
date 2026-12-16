@@ -9,14 +9,14 @@ export type Medal = 'gold' | 'silver' | 'bronze' | null;
 
 /** 机器人原地起步一次的成绩（秒）。 */
 export const BOT_STAGE_TIME: Record<string, Record<string, number>> = {
-  'rally-test': { jifeng: 56.42, shanque: 58.67, xuexian: 55.40, zhiyuan: 60.05, fengniao: 54.87, chisun: 53.16 },
-  'alpine-snow': { jifeng: 53.95, shanque: 55.42, xuexian: 50.79, zhiyuan: 57.32, fengniao: 52.32, chisun: 50.62 },
-  'brands-touge': { jifeng: 57.30, shanque: 60.83, xuexian: 57.32, zhiyuan: 61.96, fengniao: 56.17, chisun: 55.28 },
-  'noris': { jifeng: 36.66, shanque: 41.07, xuexian: 36.95, zhiyuan: 41.66, fengniao: 35.86, chisun: 34.95 },
-  'spiel': { jifeng: 61.87, shanque: 66.49, xuexian: 62.23, zhiyuan: 67.82, fengniao: 60.77, chisun: 59.10 },
-  'brands': { jifeng: 55.83, shanque: 58.77, xuexian: 55.81, zhiyuan: 60.77, fengniao: 54.69, chisun: 53.47 },
-  'buda': { jifeng: 67.86, shanque: 71.60, xuexian: 67.90, zhiyuan: 73.47, fengniao: 66.38, chisun: 64.99 },
-  'oscher': { jifeng: 58.14, shanque: 62.76, xuexian: 58.09, zhiyuan: 64.37, fengniao: 56.77, chisun: 55.02 },
+  'rally-test': { jifeng: 57.72, shanque: 59.84, xuexian: 56.56, zhiyuan: 61.24, fengniao: 56.09, chisun: 54.41 },
+  'alpine-snow': { jifeng: 54.75, shanque: 56.23, xuexian: 51.67, zhiyuan: 58.07, fengniao: 53.10, chisun: 51.42 },
+  'brands-touge': { jifeng: 58.13, shanque: 61.59, xuexian: 58.12, zhiyuan: 62.57, fengniao: 56.74, chisun: 55.45 },
+  'noris': { jifeng: 37.87, shanque: 41.69, xuexian: 37.97, zhiyuan: 42.31, fengniao: 37.00, chisun: 35.45 },
+  'spiel': { jifeng: 63.67, shanque: 67.99, xuexian: 63.93, zhiyuan: 69.03, fengniao: 62.25, chisun: 60.71 },
+  'brands': { jifeng: 55.97, shanque: 59.52, xuexian: 56.25, zhiyuan: 60.67, fengniao: 54.60, chisun: 53.32 },
+  'buda': { jifeng: 69.39, shanque: 73.09, xuexian: 69.82, zhiyuan: 74.55, fengniao: 67.81, chisun: 66.17 },
+  'oscher': { jifeng: 58.23, shanque: 62.07, xuexian: 58.31, zhiyuan: 62.83, fengniao: 57.84, chisun: 56.39 },
 };
 
 export const MEDAL_FACTOR = { gold: 1.03, silver: 1.1, bronze: 1.2 } as const;
