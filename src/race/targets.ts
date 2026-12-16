@@ -9,14 +9,14 @@ export type Medal = 'gold' | 'silver' | 'bronze' | null;
 
 /** 机器人原地起步一次的成绩（秒）。 */
 export const BOT_STAGE_TIME: Record<string, Record<string, number>> = {
-  'rally-test': { jifeng: 50.21, shanque: 53.72, xuexian: 50.03, zhiyuan: 54.35, fengniao: 48.81, chisun: 47.47 },
-  'snow-test': { jifeng: 58.08, shanque: 59.77, xuexian: 54.29, zhiyuan: 62.28, fengniao: 56.20, chisun: 54.45 },
-  'brands-touge': { jifeng: 56.97, shanque: 60.86, xuexian: 57.35, zhiyuan: 62.07, fengniao: 56.42, chisun: 54.37 },
-  'noris': { jifeng: 36.24, shanque: 40.88, xuexian: 37.41, zhiyuan: 41.41, fengniao: 35.76, chisun: 34.47 },
-  'spiel': { jifeng: 61.95, shanque: 66.54, xuexian: 62.32, zhiyuan: 67.96, fengniao: 61.02, chisun: 59.34 },
-  'brands': { jifeng: 59.09, shanque: 60.50, xuexian: 57.59, zhiyuan: 61.52, fengniao: 57.12, chisun: 55.07 },
-  'buda': { jifeng: 69.99, shanque: 72.30, xuexian: 69.87, zhiyuan: 74.26, fengniao: 68.53, chisun: 66.97 },
-  'oscher': { jifeng: 60.87, shanque: 62.48, xuexian: 59.12, zhiyuan: 63.23, fengniao: 58.22, chisun: 56.46 },
+  'rally-test': { jifeng: 50.17, shanque: 53.57, xuexian: 50.07, zhiyuan: 54.43, fengniao: 48.48, chisun: 47.01 },
+  'snow-test': { jifeng: 58.52, shanque: 60.32, xuexian: 54.72, zhiyuan: 62.53, fengniao: 56.51, chisun: 54.63 },
+  'brands-touge': { jifeng: 57.30, shanque: 60.83, xuexian: 57.32, zhiyuan: 61.96, fengniao: 56.17, chisun: 55.28 },
+  'noris': { jifeng: 36.66, shanque: 41.07, xuexian: 36.95, zhiyuan: 41.66, fengniao: 35.86, chisun: 34.95 },
+  'spiel': { jifeng: 61.87, shanque: 66.49, xuexian: 62.23, zhiyuan: 67.82, fengniao: 60.77, chisun: 59.10 },
+  'brands': { jifeng: 55.83, shanque: 58.77, xuexian: 55.81, zhiyuan: 60.77, fengniao: 54.69, chisun: 53.47 },
+  'buda': { jifeng: 67.86, shanque: 71.60, xuexian: 67.90, zhiyuan: 73.47, fengniao: 66.38, chisun: 64.99 },
+  'oscher': { jifeng: 58.14, shanque: 62.76, xuexian: 58.09, zhiyuan: 64.37, fengniao: 56.77, chisun: 55.02 },
 };
 
 export const MEDAL_FACTOR = { gold: 1.03, silver: 1.1, bronze: 1.2 } as const;

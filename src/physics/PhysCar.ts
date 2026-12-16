@@ -111,6 +111,12 @@ export class PhysCar {
   helpAz = 0;
   /** Seconds of slide stored, and the push being paid out. */
   driftCharge = 0;
+  /**
+   * 0..1: how much speed in hand before the slowest corner ahead (from the automatic brake, feelPedals). 1 = plenty,
+   * 0 = at or over what that corner allows. The slide's push and the exit push are scaled by it, so neither can
+   * carry the car past what the next corner allows.
+   */
+  feelRoom = 1;
   boostTimer = 0;
   boostLevel = 0;
   /** Seconds spent stuck / facing the wrong way (forward-only cars reset themselves). */

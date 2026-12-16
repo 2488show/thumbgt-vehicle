@@ -337,6 +337,7 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
     throttle = speedAbs < 2.5 ? 0.55 : 0;
     brake = speedAbs > 3.5 ? 0.4 : 0;
   }
+  car.feelRoom = 1;
   if (assists.brakingAssist && racing && !car.frozen && st.track.forwardSpeed > 9) {
     if (arcade) {
       // The feel model's foot: brakes for the slowest corner in reach on the line the car can actually drive.

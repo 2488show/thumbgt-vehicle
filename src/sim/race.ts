@@ -38,6 +38,13 @@ export interface RaceOptions {
   trace?: { carId: number; from: number; to: number };
   eager?: number;
   lag?: number;
+  /** Human-like reaction delay (s): the thumb acts on what the bot saw this long ago. */
+  react?: number;
+  /**
+   * Like the playtest video: after holding a slide for `blip[0]` s the thumb lets go for `blip[1]` s in the middle of
+   * the corner, then picks the slide up again (at most once per slide).
+   */
+  blip?: [number, number];
   /** Share of the racing line's offset the scripted thumb aims for (0 = middle of the road). */
   lineShare?: number;
   /** Dev: replace the road surface (asphalt) with this one, e.g. 'dirt'. */
@@ -125,12 +132,40 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
   ];
   const input: DriverInput = createDefaultInput();
   const botState = { steer: 0 };
+  const steerHist: number[] = [];
+  let blipT = 0;
+  let slideT = 0;
+  let blipDone = false;
+  let blips = 0;
   const maxSteps = Math.round((o.maxSeconds ?? 1200) / PHYSICS_DT);
   let steps = 0;
   for (; steps < maxSteps; steps++) {
     world.time += PHYSICS_DT;
     if (o.player === 'pilot') {
       pilotBot(cars[0], world, input, botState, PHYSICS_DT, o.eager ?? 1.2, CONTROL_PRESETS.thumb.driftMax ?? 0.72, o.lag ?? 9, o.lineShare ?? 0);
+      if (o.blip) {
+        const [hold, gap] = o.blip;
+        if (blipT > 0) {
+          blipT -= PHYSICS_DT;
+          input.steer = 0;
+          if (blipT <= 0) blipDone = true;
+        } else if (Math.abs(input.steer) > 0.6) {
+          slideT += PHYSICS_DT;
+          if (slideT > hold && !blipDone) {
+            blipT = gap;
+            blips++;
+            input.steer = 0;
+          }
+        } else if (Math.abs(input.steer) < 0.3) {
+          slideT = 0;
+          blipDone = false;
+        }
+      }
+      if (o.react) {
+        steerHist.push(input.steer);
+        const k = Math.round(o.react / PHYSICS_DT);
+        input.steer = steerHist.length > k ? (steerHist.shift() as number) : 0;
+      }
       physics.setInput(0, input);
     }
     ai.update(world, PHYSICS_DT);
@@ -270,7 +305,7 @@ if (proc && proc.argv[1] && proc.argv[1].includes('race')) {
   }
 
   if (kv.stat) FEEL_STATS.on = stat as unknown as Record<string, number>;
-  const res = runRace({ circuitId: pos[0] || 'kingsmere', laps: Number(pos[1] || 3), player, playerDriverId: driver.id, aiCount: Number(kv.ai ?? 7), difficulty: Number(kv.diff ?? 0.8), sessionType: (kv.session as 'race' | 'practice') || 'race', maxSeconds: Number(kv.max ?? 1500), eager: kv.eager ? Number(kv.eager) : undefined, lineShare: kv.bline ? Number(kv.bline) : undefined, surface: kv.surf, lag: kv.lag ? Number(kv.lag) : undefined, assists: { ...(kv.heat ? { entryHeat: Number(kv.heat) } : {}), ...(kv.grip ? { driftGrip: Number(kv.grip) } : {}), ...(kv.edge ? { edgeHelp: Number(kv.edge) } : {}), ...(kv.boost ? { exitBoost: Number(kv.boost) } : {}) }, log: kv.log || kv.trace ? (m) => console.log(m) : undefined, trace: kv.trace ? { carId: Number(kv.trace.split(',')[0]), from: Number(kv.trace.split(',')[1]), to: Number(kv.trace.split(',')[2]) } : undefined });
+  const res = runRace({ circuitId: pos[0] || 'kingsmere', laps: Number(pos[1] || 3), player, playerDriverId: driver.id, aiCount: Number(kv.ai ?? 7), difficulty: Number(kv.diff ?? 0.8), sessionType: (kv.session as 'race' | 'practice') || 'race', maxSeconds: Number(kv.max ?? 1500), eager: kv.eager ? Number(kv.eager) : undefined, lineShare: kv.bline ? Number(kv.bline) : undefined, surface: kv.surf, lag: kv.lag ? Number(kv.lag) : undefined, react: kv.react ? Number(kv.react) : undefined, blip: kv.blip ? (kv.blip.split(',').map(Number) as [number, number]) : undefined, assists: { ...(kv.heat ? { entryHeat: Number(kv.heat) } : {}), ...(kv.edge ? { edgeHelp: Number(kv.edge) } : {}), ...(kv.boost ? { exitBoost: Number(kv.boost) } : {}) }, log: kv.log || kv.trace ? (m) => console.log(m) : undefined, trace: kv.trace ? { carId: Number(kv.trace.split(',')[0]), from: Number(kv.trace.split(',')[1]), to: Number(kv.trace.split(',')[2]) } : undefined });
   const fmt = (t: number): string => (t > 0 && t < 1e6 ? `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}` : '--');
   console.log(`${pos[0] || 'kingsmere'} ${(res.trackLength / 1000).toFixed(2)} km · ${res.seconds.toFixed(0)} s simulated in ${((Date.now() - t0) / 1000).toFixed(1)} s · player=${player} (${carId})`);
   if (kv.stat) {

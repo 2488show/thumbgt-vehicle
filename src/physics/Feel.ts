@@ -191,19 +191,20 @@ export function feelPrepare(car: PhysCar, track: TrackSample | null, dt: number)
   comp -= GRAVITY * ARC.sideScrub * smoothstep(full, Math.PI / 2, ab) * blend * mu;
   car.arcSlide = dr;
   const fz = ab / full;
-  if (fz >= ARC.sweetLo && fz <= ARC.sweetHi && contact) comp += GRAVITY * ARC.sweetPush * blend * Math.min(1, mu);
+  if (fz >= ARC.sweetLo && fz <= ARC.sweetHi && contact) comp += GRAVITY * ARC.sweetPush * blend * Math.min(1, mu) * car.feelRoom;
   car.latAccFilt += (Math.abs(aLat) - car.latAccFilt) * Math.min(1, dt * 10);
 
   // 4. 出弯助推：甜区里充能快；甩尾结束时一次放出。
   const push = assists.exitBoost ?? 0;
   if (push > 0 && speed > 8) {
     if (fz > 0.3 && contact) car.driftCharge = Math.min(PILOT.boostCharge, car.driftCharge + dt * (fz >= ARC.sweetLo && fz <= ARC.sweetHi ? 1.5 : 0.45));
-    else if (car.driftCharge > 0.2 && fz < 0.3 && contact) {
+    // 放出要等前方有余量：两段连着的弯中间、或者发卡弯里松一下手，不在这时把车推出去；攒着到真正出弯再放。
+    else if (car.driftCharge > 0.2 && fz < 0.3 && contact && car.feelRoom > 0.6) {
       car.boostLevel = Math.min(1.4, clamp01(car.driftCharge / PILOT.boostCharge) * push + (car.boostTimer > 0 ? 0.35 * car.boostLevel : 0));
       car.boostTimer = 0.7 + 0.9 * Math.min(1, car.boostLevel);
       car.driftCharge = 0;
-    } else if (fz <= 0.3) car.driftCharge = Math.max(0, car.driftCharge - dt * 0.6);
-    if (car.boostTimer > 0 && contact) comp += PILOT.boostAcc * car.boostLevel * Math.min(1, car.boostTimer / 0.3) * Math.min(1, mu);
+    } else if (fz <= 0.3) car.driftCharge = Math.max(0, car.driftCharge - dt * (car.feelRoom > 0.6 ? 0.6 : 0.25));
+    if (car.boostTimer > 0 && contact) comp += PILOT.boostAcc * car.boostLevel * Math.min(1, car.boostTimer / 0.3) * Math.min(1, mu) * car.feelRoom;
   }
   car.compAccel += comp;
 
@@ -472,7 +473,10 @@ export const feelPedals = (car: PhysCar, track: TrackSpline, assists: Assists, t
   out.throttle = throttleIn;
   out.brake = brakeIn;
   out.auto = false;
-  if (v <= 6) return;
+  if (v <= 6) {
+    car.feelRoom = 1;
+    return;
+  }
   const mu = Math.max(0.3, meanGrip(car) || 1);
   track.sample(st.track.s, _sm);
   const aB = Math.max(3, (car.tune.ASSIST.brakeG * Math.min(1.1, mu) + Math.min(0, _sm.grade) * 1.5) * GRAVITY);
@@ -486,6 +490,8 @@ export const feelPedals = (car: PhysCar, track: TrackSpline, assists: Assists, t
     if (va < vAllow) vAllow = va;
   }
   const over = v - vAllow;
+  // 余量：离前方最慢的弯允许的速度还差多少（5 m/s 以上算充足）。
+  car.feelRoom = clamp01(-over / 5);
   out.throttle = Math.min(out.throttle, clamp01(0.15 - (over + 0.6) * 0.5));
   const b = clamp01((over - 0.2) * 0.45);
   if (b > 0.02) {
