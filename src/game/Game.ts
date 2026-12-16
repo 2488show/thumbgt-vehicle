@@ -7,7 +7,7 @@
 import * as THREE from 'three';
 import { ARC } from '../physics/CarSim';
 import { Post } from './Post';
-import { haptic } from './haptic';
+import { buzz } from './haptic'; // [丁] 触觉事件
 import { MAX_PHYSICS_STEPS_PER_FRAME, PHYSICS_DT } from '../core/constants';
 import { CAR_SPECS, peakPower, specOf } from '../core/cars';
 import { AI_ASSISTS, CONTROL_PRESETS, type ControlMode } from '../core/controls';
@@ -169,10 +169,8 @@ export class Game {
     this.sound.onShift = (down) => {
       // A gear going in is felt: the view jolts, harder on a downshift.
       this.shiftKick = down ? 1.6 : 1.1;
-      haptic(down ? [22, 40, 22] : 20);
-
+      // [丁] 换挡的震动、闪光和仪表跳动改由 Hud 从 car.engine.gear 的变化判断（不依赖声音），这里不再重复
       if (!down && this.accFeel > 0.25) this.exhaustPop(true);
-      this.hud.gearPop();
     };
     this.sound.onPop = (big) => this.exhaustPop(big);
     this.sound.onBlowOff = () => {
@@ -230,13 +228,25 @@ export class Game {
     this.sound.setVolume(this.settings.volume);
     this.sound.setMuted(this.settings.muted);
     this.setPixelRatio();
+    this.hud.prefs(this.settings); // [丁] 震动、闪光、底盘仪表、拇指轨迹的开关
     // A feel slider takes effect at once, even mid-race.
     if (this.world && this.physics && (this.phase === 'race' || this.phase === 'paused' || this.phase === 'grid')) this.physics.setAssists(this.world.playerCarId, CONTROL_PRESETS.thumb);
     // A different course is built as soon as it is picked, so the garage shows it.
     if (this.phase === 'garage' && this.trackScene && this.settings.trackId !== this.trackDef.id) {
-      this.loadTrack(this.settings.trackId);
-      this.showGarageCar(this.settings.carId);
-      this.camSnap = true;
+      // [丁] 先让“载入中”画出来，下一帧再建赛道（B11）
+      const want = this.settings.trackId;
+      this.menu.busy(true);
+      requestAnimationFrame(() =>
+        setTimeout(() => {
+          if (this.phase === 'garage' && this.settings.trackId === want && want !== this.trackDef.id) {
+            this.loadTrack(want);
+            this.showGarageCar(this.settings.carId);
+            this.camSnap = true;
+          }
+          this.menu.busy(false);
+        }, 30),
+      );
+      // [丁] end
     }
     saveSettings(this.settings);
   }
@@ -455,6 +465,7 @@ export class Game {
     this.raceStartClock = this.clock;
     this.acc = 0;
     this.bestBefore = this.settings.best[`${this.trackDef.id}:${s.carId}`] ?? 0;
+    this.hud.begin(this.bestBefore, cars.length <= 1); // [丁] 个人最好、单车时不显示名次
     this.subscribe(world);
 
     this.controls.enabled = true;
@@ -504,7 +515,9 @@ export class Game {
       }),
       events.on('race:finish', ({ carId, position }) => {
         if (carId !== me) return;
-        this.hud.shout(position === 1 ? '冠军!' : `P${position}`, position === 1, true);
+        // [丁] 没有对手时不喊名次（B8）
+        const solo = world.race.entries.length <= 1;
+        this.hud.shout(solo ? '完赛' : position === 1 ? '冠军!' : `P${position}`, solo || position === 1, true);
         this.sound.chime();
         this.resultsAt = this.clock + 2.4;
         this.controls.enabled = false;
@@ -561,16 +574,23 @@ export class Game {
     const rows: ResultRow[] = race.entries.map((e) => {
       const d = DRIVER_BY_ID[e.driverId];
       const done = e.status === 'finished';
-      let time = '行驶中';
+      let time = '未完赛'; // [丁] 成绩页出现后模拟已停，对手不会再跑完
       if (done) time = e === leader ? formatTime(e.finishTime) : e.lapsCompleted < leader.lapsCompleted ? `+${leader.lapsCompleted - e.lapsCompleted} 圈` : `+${(e.finishTime - leader.finishTime).toFixed(2)}`;
       const mine = e.carId === world.playerCarId;
       return { pos: e.position, code: mine ? '你' : d ? d.name : '?', car: TEAM_BY_ID[e.teamId]?.name ?? '', time, best: formatTime(e.bestLap), me: mine };
     });
-    const record = me.bestLap > 0 && (!(this.bestBefore > 0) || me.bestLap < this.bestBefore);
+    // [丁] 第一次跑不算“新纪录”；漂移总分记最高；单车显示完赛时间（A5、B8）
     this.driftTotal += this.driftLive;
     this.driftLive = 0;
+    const dkey = `${this.trackDef.id}:${this.settings.carId}`;
+    const driftBest = this.settings.driftBest?.[dkey] ?? 0;
+    if (this.driftTotal > driftBest) {
+      this.settings.driftBest = { ...(this.settings.driftBest ?? {}), [dkey]: Math.round(this.driftTotal) };
+      saveSettings(this.settings);
+    }
     this.hud.setVisible(false);
-    this.menu.showResults(me.position, race.entries.length, rows, this.driftTotal, formatTime(me.bestLap), record);
+    this.menu.showResults(me.position, race.entries.length, rows, this.driftTotal, me.bestLap, this.bestBefore, formatTime(me.finishTime), driftBest);
+    // [丁] end
   }
 
   /* ───────────────────────── simulation step ───────────────────────── */
@@ -612,7 +632,12 @@ export class Game {
       const strength = dv / 9;
       this.fx.impact(hit.point, strength, true);
       this.sound.crash(strength * (c.isPlayer ? 1 : clamp(1.2 - d / 45, 0.1, 0.8)), true);
-      if (c.isPlayer) this.driftLive = 0;
+      if (c.isPlayer) {
+        // [丁] 擦墙：震动/闪光；进行中的漂移作废要让人看见
+        buzz('wall', strength);
+        this.hud.bank(this.driftLive, true);
+        this.driftLive = 0;
+      }
     }
   }
 
@@ -628,7 +653,8 @@ export class Game {
     this.controls.update(dt);
 
     const world = this.world;
-    const simulating = world && (this.phase === 'grid' || this.phase === 'race' || this.phase === 'results');
+    // [丁] 成绩页出现后模拟停下（A6）
+    const simulating = world && (this.phase === 'grid' || this.phase === 'race');
     if (simulating) {
       // The whole simulation runs a little fast (LOOK.timeScale): same physics, more happening per second.
       if (this.slowMo > 0) this.slowMo -= dt;
@@ -670,7 +696,7 @@ export class Game {
             this.hud.say(push > 0.8 ? '完美!!' : push > 0.45 ? '漂亮!' : '不错', 0.9);
             // A perfect one gets a beat of slow motion and a buzz in the hand.
             if (push > 0.8) this.slowMo = 0.22;
-            haptic(push > 0.8 ? [18, 30, 40] : 14);
+            buzz(push > 0.8 ? 'perfect' : 'boost'); // [丁]
           }
           this.pushOn = true;
         } else {
@@ -718,9 +744,13 @@ export class Game {
       this.driftGap = 0;
     } else if (this.driftLive > 0) {
       this.driftGap += dt;
-      if (!onRoad || angle >= 1.5) this.driftLive = 0;
-      else if (this.driftGap > 0.7) {
-        if (this.driftLive > 60) this.driftTotal += this.driftLive;
+      if (!onRoad || angle >= 1.5) {
+        this.hud.bank(this.driftLive, true); // [丁] 出界/打转：这段作废，显示出来
+        this.driftLive = 0;
+      } else if (this.driftGap > 0.7) {
+        // [丁] 每段都入账（原来低于 60 分被静默丢掉，B8）
+        this.driftTotal += this.driftLive;
+        this.hud.bank(this.driftLive);
         this.driftLive = 0;
       }
     }
