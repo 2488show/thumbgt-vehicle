@@ -12,7 +12,7 @@ import { CAM } from './Camera';
 
 const CELLS = 4;
 const CELL_PX = 128;
-export const SPRITE = { smokeA: 0, smokeB: 1, dust: 2, star: 3, flame: 4, bang: 5, swish: 6, clang: 7, pop: 8, hiss: 9, spark: 10, stone: 11, snow: 12, snowChunk: 13 } as const;
+export const SPRITE = { smokeA: 0, smokeB: 1, dust: 2, star: 3, flame: 4, bang: 5, swish: 6, clang: 7, pop: 8, hiss: 9, spark: 10, stone: 11, snow: 12, snowChunk: 13, thud: 14, rush: 15 } as const;
 
 const drawAtlas = (): HTMLCanvasElement => {
   const cv = document.createElement('canvas');
@@ -195,6 +195,9 @@ const drawAtlas = (): HTMLCanvasElement => {
     g.arc(cx - 7, cy - 8, 8, 0, Math.PI * 2);
     g.fill();
   });
+  // [视] Words for a landing and for the push of a boost strip.
+  cell(SPRITE.thud, word('咚!', '#ffc65a', 64, 0.12));
+  cell(SPRITE.rush, word('冲!', '#7ff3ff', 66, -0.14));
   return cv;
 };
 
@@ -263,6 +266,21 @@ export class Fx {
   private readonly driftOn = new Uint8Array(64);
   private clock = 0;
   private quality = 1;
+  // [视] Jumps: time each car has been off the ground and its last vertical speed in the air.
+  private readonly airT = new Float32Array(64);
+  private readonly airVy = new Float32Array(64);
+  // [视] Boost strip push: 0..1 glow of the effects (decays), when the last one went off, what the engine showed.
+  private boostK = 0;
+  private boostAt = -99;
+  private boostSustain = 0;
+  private prevStore = 0;
+  private prevPush = 0;
+  private boostFlameAcc = 0;
+  private player: CarState | null = null;
+  /** Where the player's exhaust is, in the car's own frame (learnt from the flames Game asks for). */
+  private readonly exhaustLocal = new THREE.Vector3(0, 0.32, -2.1);
+  private readonly trailMat: THREE.MeshBasicMaterial;
+  private trail: THREE.Mesh | null = null;
 
   constructor() {
     this.atlas = new THREE.CanvasTexture(drawAtlas());
@@ -420,6 +438,8 @@ export class Fx {
     this.towGeo = new THREE.BufferGeometry();
     this.towGeo.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
     this.towMat = new THREE.MeshBasicMaterial({ color: 0xfff6e6, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false });
+    // [视] Cyan air lines streaming off the player's car while a boost strip pushes it.
+    this.trailMat = new THREE.MeshBasicMaterial({ color: 0x7ff3ff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
 
     // Roadside streaks: thin pale dashes low beside the road that rush past the camera at speed.
     this.streakPos = new Float32Array(STREAKS * 4 * 3);
@@ -456,6 +476,21 @@ export class Fx {
     this.driftOn.fill(0);
     for (const t of this.tows) this.group.remove(t);
     this.tows.length = 0;
+    this.airT.fill(0);
+    this.airVy.fill(0);
+    this.boostK = 0;
+    this.boostAt = -99;
+    this.boostSustain = 0;
+    this.prevStore = 0;
+    this.prevPush = 0;
+    if (!this.trail) {
+      this.trail = new THREE.Mesh(this.towGeo, this.trailMat);
+      this.trail.frustumCulled = false;
+      this.trail.renderOrder = 4;
+      this.trail.visible = false;
+      this.group.add(this.trail);
+    }
+    this.trail.visible = false;
     for (let i = 0; i < carCount; i++) {
       const m = new THREE.Mesh(this.towGeo, this.towMat);
       m.visible = false;
@@ -497,13 +532,178 @@ export class Fx {
   }
 
   flame(p: THREE.Vector3, vx: number, vz: number): void {
+    const pl = this.player;
+    if (pl && p.distanceToSquared(pl.position) < 16) {
+      // Learn where the exhaust is on the car (Game knows the model), for the flames of a boost strip.
+      _q.copy(pl.quaternion).invert();
+      this.exhaustLocal.copy(p).sub(pl.position).applyQuaternion(_q);
+    }
+    const k = this.boostK;
+    if (k > 0.05) {
+      // Under a boost strip: a long jet, two tongues of flame, the second trailing.
+      this.spawn(SPRITE.flame, p.x, p.y, p.z, vx, 0.15, vz, 0.5, 1.25 + 0.6 * k, 0.2, 0xffffff, 0.45);
+      this.spawn(SPRITE.flame, p.x - vx * 0.03, p.y + 0.02, p.z - vz * 0.03, vx * 0.8, 0.2, vz * 0.8, 0.4, 0.9 + 0.4 * k, 0.24, 0xbff6ff, 0.5);
+      return;
+    }
     this.spawn(SPRITE.flame, p.x, p.y, p.z, vx, 0.2, vz, 0.35, 0.95, 0.14, 0xffffff, 0.5);
+  }
+
+  /**
+   * [视] A car came down from a jump: a ring of dust (snow on snow, spray on tarmac) thrown out round it and stones
+   * kicked up. `strength` 0..1 (sink rate and time in the air). update() calls it by itself when a car lands (Game
+   * need not call it).
+   */
+  landing(car: CarState, strength: number, world?: World): void {
+    const s = Math.min(1, Math.max(0.15, strength));
+    const q = car.isPlayer ? this.quality : this.quality * 0.5;
+    let gy = 0;
+    let snowy = world ? world.trackDef.environment.theme === 'snow' : false;
+    let tarmac = 0;
+    for (const w of car.wheels) {
+      gy += w.worldPos.y - this.radiusOf(car.specId);
+      if (w.surface === 'snow' || w.surface === 'ice') snowy = true;
+      if (w.surface === 'asphalt' || w.surface === 'kerb' || w.surface === 'pit') tarmac++;
+    }
+    gy /= 4;
+    const cell = snowy ? SPRITE.snow : tarmac >= 3 ? SPRITE.smokeA : SPRITE.dust;
+    const tint = snowy ? 0xffffff : tarmac >= 3 ? 0xd8d2cc : 0xffffff;
+    const fx = Math.sin(yawOfQ(car.quaternion));
+    const fz = Math.cos(yawOfQ(car.quaternion));
+    const n = Math.round((14 + 14 * s) * q);
+    for (let k = 0; k < n; k++) {
+      const a = (k / n) * Math.PI * 2 + Math.random() * 0.4;
+      const ca = Math.cos(a);
+      const sa = Math.sin(a);
+      // An ellipse round the car (long along it), thrown outwards and up.
+      // (Wider sideways than along: seen from behind, the spray fans out left and right of the car.)
+      const ox = fx * ca * 1.9 + fz * sa * 1.5;
+      const oz = fz * ca * 1.9 - fx * sa * 1.5;
+      const out = (3 + 5 * s + Math.random() * 1.5) * (0.7 + 0.6 * Math.abs(sa));
+      const ol = Math.hypot(ox, oz) || 1;
+      this.spawn(
+        cell,
+        car.position.x + ox * 0.8,
+        gy + 0.2,
+        car.position.z + oz * 0.8,
+        (ox / ol) * out + car.velocity.x * 0.35,
+        0.5 + 1.3 * s + Math.random() * 0.6,
+        (oz / ol) * out + car.velocity.z * 0.35,
+        0.35,
+        1.1 + 1.2 * s + Math.random() * 0.4,
+        0.8 + 0.4 * s + Math.random() * 0.25,
+        tint,
+        0.2,
+        (Math.random() - 0.5) * 2,
+      );
+    }
+    if (tarmac < 3) {
+      const m = Math.round((5 + 9 * s) * q);
+      for (let k = 0; k < m; k++) {
+        const a = Math.random() * Math.PI * 2;
+        this.spawn(
+          snowy ? SPRITE.snowChunk : SPRITE.stone,
+          car.position.x + Math.cos(a) * 1.2,
+          gy + 0.1,
+          car.position.z + Math.sin(a) * 1.2,
+          Math.cos(a) * (2 + 3 * s) + car.velocity.x * 0.25,
+          3 + 3.5 * s + Math.random() * 2,
+          Math.sin(a) * (2 + 3 * s) + car.velocity.z * 0.25,
+          0.08,
+          0.12 + Math.random() * 0.08,
+          0.6 + Math.random() * 0.25,
+          0xffffff,
+          0.15,
+          (Math.random() - 0.5) * 12,
+          16,
+        );
+      }
+    }
+    if (car.isPlayer && s > 0.45) this.word(SPRITE.thud, car.position, 1.1 + 0.5 * s, 0.6, car.velocity.x * 0.6, car.velocity.z * 0.6);
+  }
+
+  /**
+   * [视] The stored drift charge went off on a boost strip: the exhaust throws a long jet, cyan air lines stream off
+   * the car, the speed lines thicken and turn cyan, a word. `charge` 0..3 (cells stored). update() notices it by
+   * itself (boostStore falling / exitBoost starting on a strip); Game may call this from 'car:boost-zone' instead.
+   */
+  boostBurst(car: CarState, charge: number): void {
+    if (this.clock - this.boostAt < 1.0) return;
+    this.boostAt = this.clock;
+    const k = Math.min(1, 0.45 + charge * 0.2);
+    this.boostK = Math.max(this.boostK, k);
+    this.boostSustain = 0.6 + 0.35 * charge;
+    if (car.isPlayer) this.word(SPRITE.rush, car.position, 1.5 + 0.4 * k, 0.7, car.velocity.x * 0.8, car.velocity.z * 0.8);
+    for (let i = 0; i < 3; i++) this.exhaustJet(car, 0.03 * i);
+  }
+
+  private exhaustJet(car: CarState, back: number): void {
+    _a.copy(this.exhaustLocal).applyQuaternion(car.quaternion).add(car.position);
+    _a.addScaledVector(car.velocity, -back);
+    this.flame(_a, car.velocity.x * 0.9, car.velocity.z * 0.9);
   }
 
   update(world: World, track: TrackSpline, camera: THREE.PerspectiveCamera, player: CarState, dt: number, speedFeel: number): void {
     this.clock += dt;
+    this.player = player;
     const cars = world.cars;
     const live = world.race.phase !== 'formation' && world.race.phase !== 'lights' && world.race.phase !== 'idle';
+
+    /* ── [视] landings: off the ground for more than 0.15 s, then down ── */
+    for (const car of cars) {
+      const id = car.id & 63;
+      const off = car.chassis.airborne || (car.wheels[0] && !car.wheels[0].contact && !car.wheels[1].contact && !car.wheels[2].contact && !car.wheels[3].contact);
+      if (off) {
+        this.airT[id] += dt;
+        this.airVy[id] = car.velocity.y;
+      } else {
+        if (this.airT[id] > 0.15 && live && (car.isPlayer || car.position.distanceToSquared(camera.position) < 70 * 70)) {
+          const sink = Math.max(0, -this.airVy[id]);
+          this.landing(car, sink / 7 + (this.airT[id] - 0.15) * 0.4, world);
+        }
+        this.airT[id] = 0;
+      }
+    }
+
+    /* ── [视] a boost strip going off (self-detected; Game may call boostBurst instead) ── */
+    {
+      const eng = player.engine as { boostStore?: number; exitBoost?: number };
+      const store = eng.boostStore ?? 0;
+      const push = eng.exitBoost ?? 0;
+      const onStrip = live && track.boostZones.length > 0 && (track.boostAt(player.track.s) || track.boostAt(player.track.s - 12));
+      // (The store may drain over the push rather than all at once: compare with what it was when the strip began.)
+      if (!onStrip) this.prevStore = store;
+      else if ((this.prevStore > 0.3 && this.prevStore - store > 0.12) || (push > 0.05 && this.prevPush <= 0.05)) {
+        this.boostBurst(player, Math.max(this.prevStore, push * 2));
+        this.prevStore = 0;
+      }
+      this.prevPush = push;
+      // Held up while the push lasts, then fades.
+      if (this.boostSustain > 0) {
+        this.boostSustain -= dt;
+        if (push > 0.05) this.boostSustain = Math.max(this.boostSustain, 0.15);
+        this.boostK = Math.max(this.boostK, 0.75);
+      } else this.boostK = Math.max(0, this.boostK - dt * 1.6);
+      if (this.boostK > 0.3 && live) {
+        this.boostFlameAcc += dt;
+        if (this.boostFlameAcc > 0.05) {
+          this.boostFlameAcc = 0;
+          this.exhaustJet(player, 0);
+        }
+      }
+      const tr = this.trail;
+      if (tr) {
+        const on = this.boostK > 0.03 && live && player.speedAbs > 5;
+        tr.visible = on;
+        if (on) {
+          tr.position.copy(player.position);
+          tr.quaternion.copy(player.quaternion);
+          tr.translateZ(-1.6);
+          const jig = 0.8 + 0.4 * ((Math.floor(this.clock * 12) * 7) % 5) / 4;
+          tr.scale.set(1.15, 1, Math.min(30, player.speedAbs * 0.5) * jig * (0.4 + 0.6 * this.boostK));
+          this.trailMat.opacity = 0.85 * Math.min(1, this.boostK * 1.5);
+        }
+      }
+    }
 
     /* ── what the tyres are doing ── */
     for (const car of cars) {
@@ -663,10 +863,12 @@ export class Fx {
 
     /* ── speed lines ── */
     const u = this.linesMat.uniforms;
-    u.amount.value += (speedFeel - u.amount.value) * Math.min(1, dt * 5);
-    u.tick.value = Math.floor(this.clock * 12);
+    // (A boost strip thickens them and turns them cyan.)
+    const feel = speedFeel > 0 ? Math.min(1.25, speedFeel + 0.55 * this.boostK) : 0;
+    u.amount.value += (feel - u.amount.value) * Math.min(1, dt * (this.boostK > 0.3 ? 9 : 5));
+    u.tick.value = Math.floor(this.clock * (this.boostK > 0.3 ? 16 : 12));
     u.aspect.value = camera.aspect;
-    (u.tint.value as THREE.Color).setHex(player.aero.slipstream > 0.05 ? 0xbfe9e4 : 0xfff6e6);
+    (u.tint.value as THREE.Color).setHex(this.boostK > 0.3 ? 0x7ff3ff : player.aero.slipstream > 0.05 ? 0xbfe9e4 : 0xfff6e6);
     this.lines.visible = u.amount.value > 0.02;
     this.updateStreaks(track, camera, player, live, dt);
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 2.4);
@@ -776,6 +978,7 @@ export class Fx {
     this.linesMat.dispose();
     this.towGeo.dispose();
     this.towMat.dispose();
+    this.trailMat.dispose();
     this.streakGeo.dispose();
     this.streakMat.dispose();
   }
@@ -787,6 +990,8 @@ const smooth01 = (x: number): number => {
   return t * t * (3 - 2 * t);
 };
 const _col = new THREE.Color();
+const _q = new THREE.Quaternion();
+const yawOfQ = (q: { w: number; x: number; y: number; z: number }): number => Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
 const _a = new THREE.Vector3();
 const _b = new THREE.Vector3();
 const _c = new THREE.Vector3();

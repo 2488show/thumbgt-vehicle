@@ -20,6 +20,8 @@ export class Post {
   blur = 0;
   vignette = 0.55;
   flash = 0;
+  /** [视] 0..1 colour fringe towards the edges (the push of a boost strip; set by the camera, short). One extra sample. */
+  aberr = 0;
   /** Where the blur radiates from, in screen uv (the car, roughly). */
   readonly centre = new THREE.Vector2(0.5, 0.42);
   readonly sunUv = new THREE.Vector2(0.5, 0.72);
@@ -48,6 +50,7 @@ export class Post {
         uBlur: { value: 0 },
         uVig: { value: 0.5 },
         uFlash: { value: 0 },
+        uAberr: { value: 0 },
         uCentre: { value: this.centre },
         uSunUv: { value: this.sunUv },
         uSunGlow: { value: 0 },
@@ -60,7 +63,7 @@ export class Post {
         precision highp float;
         varying vec2 vUv;
         uniform sampler2D tMap;
-        uniform float uBlur, uVig, uAspect, uFlash, uSunGlow;
+        uniform float uBlur, uVig, uAspect, uFlash, uSunGlow, uAberr;
         uniform vec2 uCentre, uTexel, uSunUv;
         uniform vec3 uSunCol;
         vec3 base(vec2 uv){
@@ -106,6 +109,12 @@ export class Post {
               w += wi;
             }
             c /= w;
+          }
+          // [视] Boost punch: the red channel pulled outwards towards the edges (one extra sample, only while it lasts).
+          if (uAberr > 0.002) {
+            float ka = uAberr * smoothstep(0.12, 0.8, r) * 0.016;
+            c.r = mix(c.r, texture2D(tMap, vUv + d * ka / max(r, 0.05)).r, 0.85);
+            c.b += 0.05 * uAberr * smoothstep(0.3, 0.9, r);
           }
           c *= 1.0 - uVig * smoothstep(0.35, 0.95, r);
           // Warm backlit atmospheric sun bloom when looking toward the low sun.
@@ -156,6 +165,7 @@ export class Post {
     this.mat.uniforms.uBlur.value = this.blur;
     this.mat.uniforms.uVig.value = this.vignette;
     this.mat.uniforms.uFlash.value = Math.min(1, this.flash);
+    this.mat.uniforms.uAberr.value = Math.min(1, this.aberr);
     this.mat.uniforms.uSunGlow.value = this.sunGlow;
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(scene, camera);
