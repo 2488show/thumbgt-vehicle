@@ -19,6 +19,7 @@ import { LOOK } from './settings';
 import type { BodyStyle, CarSpec } from '../core/cars';
 import type { CarState } from '../core/types';
 import { INK, Soup, lin } from './toon';
+import { seatedCrewKit } from './vis/crew';
 import { getLiveryAtlas, liveryUv, type LiveryRect } from './RallyMaterials';
 import { visQuality } from './vis/quality';
 import { carAniso, makeGlowMaterial } from './vis/car/textures';
@@ -1544,69 +1545,13 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     interior.geo(new THREE.BoxGeometry(0.28, 0.03, 0.012), 0x2c313b, mat(F.wheel, wq));
     tube(interior, F.wheel, F.wheel.clone().add(V(0, -0.06, 0.25)), 0.03, 0x1a1d22);
 
-    /* The crew. */
+    /* The crew：② 人 包（src/game/vis/crew）。两个人合成一个带变形目标的几何体，仍是 crew 这一个网格、一次绘制：
+       crew 合批这里留空，等下面 mk() 建好 crew 网格（本函数返回之后的微任务里）再把几何体换进去，并挂上逐帧的小动作。 */
     const person = (x: number, driver: boolean): void => {
-      const suit = driver ? (isHero ? lin(0x1f2a3a) : lin(0x23262e)) : lin(0x2b3340);
-      const acc = driver ? cTeal : cCoral;
-      const acc2 = driver ? cCoral : cTeal;
-      const head = V(x - (driver ? 0 : 0), F.eye.y + 0.035, F.eye.z - 0.035);
-      const shY = head.y - 0.29;
-      const shZ = head.z - 0.07;
-      const hip = V(x, F.hipY, F.seatZ - 0.04);
-      // Torso, coloured by height: accent yoke over the shoulders, a dark belt band at the waist.
-      const torsoTop = V(x, shY - 0.02, shZ);
-      capsule(crew, hip.clone().add(V(0, 0.08, 0)), torsoTop, 0.15, (p) => (p.y > 0.12 ? acc : p.y < -0.13 ? lin(0x15171c) : Math.abs(p.x) > 0.11 ? acc2 : suit), 10, 1.15, 0.78);
-      // Shoulders.
-      for (const s of [1, -1]) crew.geo(new THREE.SphereGeometry(0.068, 8, 6), acc, mat(V(x + s * 0.18, shY, shZ)));
-      // Harness straps.
-      for (const s of [1, -1]) {
-        const a = V(x + s * 0.09, shY + 0.03, shZ + 0.11);
-        const b = V(x + s * 0.05, hip.y + 0.12, hip.z + 0.13);
-        crew.geo(new THREE.BoxGeometry(0.045, a.distanceTo(b), 0.012), 0xc8202a, between(a, b).m);
-      }
-      // Neck, HANS collar, helmet with a visor band and a centre stripe.
-      tube(crew, V(x, shY, shZ), head.clone().add(V(0, -0.08, -0.01)), 0.05, 0x15171c, 8);
-      const hans = new THREE.TorusGeometry(0.115, 0.03, 5, 12, Math.PI * 1.2);
-      hans.rotateX(HALF_PI);
-      hans.rotateY(-Math.PI * 0.1 + Math.PI);
-      crew.geo(hans, 0x101216, mat(V(x, shY + 0.045, shZ - 0.015)));
-      const helmetCol = driver ? (isHero ? lin(0xf4f6f8) : cBase) : lin(0xf4f6f8);
-      const hg = new THREE.SphereGeometry(0.135, 12, 9);
-      hg.scale(0.98, 1.04, 1.1);
-      crew.geo(hg, (p) => (Math.abs(p.x) < 0.028 && p.y > -0.02 ? acc : p.y < -0.095 ? lin(0x1a1d22) : helmetCol), mat(head));
-      const visor = new THREE.SphereGeometry(0.14, 12, 4, HALF_PI - 0.85, 1.7, 1.25, 0.5);
-      visor.scale(0.98, 1.04, 1.1);
-      crew.geo(visor, 0x0e131c, mat(head));
-      // Arms.
-      if (driver) {
-        for (const s of [1, -1]) {
-          const sh0 = V(x + s * 0.19, shY - 0.01, shZ);
-          const grip = F.wheel.clone().add(V(s * 0.145, 0.035, -0.01));
-          const mid = sh0.clone().lerp(grip, 0.5).add(V(s * 0.08, -0.12, 0));
-          capsule(crew, sh0, mid, 0.048, suit, 8);
-          capsule(crew, mid, grip.clone().add(V(0, 0, -0.04)), 0.042, (p) => (p.y > 0.08 ? acc : suit), 8);
-          crew.geo(new THREE.SphereGeometry(0.045, 8, 6), 0x15171c, mat(grip));
-        }
-      } else {
-        const book = V(x, hip.y + 0.2, hip.z + 0.36);
-        crew.geo(new THREE.BoxGeometry(0.2, 0.015, 0.15), 0xf2f2ea, mat(book, eul(-0.6, 0, 0)));
-        for (const s of [1, -1]) {
-          const sh0 = V(x + s * 0.19, shY - 0.01, shZ);
-          const hand = book.clone().add(V(s * 0.1, 0.02, -0.02));
-          const mid = sh0.clone().lerp(hand, 0.5).add(V(s * 0.06, -0.06, -0.08));
-          capsule(crew, sh0, mid, 0.048, suit, 8);
-          capsule(crew, mid, hand, 0.042, suit, 8);
-          crew.geo(new THREE.SphereGeometry(0.045, 8, 6), 0x15171c, mat(hand));
-        }
-      }
-      // Legs, mostly under the dash.
-      for (const s of [1, -1]) {
-        const h0 = V(x + s * 0.09, hip.y + 0.02, hip.z + 0.05);
-        const knee = V(x + s * 0.11, hip.y + 0.12, hip.z + 0.45);
-        const foot = V(x + s * 0.1, F.floorY + 0.06, hip.z + 0.78);
-        capsule(crew, h0, knee, 0.07, suit, 7);
-        capsule(crew, knee, foot, 0.055, suit, 7);
-      }
+      const kit = seatedCrewKit(crew, { frame: F, hero: isHero, teal: tealCol, coral: coralCol, base: baseCol });
+      kit.add(x, driver);
+      // （影子车会把材质换掉，所以认不出材质时按「空合批只有 3 个顶点」认。）
+      if (!driver) queueMicrotask(() => kit.bind(meshes.find((m) => m.material === crewMat) ?? meshes.find((m) => m.geometry.getAttribute('position').count === 3)));
     };
     person(F.driverX, true);
     person(-F.driverX, false);

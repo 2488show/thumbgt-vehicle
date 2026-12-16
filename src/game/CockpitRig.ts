@@ -18,6 +18,8 @@ import type { CarState } from '../core/types';
 import { Batch, bodyFrame, eul, mat, type RGB } from './CarMesh';
 import { buildCockpitInterior, ClusterDisplay, CockpitMirrors, WHEEL_R } from './vis/car/cockpit';
 import { lin } from './toon';
+import { CockpitArms } from './vis/crew/arms';
+import { visQuality } from './vis/quality';
 
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, x));
 const smoothstep = (x: number): number => {
@@ -54,74 +56,8 @@ class Spring {
   }
 }
 
-function placeSpan(mesh: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3): void {
-  _dir.subVectors(b, a);
-  const len = _dir.length();
-  mesh.position.addVectors(a, b).multiplyScalar(0.5);
-  if (len > 1e-5) mesh.quaternion.setFromUnitVectors(_upY, _dir.multiplyScalar(1 / len));
-  mesh.scale.set(1, Math.max(1e-4, len), 1);
-}
 
-/** Fire-suit sleeve: white with teal / dark / coral stripes along it and a seam. */
-function makeSleeveTex(): THREE.CanvasTexture {
-  const cv = document.createElement('canvas');
-  cv.width = 256;
-  cv.height = 128;
-  const g = cv.getContext('2d') as CanvasRenderingContext2D;
-  g.fillStyle = '#e8ecf1';
-  g.fillRect(0, 0, 256, 128);
-  g.fillStyle = 'rgba(20, 26, 36, 0.07)';
-  for (let y = 10; y < 128; y += 22) g.fillRect(0, y, 256, 3);
-  g.fillStyle = '#18a6a4';
-  g.fillRect(104, 0, 26, 128);
-  g.fillStyle = '#181c22';
-  g.fillRect(130, 0, 8, 128);
-  g.fillStyle = '#e84630';
-  g.fillRect(138, 0, 18, 128);
-  g.fillStyle = 'rgba(20, 26, 36, 0.25)';
-  g.fillRect(0, 0, 3, 128);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
-/** A gloved hand, one geometry: palm, four curled fingers, thumb, cuff with a coral strap. Local +z = knuckles, +y = back of the hand. */
-function buildGlove(side: number): THREE.BufferGeometry {
-  const b = new Batch();
-  const black: RGB = lin(0x16181d);
-  const grey: RGB = lin(0x2c3038);
-  b.geo(new THREE.CapsuleGeometry(0.03, 0.035, 2, 8), black, mat(V(0, 0, -0.005), eul(Math.PI / 2, 0, 0), V(1.45, 1, 0.75)));
-  // Back-of-hand panel.
-  b.geo(new THREE.BoxGeometry(0.06, 0.008, 0.05), grey, mat(V(0, 0.022, 0)));
-  // Fingers: two segments each, curled down round the rim / knob.
-  for (let k = 0; k < 4; k++) {
-    const x = (k - 1.5) * 0.019;
-    const a = V(x, 0.008, 0.035);
-    const m = V(x, 0.0, 0.065);
-    const t = V(x, -0.03, 0.075);
-    for (const [p, q] of [
-      [a, m],
-      [m, t],
-    ] as const) {
-      const d = new THREE.Vector3().subVectors(q, p);
-      const len = d.length();
-      const qq = new THREE.Quaternion().setFromUnitVectors(_upY, d.normalize());
-      b.geo(new THREE.CapsuleGeometry(0.0085, len, 2, 6), black, mat(p.clone().add(q).multiplyScalar(0.5), qq));
-    }
-  }
-  // Thumb, on the inside of the hand (towards the other hand).
-  {
-    const p = V(-side * 0.035, -0.008, 0.005);
-    const q = V(-side * 0.03, -0.028, 0.045);
-    const d = new THREE.Vector3().subVectors(q, p);
-    b.geo(new THREE.CapsuleGeometry(0.01, d.length(), 2, 6), black, mat(p.clone().add(q).multiplyScalar(0.5), new THREE.Quaternion().setFromUnitVectors(_upY, d.normalize())));
-  }
-  // Cuff and strap.
-  b.geo(new THREE.CylinderGeometry(0.034, 0.031, 0.05, 10), black, mat(V(0, 0, -0.05), eul(Math.PI / 2, 0, 0)));
-  b.geo(new THREE.BoxGeometry(0.066, 0.012, 0.016), lin(0xe84630), mat(V(0, 0.024, -0.045)));
-  b.geo(new THREE.BoxGeometry(0.02, 0.004, 0.02), lin(0xe6ecf2), mat(V(0, 0.027, 0.01)));
-  return b.build();
-}
+/* 双臂和手套（袖子贴图、手套几何体）由 ② 人 包的 vis/crew/arms.ts 生成。 */
 
 export class CockpitRig {
   readonly group = new THREE.Group();
@@ -134,7 +70,8 @@ export class CockpitRig {
   private readonly knob = new THREE.Object3D();
   private readonly hbLever = new THREE.Group();
 
-  private readonly arm: { upper: THREE.Mesh; fore: THREE.Mesh; elbow: THREE.Mesh; glove: THREE.Mesh; shoulder: THREE.Vector3; side: number }[] = [];
+  private readonly arm: { shoulder: THREE.Vector3; side: number }[] = [];
+  private readonly arms: CockpitArms;
 
   private readonly cluster: ClusterDisplay;
   private readonly mirrors: CockpitMirrors;
@@ -193,21 +130,11 @@ export class CockpitRig {
     this.gripR.position.set(-wR * 0.97, 0.04, -0.004);
     this.wheelSpin.add(this.gripL, this.gripR);
 
-    /* ── 6. Arms and gloves ── */
-    const sleeveTex = track(makeSleeveTex());
-    const sleeveMat = track(new THREE.MeshStandardMaterial({ map: sleeveTex, roughness: 0.8, metalness: 0.03 }));
-    const gloveMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.06 }));
-    const upperGeo = track(new THREE.CylinderGeometry(0.046, 0.054, 1, 14, 1, true));
-    const foreGeo = track(new THREE.CylinderGeometry(0.036, 0.046, 1, 14, 1, true));
-    const elbowGeo = track(new THREE.SphereGeometry(0.047, 12, 8));
-    for (const side of [1, -1]) {
-      const upper = new THREE.Mesh(upperGeo, sleeveMat);
-      const fore = new THREE.Mesh(foreGeo, sleeveMat);
-      const elbow = new THREE.Mesh(elbowGeo, sleeveMat);
-      const glove = new THREE.Mesh(track(buildGlove(side)), gloveMat);
-      this.group.add(upper, fore, elbow, glove);
-      this.arm.push({ upper, fore, elbow, glove, side, shoulder: V(wheelX + side * 0.22, F.eye.y - 0.34, F.eye.z + 0.0) });
-    }
+    /* ── 6. Arms and gloves：② 人 包（vis/crew/arms.ts），两条胳膊 + 两只手套一个网格 ── */
+    this.arms = new CockpitArms({ teal: 0x18a6a4, coral: 0xe84630, detail: visQuality() === 'low' ? 0.6 : 1 });
+    track(this.arms);
+    this.group.add(this.arms.mesh);
+    for (const side of [1, -1]) this.arm.push({ side, shoulder: V(wheelX + side * 0.23, F.eye.y - 0.36, F.eye.z - 0.02) });
 
     this.drawCluster(4, 118, 0.72);
   }
@@ -338,17 +265,14 @@ export class CockpitRig {
         _grip.copy(_gripW);
         _qHand.copy(_qWheel);
       }
-      a.glove.position.copy(_grip);
-      a.glove.quaternion.copy(_qHand);
-      // Wrist a little behind the knuckles.
-      _wrist.set(0, 0, -0.075).applyQuaternion(_qHand).add(_grip);
+      // Wrist behind the knuckles, on the back-of-hand side of the rim.
+      _wrist.copy(CockpitArms.WRIST).applyQuaternion(_qHand).add(_grip);
       // Two-bone IK, elbow out and down.
       _pole.set(a.side * 0.9, -1, -0.15);
       solveIK(a.shoulder, _wrist, 0.3, 0.29, _pole, _elbow);
-      placeSpan(a.upper, a.shoulder, _elbow);
-      placeSpan(a.fore, _elbow, _wrist);
-      a.elbow.position.copy(_elbow);
+      this.arms.setArm(left ? 0 : 1, a.shoulder, _elbow, _wrist, _grip, _qHand);
     }
+    this.arms.commit();
   }
 
   dispose(): void {
@@ -357,7 +281,10 @@ export class CockpitRig {
   }
 }
 
-/** Orientation of a hand gripping the rim at its grip object: knuckles round the rim, back of the hand outwards. */
+/**
+ * 握方向盘的手的朝向（② 人）：手的局部 x 沿轮圈、y = 手背、z = 指节。
+ * 手背朝外、朝后（车手视角看到的是手背护片），指节越过轮圈前沿，四指绕到轮圈内侧；拇指在上（靠近辐条）。
+ */
 function wheelHandBasis(spin: THREE.Object3D, inv: THREE.Matrix4, side: number, out: THREE.Quaternion): void {
   // Rim frame in rig space: spin's local axes.
   _m.extractRotation(spin.matrixWorld);
@@ -367,14 +294,18 @@ function wheelHandBasis(spin: THREE.Object3D, inv: THREE.Matrix4, side: number, 
   _ax.set(1, 0, 0).applyMatrix4(_m);
   _ay.set(0, 1, 0).applyMatrix4(_m);
   _az.set(0, 0, 1).applyMatrix4(_m);
-  // Knuckles point up the rim and a little forward; the back of the hand faces out and back.
-  _bz.copy(_ay).multiplyScalar(0.75).addScaledVector(_az, 0.66).normalize();
-  _by.copy(_ax).multiplyScalar(side).addScaledVector(_az, -0.35).normalize();
-  _bx.crossVectors(_by, _bz).normalize();
-  _by.crossVectors(_bz, _bx).normalize();
+  // 握点在约 2:45 / 9:15：径向朝外、沿轮圈向上。
+  const ca = Math.cos(HAND_ANGLE);
+  const sa = Math.sin(HAND_ANGLE);
+  _bz.copy(_ax).multiplyScalar(side * ca).addScaledVector(_ay, sa); // 径向（暂存）
+  _by.copy(_bz).multiplyScalar(0.78).addScaledVector(_az, -0.62).normalize(); // 手背：朝外、朝车手
+  _bx.copy(_ax).multiplyScalar(side * sa).addScaledVector(_ay, -ca).multiplyScalar(side); // = −side × 沿轮圈向上
+  _bx.addScaledVector(_by, -_bx.dot(_by)).normalize();
+  _bz.crossVectors(_bx, _by).normalize();
   _m3.makeBasis(_bx, _by, _bz);
   out.setFromRotationMatrix(_m3);
 }
+const HAND_ANGLE = 0.26;
 
 /** Two-bone IK: elbow for a shoulder→target reach with the given bone lengths, bent towards `pole`. */
 function solveIK(s: THREE.Vector3, t: THREE.Vector3, l1: number, l2: number, pole: THREE.Vector3, out: THREE.Vector3): void {
