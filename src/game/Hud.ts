@@ -2,7 +2,7 @@
  * Race HUD, drawn like a comic page: paper panels with ink borders, slanted numbers, a rev counter in the middle.
  * DOM for text, two small canvases for the gauge cluster and the course map.
  */
-import { LOOK, type Settings } from './settings';
+import { LOOK, SCHEME_TIP, saveSettings, touchScheme, type Settings, type TouchScheme } from './settings';
 import { specOf } from '../core/cars';
 import { CONTROL_PRESETS } from '../core/controls';
 import { ARC, PILOT } from '../physics/CarSim';
@@ -108,8 +108,7 @@ export const HUD_CSS = /* css */ `
 @keyframes hudPopHold{0%{opacity:0;transform:translate(-50%,-50%) scale(2.2) rotate(-8deg)}12%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(-4deg)}85%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(.95) rotate(-4deg)}}
 .hud .note{position:absolute;left:50%;top:22%;transform:translateX(-50%) skewX(-8deg);background:var(--ink);color:var(--paper);font-weight:900;font-size:15px;padding:5px 14px;opacity:0;transition:opacity .2s;white-space:nowrap}
 .hud .note.on{opacity:1}
-.hud .hint{position:absolute;left:50%;top:calc(196px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(26,20,32,.8);color:var(--paper);font-size:13px;font-weight:700;line-height:1.45;padding:6px 14px;border-radius:4px;opacity:0;transition:opacity .4s;width:max-content;max-width:min(300px,80vw);text-align:center}
-.hud.land .hint{top:calc(96px + env(safe-area-inset-top))}
+.hud .hint{position:absolute;left:50%;top:calc(22% + 42px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(26,20,32,.8);color:var(--paper);font-size:13px;font-weight:700;line-height:1.45;padding:6px 14px;border-radius:4px;opacity:0;transition:opacity .4s;width:max-content;max-width:min(300px,80vw);text-align:center}
 .hud .hint.on{opacity:1}
 .hud canvas.thumb{position:absolute;left:0;top:0;opacity:0;transition:opacity .15s;will-change:transform}
 .hud canvas.thumb.on{opacity:.62}
@@ -118,7 +117,29 @@ export const HUD_CSS = /* css */ `
 @keyframes eflash{0%{opacity:var(--o,.85)}100%{opacity:0}}
 .hud.land .pace{top:calc(12px + env(safe-area-inset-top))}
 .hud.land .drift{top:calc(60px + env(safe-area-inset-top))}
-@media (max-height:430px){.hud .lap{top:calc(58px + env(safe-area-inset-top))}.hud .pos .p{font-size:32px}.hud .big{font-size:90px}.hud .reset{top:auto;left:auto;right:calc(12px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom))}}
+@media (max-height:430px){.hud .lap{top:calc(58px + env(safe-area-inset-top))}.hud .pos .p{font-size:32px}.hud .big{font-size:90px}.hud .reset{width:50px;height:50px}}
+/* [界] 点按操作：左下、右下是 ◀ ▶ 按钮（Controls.ts），把地图和底盘小仪表让开 */
+.hud.tap.port canvas.chassis{bottom:calc(122px + env(safe-area-inset-bottom));left:calc(8px + env(safe-area-inset-left))}
+.hud.tap.land canvas.map{bottom:auto;top:calc(118px + env(safe-area-inset-top));width:118px;height:118px}
+.hud.tap.land canvas.chassis{left:calc(142px + env(safe-area-inset-left))}
+/* [界] 自动刹车 / 自动倒车：速度表上方一条小字，玩家看得懂“这是车手在减速” */
+.hud .auto{position:absolute;left:50%;bottom:calc(var(--gh,110px) + 16px + env(safe-area-inset-bottom));transform:translateX(-50%) skewX(-8deg);display:flex;align-items:center;gap:5px;background:var(--paper);color:var(--ink);border:2.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);font-weight:900;font-size:12.5px;padding:2px 10px 2px 8px;white-space:nowrap;opacity:0;transition:opacity .12s}
+.hud .auto>*{transform:skewX(8deg)}
+.hud .auto i{font-style:normal;display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;border-radius:50%;background:#ff3b30;color:#fff;font-size:10px}
+.hud .auto.on{opacity:1}
+.hud .auto.back{background:var(--sun)}
+.hud .auto.back i{background:var(--ink);color:var(--sun);animation:aspin 1s linear infinite}
+@keyframes aspin{to{transform:rotate(-360deg)}}
+.hud.cock .auto{bottom:calc(34% + env(safe-area-inset-bottom))}
+/* [界] 第一次用点按：两个按钮上方各一个小气泡 */
+.hud .padtip{position:absolute;bottom:calc(116px + env(safe-area-inset-bottom));background:var(--ink);color:var(--paper);font-weight:900;font-size:12px;padding:3px 9px;border-radius:12px;white-space:nowrap;opacity:0;transition:opacity .3s;pointer-events:none}
+.hud .padtip::after{content:'';position:absolute;top:100%;border:6px solid transparent;border-top-color:var(--ink)}
+.hud .padtip.l{left:calc(14px + env(safe-area-inset-left))}.hud .padtip.l::after{left:30px}
+.hud .padtip.r{right:calc(14px + env(safe-area-inset-right))}.hud .padtip.r::after{right:30px}
+.hud.land .padtip{bottom:calc(128px + env(safe-area-inset-bottom))}.hud.land .padtip.l{left:calc(30px + env(safe-area-inset-left))}.hud.land .padtip.r{right:calc(30px + env(safe-area-inset-right))}
+.hud .padtip.on{opacity:1;animation:pbob 1s ease-in-out infinite alternate}
+@keyframes pbob{to{transform:translateY(-4px)}}
+
 `;
 
 const fmt = (t: number): string => {
@@ -210,6 +231,14 @@ export class Hud {
   private steerAsk = 0;
   private resetHold = 0;
   private resetTimer = 0;
+  // [界] Control scheme, automatic-driver status line, settings (for the first-run tips).
+  private mode: TouchScheme | '' = '';
+  private settings: Settings | null = null;
+  private readonly autoEl: HTMLElement;
+  private autoKey = '';
+  private autoHold = 0;
+  private readonly padTips: HTMLElement[];
+  private padTipTimer = 0;
 
   constructor(parent: HTMLElement) {
     this.root = el('div', 'hud', parent);
@@ -272,6 +301,8 @@ export class Hud {
     this.big = el('div', 'big', this.root);
     this.note = el('div', 'note', this.root);
     this.hint = el('div', 'hint', this.root);
+    this.autoEl = el('div', 'auto', this.root);
+    this.padTips = [el('div', 'padtip l', this.root, '按住 · 向左甩'), el('div', 'padtip r', this.root, '向右甩 · 按住')];
     this.edge = el('div', 'edge', this.root);
     HAPTIC.onFlash = (kind, k) => this.flash(kind, k);
     this.layout();
@@ -287,6 +318,7 @@ export class Hud {
 
   /** What the settings switch on or off here (and on the buzz). */
   prefs(s: Settings): void {
+    this.settings = s;
     this.showChassis = s.chassis;
     this.showThumb = s.thumbGuide;
     this.chassis.classList.toggle('off', !s.chassis);
@@ -316,6 +348,22 @@ export class Hud {
     this.lastDelta = '';
     this.gaugeKey = '';
     this.arcKey = '';
+    this.autoKey = '';
+    this.autoHold = 0;
+    this.autoEl.classList.remove('on');
+    this.padTipTimer = 0;
+    for (const t of this.padTips) t.classList.remove('on');
+    this.teach(touchScheme());
+  }
+
+  /** [界] The first run with a control scheme: one line on how it works (once per scheme, remembered). */
+  private teach(mode: TouchScheme): void {
+    const s = this.settings;
+    if (!s || !Array.isArray(s.taught) || s.taught.includes(mode)) return;
+    s.taught.push(mode);
+    saveSettings(s);
+    this.tip(SCHEME_TIP[mode], 8);
+    if (mode === 'tap') this.padTipTimer = 8;
   }
 
   layout(): void {
@@ -325,8 +373,11 @@ export class Hud {
     this.root.classList.toggle('port', this.portrait);
     this.root.classList.toggle('land', !this.portrait);
     this.dpr = Math.min(2, window.devicePixelRatio || 1);
-    this.gaugeW = this.portrait ? Math.min(240, Math.round(w * 0.56)) : Math.min(300, Math.round(Math.min(w * 0.3, h * 0.62)));
+    // (The tap pads sit in the bottom corners: the portrait gauge gives them room.)
+    const tap = touchScheme() === 'tap';
+    this.gaugeW = this.portrait ? Math.min(tap ? 220 : 240, Math.round(w * (tap ? 0.5 : 0.56))) : Math.min(300, Math.round(Math.min(w * 0.3, h * 0.62)));
     this.gaugeH = Math.round(this.gaugeW * 0.5);
+    this.root.style.setProperty('--gh', `${this.gaugeH + 8}px`);
     this.gauge.width = Math.round(this.gaugeW * this.dpr);
     this.gauge.height = Math.round(this.gaugeH * this.dpr);
     this.gauge.style.width = `${this.gaugeW}px`;
@@ -371,25 +422,33 @@ export class Hud {
     if (key === this.arcKey) return;
     this.arcKey = key;
     const dpr = this.dpr;
-    const W = 230;
-    const H = 74;
-    if (c.width !== W * dpr) {
+    // [界] Portrait: a bowl under the car. Landscape (P1-4): the car sits right on the rev counter, so the arc becomes
+    // a dome hugging the top of the dial, concentric with it, instead of a band across the car.
+    const dome = !this.portrait;
+    const pad = 12;
+    const R = dome ? Math.round(this.gaugeH * 0.9 + 13) : 168;
+    const span = dome ? 0.8 : 0.62;
+    const W = dome ? Math.round(2 * R * Math.sin(span) + 2 * pad) : 230;
+    const H = dome ? Math.round(R * (1 - Math.cos(span)) + 2 * pad) : 74;
+    if (c.width !== W * dpr || c.height !== H * dpr) {
       c.width = W * dpr;
       c.height = H * dpr;
+      c.style.width = `${W}px`;
+      c.style.height = `${H}px`;
+      // (The dial's centre is ~1% of its height above the bottom of the gauge, which stands 8 px off the screen edge.)
+      c.style.bottom = dome ? `calc(${Math.round(8 + this.gaugeH * 0.02 + R * Math.cos(span) - pad)}px + env(safe-area-inset-bottom))` : '';
     }
     const g = c.getContext('2d');
     if (!g) return;
     g.setTransform(dpr, 0, 0, dpr, 0, 0);
     g.clearRect(0, 0, W, H);
     const cx = W / 2;
-    const cy = -108;
-    const R = 168;
-    const span = 0.62;
-    // x > 0 is screen left (the angle runs clockwise from straight down).
-    const at = (x: number): number => Math.PI / 2 + x * span;
+    const cy = dome ? pad + R : -108;
+    // x > 0 is screen left (bowl: clockwise from straight down; dome: anticlockwise from straight up).
+    const at = (x: number): number => (dome ? -Math.PI / 2 - x * span : Math.PI / 2 + x * span);
     const arc = (a: number, b: number, col: string, w: number): void => {
       g.beginPath();
-      g.arc(cx, cy, R, at(Math.min(a, b)), at(Math.max(a, b)));
+      g.arc(cx, cy, R, Math.min(at(a), at(b)), Math.max(at(a), at(b)));
       g.strokeStyle = col;
       g.lineWidth = w;
       g.lineCap = 'round';
@@ -495,6 +554,8 @@ export class Hud {
   }
 
   tip(text: string, seconds = 5): void {
+    // [界] The game's first-race line is about dragging; with the pads chosen it says how the pads work instead.
+    if (text.startsWith('按住屏幕任意处') && touchScheme() === 'tap') text = SCHEME_TIP.tap;
     this.hint.textContent = text;
     this.hint.classList.add('on');
     this.hintTimer = seconds;
@@ -513,6 +574,13 @@ export class Hud {
     this.frame++;
     if (this.noteTimer > 0 && (this.noteTimer -= dt) <= 0) this.note.classList.remove('on');
     if (this.hintTimer > 0 && (this.hintTimer -= dt) <= 0) this.hint.classList.remove('on');
+    if (this.padTipTimer > 0) {
+      // Gone after 8 s, or once a pad has been used for a moment, or if the scheme was switched back.
+      if (view.mode !== 'tap' || (view.held && view.heldFor > 0.4)) this.padTipTimer = 0;
+      this.padTipTimer -= dt;
+      const on = this.padTipTimer > 0;
+      for (const t of this.padTips) t.classList.toggle('on', on);
+    }
     const race = world.race;
     const e = race.entryByCar[car.id];
     const L = this.last;
@@ -617,6 +685,19 @@ export class Hud {
     }
     this.full = fullAngle(car);
     this.steerAsk = Math.sign(view.drag) * askShare(Math.abs(view.drag), this.full);
+    // [界] The control scheme can change in the pause menu: move what sits in the pads' corners, say how they work.
+    if (view.mode !== this.mode) {
+      this.mode = view.mode;
+      this.root.classList.toggle('tap', view.mode === 'tap');
+      this.layout();
+      if (this.frame > 1) this.teach(view.mode);
+    }
+    // The stretches of the thumb's travel (steering, sweet zone) for this car: the pads ramp into and draw them.
+    const z = view.zone;
+    z[0] = thumbFor(ARC.steerAngle / this.full, this.full);
+    z[1] = thumbFor(ARC.sweetLo, this.full);
+    z[2] = thumbFor(ARC.sweetHi, this.full);
+    this.drawAuto(car, dt);
     this.drawGauge(car);
     if (this.frame % 2 === 0) this.drawMap(world, car);
     if (this.showChassis && this.frame % 2 === 1) this.drawChassis(car);
@@ -630,9 +711,16 @@ export class Hud {
    */
   private drawThumb(view: ControlsView): void {
     const c = this.thumb;
-    const on = this.showThumb && view.held;
+    const on = this.showThumb && view.held && view.mode === 'swipe';
     c.classList.toggle('on', on);
     if (!on) return;
+    // [界] One main guide: the angle arc under the car. This bar is there while the thumb finds its place, then
+    // fades back to a trace (a beginner's first touches keep it a little longer).
+    const learning = !!this.settings && this.settings.taught.length <= 1 && this.frame < 60 * 40;
+    const hold = learning ? 3 : 1.3;
+    const op = view.heldFor < hold ? 0.62 : Math.max(0.14, 0.62 - (view.heldFor - hold) * 0.8);
+    const ops = op.toFixed(2);
+    if (c.style.opacity !== ops) c.style.opacity = ops;
     const px = view.px;
     const d = clamp((view.x - view.x0) / px, -1, 1);
     const steerEnd = thumbFor(ARC.steerAngle / this.full, this.full);
@@ -698,6 +786,30 @@ export class Hud {
     g.lineWidth = 2.5;
     g.strokeStyle = '#14101e';
     g.stroke();
+  }
+
+  /**
+   * [界] What the automatic driver is doing that the player might take for a fault: braking for the corner ahead
+   * (car.engine.autoBrake), or backing off a barrier by itself (car.engine.backing, from the physics; a reverse
+   * gear stands in where that field is missing). Shown at least half a second, so it does not flicker.
+   */
+  private drawAuto(car: CarState, dt: number): void {
+    const eng = car.engine as CarState['engine'] & { backing?: boolean };
+    const backing = typeof eng.backing === 'boolean' ? eng.backing : eng.gear < 0;
+    const want = backing ? 'back' : eng.autoBrake && car.speedAbs > 3 ? 'brake' : '';
+    let show = this.autoKey;
+    if (want) {
+      show = want;
+      this.autoHold = want === 'back' ? 0.8 : 0.5;
+    } else if ((this.autoHold -= dt) <= 0) show = '';
+    if (show === this.autoKey) return;
+    this.autoKey = show;
+    if (!show) {
+      this.autoEl.classList.remove('on');
+      return;
+    }
+    this.autoEl.className = `auto on${show === 'back' ? ' back' : ''}`;
+    this.autoEl.innerHTML = show === 'back' ? '<span><i>⟲</i> 自动倒车脱困中…</span>' : '<span><i>▼</i> 入弯自动减速</span>';
   }
 
   /**
@@ -950,7 +1062,7 @@ export class Hud {
     g.textAlign = 'center';
     g.fillStyle = ink;
     g.font = `italic 900 ${Math.round(bh * 0.9)}px "DIN Condensed","Bahnschrift","Arial Narrow",Impact,sans-serif`;
-    g.fillText(eng.gear > 0 ? String(eng.gear) : 'N', gx + gw * 0.5, by + bh * 0.56);
+    g.fillText(eng.gear > 0 ? String(eng.gear) : eng.gear < 0 ? 'R' : 'N', gx + gw * 0.5, by + bh * 0.56);
     if (pending) {
       g.font = `italic 900 ${Math.round(bh * 0.3)}px "DIN Condensed","Bahnschrift","Arial Narrow",Impact,sans-serif`;
       g.fillText(`▼${eng.targetGear}`, gx + gw * 0.5, by - bh * 0.16);

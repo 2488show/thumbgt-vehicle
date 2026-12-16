@@ -3,7 +3,7 @@
  * sheet with the feel sliders. Plain DOM over the 3D view; the car being chosen stands on the start line behind it.
  */
 import { CAR_SPECS, peakPower, specOf, type CarSpec } from '../core/cars';
-import { LEVELS, TUNABLES, baseValues, choosePreset, resetTuning, setTunable, type Settings } from './settings';
+import { LEVELS, SCHEME_NAME, TUNABLES, baseValues, choosePreset, resetTuning, setTunable, type Settings, type TouchScheme, type Tunable } from './settings';
 import { COURSES } from '../core/courses';
 import { FEEL_PRESETS } from '../physics/feelPresets';
 import { buzz, canVibrate } from './haptic';
@@ -94,7 +94,33 @@ export const MENU_CSS = /* css */ `
 .menu .small{font-size:11.5px;font-weight:600;line-height:1.5;opacity:.85}
 .menu .loading{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:var(--ink);color:var(--sun);font:italic 900 34px var(--num)}
 .menu .loading.on{display:flex}
-@media (max-height:520px) and (orientation:landscape){.menu .title h1{font-size:32px}.menu .car .tag,.menu .how{display:none}.menu .stats{grid-template-columns:auto 1fr auto auto 1fr auto;gap:2px 6px;font-size:10.5px}.menu .stats .v{font-size:11.5px}.menu .car{padding:6px 10px 7px}.menu .car .name b{font-size:19px}.menu .car .nav{width:34px;height:34px}.menu .car .badges{margin:5px 0}.menu .opts{padding:6px 8px;gap:4px 8px;font-size:11.5px}.menu .opt button{padding:4px 2px;font-size:11.5px}.menu.land .sheet{top:calc(6px + env(safe-area-inset-top));gap:6px;width:min(400px,50vw)}.menu .go{font-size:19px;padding:5px 0 6px}.menu .gear{right:auto;left:calc(14px + env(safe-area-inset-left));top:auto;bottom:calc(12px + env(safe-area-inset-bottom))}}
+/* [界] 操作方式、手感说明、调校分组、吸底按钮、横屏车库可滚动 */
+.menu .pair.feel{grid-template-columns:auto minmax(0,1fr) minmax(0,1.25fr)}
+.menu .feelhint{font-size:10.5px;font-weight:700;line-height:1.35;opacity:.62;padding-left:2px}
+.menu .feelhint span{display:block;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.menu .feelhint b{display:inline-block;min-width:3.4em;margin-right:2px}
+.menu .feelhint span.sel{opacity:1;color:var(--ink)}
+.menu .feelhint span.sel b{color:var(--hot)}
+.menu .feelhint{opacity:1}.menu .feelhint span{opacity:.55}.menu .feelhint span.sel{opacity:1}
+.menu .opt button .ic{display:inline-block;font-size:10px;margin-right:3px;opacity:.85;transform:translateY(-1px)}
+.menu .dlg .tune{border-top:0;padding-top:0;gap:6px}
+.menu .tune .t input{margin:0;box-sizing:border-box;max-width:100%}
+.menu .tune .t label{min-width:0}
+.menu .tune .t label span{min-width:0;overflow-wrap:anywhere}
+.menu .grp{border:2.5px solid var(--ink);background:#fff;box-shadow:2px 2px 0 var(--ink)}
+.menu .grp>summary{list-style:none;cursor:pointer;display:flex;align-items:center;gap:8px;padding:7px 10px;font-weight:900;font-size:13.5px}
+.menu .grp>summary::-webkit-details-marker{display:none}
+.menu .grp>summary::before{content:'▶';font-size:10px;transition:transform .15s}
+.menu .grp[open]>summary::before{transform:rotate(90deg)}
+.menu .grp>summary small{margin-left:auto;font-size:11px;font-weight:800;opacity:.6}
+.menu .grp>summary small.mod{opacity:1;color:var(--hot)}
+.menu .grp .rows{display:flex;flex-direction:column;gap:7px;padding:2px 10px 10px;border-top:2px dashed var(--ink);padding-top:8px}
+.menu .dlg .btns.dock{position:sticky;bottom:-16px;margin:2px -16px -16px;padding:10px 16px 12px;background:var(--paper);border-top:3px solid var(--ink);z-index:2}
+.menu .sheet>*{flex:none}
+.menu.land .sheet{justify-content:flex-start;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:0 6px 6px 0;scrollbar-width:thin}
+.menu.land .sheet>:first-child{margin-top:auto}
+.menu.land .go{position:sticky;bottom:0;z-index:1}
+@media (max-height:520px) and (orientation:landscape){.menu .opt.g3{grid-template-columns:repeat(4,minmax(0,1fr))}.menu .opt.g3 button{padding:4px 1px;font-size:11px}.menu .feelhint{font-size:10px}.menu .title h1{font-size:32px}.menu .car .tag,.menu .how{display:none}.menu .stats{grid-template-columns:auto 1fr auto auto 1fr auto;gap:2px 6px;font-size:10.5px}.menu .stats .v{font-size:11.5px}.menu .car{padding:6px 10px 7px}.menu .car .name b{font-size:19px}.menu .car .nav{width:34px;height:34px}.menu .car .badges{margin:5px 0}.menu .opts{padding:6px 8px;gap:4px 8px;font-size:11.5px}.menu .opt button{padding:4px 2px;font-size:11.5px}.menu.land .sheet{top:calc(6px + env(safe-area-inset-top));gap:6px;width:min(400px,50vw)}.menu .go{font-size:19px;padding:5px 0 6px}.menu .gear{right:auto;left:calc(14px + env(safe-area-inset-left));top:auto;bottom:calc(12px + env(safe-area-inset-bottom))}}
 @media (orientation:portrait){.menu .title h1{font-size:36px}.menu .title p{font-size:11px}.menu .how small{display:none}.menu .opts{gap:5px 8px}}
 @media (max-height:720px) and (orientation:portrait){.menu .car .tag{min-height:0}.menu .how{display:none}}
 `;
@@ -233,7 +259,10 @@ export class Menu {
       ],
       pair,
     );
-    this.feelRow(pair, undefined, '手感');
+    this.schemeRow(pair);
+    const feel = el('div', 'pair feel', opts);
+    this.feelRow(feel, undefined, '手感');
+    el('div', 'feelhint', feel);
     this.pbLine = el('div', 'pb', opts);
     this.how = el('div', 'how', opts);
     this.soundNote = el('div', 'snd', opts);
@@ -262,7 +291,13 @@ export class Menu {
   private refreshHow(): void {
     const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     const course = COURSES.find((c) => c.id === this.s.trackId) ?? COURSES[0];
-    this.how.innerHTML = `<b>${course.name}</b>：${course.description}<br>${touch ? '按住屏幕任意处<b>左右拉</b>' : '按 <b>← →</b> 或 A D'}：拉多少，车尾甩多少；松手收直。<small>${course.credit ?? ''}</small>`;
+    const ctl = !touch
+      ? '按 <b>← →</b> 或 A D：车尾往那边甩；松手收直。'
+      : this.s.control === 'tap'
+        ? '按住左下 <b>◀</b> / 右下 <b>▶</b>：按得越久车尾甩得越多；松手收直。'
+        : '按住屏幕任意处<b>左右拉</b>：拉多少，车尾甩多少；松手收直。';
+    this.how.innerHTML = `<b>${course.name}</b>：${course.description}<br>${ctl}<small>${course.credit ?? ''}</small>`;
+    this.refreshFeelHint();
   }
 
   private refresh(): void {
@@ -298,6 +333,38 @@ export class Menu {
       `<span class="tg"><b class="gold">金</b> ${formatTime(t.gold)} · <b class="silver">银</b> ${formatTime(t.silver)} · <b class="bronze">铜</b> ${formatTime(t.bronze)}</span>` +
       `<span class="num">${run ? `${m ? `<b class="${m}">${MEDAL_NAME[m]}</b> ` : ''}${formatTime(run.time)}` : `<small>${spec.name} 还没跑过</small>`}</span>`;
     this.refreshHow();
+  }
+
+  /** [界] The touch scheme row: 滑动 (drag anywhere) or 点按 (hold the ◀ ▶ pads). Remembered; live even mid-race. */
+  private schemeRow(parent: HTMLElement, label = '操作'): void {
+    el('span', '', parent, label);
+    const o = el('div', 'opt', parent);
+    const icon: Record<TouchScheme, string> = { swipe: '⇆', tap: '◀▶' };
+    for (const m of ['swipe', 'tap'] as TouchScheme[]) {
+      const b = el('button', '', o, `<span class="ic">${icon[m]}</span>${SCHEME_NAME[m]}`);
+      b.dataset.scheme = m;
+      b.classList.toggle('sel', this.s.control === m);
+      b.addEventListener('click', () => {
+        this.s.control = m;
+        this.cb.onUi();
+        this.cb.onChange();
+        for (const x of this.root.querySelectorAll<HTMLButtonElement>('button[data-scheme]')) x.classList.toggle('sel', x.dataset.scheme === this.s.control);
+        this.toast(m === 'tap' ? '操作「点按」：按住左下 ◀ 或右下 ▶，按得越久甩得越多，松手回正' : '操作「滑动」：按住屏幕任意处左右拉，拉多少甩多少，松手回正');
+        this.refreshHow();
+      });
+    }
+  }
+
+  /** [界] One line per feel preset beside the buttons, the chosen one in ink. */
+  private refreshFeelHint(): void {
+    const say: Record<string, string> = { grippy: '容错高、甩起来顺', rally: '贴近真车砂石极限' };
+    const html = ['grippy', 'rally']
+      .map((id) => {
+        const p = FEEL_PRESETS.find((x) => x.id === id);
+        return p ? `<span class="${this.s.feel === id ? 'sel' : ''}"><b>${p.name}</b>${say[id]}</span>` : '';
+      })
+      .join('');
+    for (const h of this.root.querySelectorAll<HTMLElement>('.feelhint')) if (h.innerHTML !== html) h.innerHTML = html;
   }
 
   /** The feel preset row: one button per preset in src/physics/feelPresets.ts; the choice is remembered. */
@@ -370,8 +437,8 @@ export class Menu {
     return this.dlg;
   }
 
-  private buttons(parent: HTMLElement, list: [string, () => void, boolean?][]): void {
-    const row = el('div', 'btns', parent);
+  private buttons(parent: HTMLElement, list: [string, () => void, boolean?][], cls = ''): void {
+    const row = el('div', `btns${cls ? ` ${cls}` : ''}`, parent);
     for (const [text, fn, main] of list) {
       const b = el('button', main ? 'main' : '', row, text);
       b.addEventListener('click', () => {
@@ -388,6 +455,10 @@ export class Menu {
     this.audioLines(d);
     const o = el('div', 'opts', d);
     this.feelRow(o);
+    el('span', '', o);
+    el('div', 'feelhint', o);
+    this.schemeRow(o);
+    this.refreshFeelHint();
     this.buttons(d, [
       ['继续', () => this.cb.onResume(), true],
       ['重新开始', () => this.cb.onRestart()],
@@ -525,6 +596,10 @@ export class Menu {
     this.toggle(fb, '拇指轨迹', 'thumbGuide');
     el('div', 'small', d, canVibrate() ? '换挡（升挡轻、降挡重）、擦墙、完美漂移、助推会震一下。' : '苹果网页没有震动接口，这里用的是变通办法，未必有感觉；“边缘闪光”是不靠震动的替代：屏幕边缘短闪一下，降挡和擦墙时转速表抖一下。');
     this.buttons(d, [['试一下震动和闪光', () => buzz('test')]]);
+    el('div', 'sec', d, '操作');
+    const co = el('div', 'opts', d);
+    this.schemeRow(co, '手机上');
+    el('div', 'small', d, '滑动：按住屏幕任意处左右拉，拉多少甩多少。点按：按住左下 ◀ / 右下 ▶，按得越久甩得越多（先转向，约半秒进甜区）。都是松手回正；电脑上用 ← →。');
     el('div', 'sec', d, '手感');
     const fo = el('div', 'opts', d);
     const note = el('div', 'feelnote', d);
@@ -534,6 +609,16 @@ export class Menu {
     };
     const tune = el('div', 'tune', d);
     const rows: { id: string; input: HTMLInputElement; val: HTMLElement; mark: HTMLElement }[] = [];
+    // [界] The sliders in folded groups (one open at a time is enough on a phone); each says how many were changed.
+    const groups: { name: string; test: (id: string) => boolean; ids: string[]; count?: HTMLElement }[] = [
+      { name: '操作', test: (id) => id.startsWith('touch.') || id.startsWith('tap.'), ids: [] },
+      { name: '自动车手', test: (id) => id.startsWith('pilot.'), ids: [] },
+      { name: '抓地与甩尾', test: (id) => id.startsWith('arc.'), ids: [] },
+      { name: '整体速度与车身', test: (id) => id.startsWith('game.') || id.startsWith('body.'), ids: [] },
+      { name: '镜头', test: (id) => ['camera.dist', 'camera.height', 'camera.fov', 'camera.vert', 'camera.slide', 'camera.roll'].includes(id), ids: [] },
+      { name: '画面反馈', test: (id) => id.startsWith('camera.'), ids: [] },
+      { name: '其它', test: () => true, ids: [] },
+    ];
     const syncRows = (): void => {
       const base = baseValues(this.s);
       for (const r of rows) {
@@ -543,32 +628,52 @@ export class Menu {
         r.val.textContent = String(t.value);
         r.mark.textContent = r.id in this.s.tuning ? `（默认 ${base[r.id] ?? ''}）` : '';
       }
+      for (const g of groups) {
+        if (!g.count) continue;
+        const n = g.ids.filter((id) => id in this.s.tuning).length;
+        g.count.textContent = n ? `改过 ${n} 项` : `${g.ids.length} 项`;
+        g.count.classList.toggle('mod', n > 0);
+      }
     };
     this.feelRow(fo, () => {
       sync();
       syncRows();
     });
     sync();
-    el('div', 'small', d, '下面是手感参数，拖动立刻生效（比赛中也可以在暂停里调）。只有改过的才会记在这台设备上。');
+    el('div', 'small', d, '下面是手感参数，按组展开，拖动立刻生效（比赛中也可以在暂停里调）。只有改过的才会记在这台设备上。');
     d.appendChild(tune);
+    const byGroup = new Map<(typeof groups)[number], Tunable[]>();
     for (const t of TUNABLES) {
-      const row = el('div', 't', tune);
-      const label = el('label', '', row, `<span>${t.label}</span>`);
-      const mark = el('small', '', label.firstElementChild as HTMLElement);
-      mark.style.opacity = '.6';
-      const val = el('b', '', label, String(t.value));
-      const input = el('input', '', row);
-      input.type = 'range';
-      input.min = String(t.min);
-      input.max = String(t.max);
-      input.step = String(t.step);
-      input.value = String(t.value);
-      input.addEventListener('input', () => {
-        setTunable(this.s, t.id, Number(input.value));
-        this.cb.onChange();
-        syncRows();
-      });
-      rows.push({ id: t.id, input, val, mark });
+      const g = groups.find((x) => x.test(t.id)) as (typeof groups)[number];
+      g.ids.push(t.id);
+      byGroup.set(g, [...(byGroup.get(g) ?? []), t]);
+    }
+    for (const g of groups) {
+      const list = byGroup.get(g);
+      if (!list) continue;
+      const det = el('details', 'grp', tune);
+      const sum = el('summary', '', det, `<span>${g.name}</span>`);
+      g.count = el('small', '', sum);
+      const box = el('div', 'rows', det);
+      for (const t of list) {
+        const row = el('div', 't', box);
+        const label = el('label', '', row, `<span>${t.label}</span>`);
+        const mark = el('small', '', label.firstElementChild as HTMLElement);
+        mark.style.opacity = '.6';
+        const val = el('b', '', label, String(t.value));
+        const input = el('input', '', row);
+        input.type = 'range';
+        input.min = String(t.min);
+        input.max = String(t.max);
+        input.step = String(t.step);
+        input.value = String(t.value);
+        input.addEventListener('input', () => {
+          setTunable(this.s, t.id, Number(input.value));
+          this.cb.onChange();
+          syncRows();
+        });
+        rows.push({ id: t.id, input, val, mark });
+      }
     }
     syncRows();
     this.buttons(d, [
@@ -589,6 +694,6 @@ export class Menu {
         },
         true,
       ],
-    ]);
+    ], 'dock');
   }
 }
