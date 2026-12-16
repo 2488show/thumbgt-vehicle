@@ -41,7 +41,7 @@ uniform float uRoadW;
 uniform vec3 uVergeA; uniform vec3 uVergeB;
 #ifdef ROAD_ICE
 uniform sampler2D uIce; uniform float uIceLen;
-uniform sampler2D uRefl; uniform mat4 uReflMat; uniform float uReflOn;
+uniform sampler2D uRefl; uniform mat4 uReflMat; uniform float uReflOn; uniform vec2 uReflTexel;
 #endif
 ${ROAD_NOISE_GLSL}
 float rRough = 1.0; vec3 rNW = vec3(0.0, 1.0, 0.0); vec3 rEmis = vec3(0.0); float rIce = 0.0;
@@ -239,8 +239,13 @@ if (uReflOn > 0.5 && rIce > 0.01) {
   vec3 Vv = normalize(cameraPosition - vRW);
   float ndv = clamp(dot(rNW, Vv), 0.0, 1.0);
   float F = mix(0.45, 1.0, pow(1.0 - ndv, 3.0));
-  vec4 rp = uReflMat * vec4(vRW + vec3(rNW.x, 0.0, rNW.z) * 0.6, 1.0);
-  vec3 refl = texture2DProj(uRefl, rp).rgb;
+  vec4 rp = uReflMat * vec4(vRW + vec3(rNW.x, 0.0, rNW.z) * 0.15, 1.0);
+  // 5 点取样，反射略柔（参考视频里的冰面倒影也是软的），也盖住半分辨率的锯齿。
+  vec2 ruv = rp.xy / rp.w;
+  vec2 tx = uReflTexel * 1.6;
+  vec3 refl = texture2D(uRefl, ruv).rgb * 0.4
+    + (texture2D(uRefl, ruv + vec2(tx.x, tx.y)).rgb + texture2D(uRefl, ruv + vec2(-tx.x, tx.y)).rgb
+    + texture2D(uRefl, ruv + vec2(tx.x, -tx.y)).rgb + texture2D(uRefl, ruv - tx).rgb) * 0.15;
   totalEmissiveRadiance += refl * F * rIce * 0.85;
   diffuseColor.rgb *= 1.0 - F * rIce * 0.6;
 }
@@ -270,12 +275,13 @@ export const makeRoadMaterial = (kind: RoadKind, opts: RoadMaterialOptions = {})
     if (mask.any) {
       iceTex = mask.tex;
       defines.ROAD_ICE = '';
-      reflector = new IceReflector(findIceZones(opts.track), 0.5);
+      reflector = new IceReflector(findIceZones(opts.track), 0.6);
       uniforms.uIce = { value: iceTex };
       uniforms.uIceLen = { value: opts.track.length };
       uniforms.uRefl = { value: reflector.target.texture };
       uniforms.uReflMat = { value: reflector.textureMatrix };
       uniforms.uReflOn = { value: 0 };
+      uniforms.uReflTexel = { value: new THREE.Vector2(1 / 512, 1 / 512) };
       const refl = reflector;
       mat.onBeforeRender = (renderer, scene, camera, _geo, object) => {
         if (visQuality() !== 'high') {
@@ -284,6 +290,7 @@ export const makeRoadMaterial = (kind: RoadKind, opts: RoadMaterialOptions = {})
         }
         refl.update(renderer, scene, camera, object);
         uniforms.uReflOn.value = refl.on;
+        (uniforms.uReflTexel.value as THREE.Vector2).set(1 / refl.target.width, 1 / refl.target.height);
       };
     } else mask.tex.dispose();
   }
