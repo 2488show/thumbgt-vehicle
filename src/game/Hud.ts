@@ -8,17 +8,15 @@ import { CONTROL_PRESETS } from '../core/controls';
 import { ARC, PILOT } from '../physics/CarSim';
 import { askShare } from '../physics/Feel';
 import type { CarState, World } from '../core/types';
+import type { TrackSpline } from '../core/track/TrackSpline';
+import { upcoming, type Pacenote } from '../race/Pacenotes';
+import { MEDAL_NAME, type StageTargets } from '../race/targets';
 import type { ControlsView } from './Controls';
 import { HAPTIC, buzz, type Buzz } from './haptic';
 
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, x));
 
-/**
- * The thumb → angle curve of the feel model, as a share of the car's full angle, for a thumb share `ax` (0..1).
- * Mirrors the curve in CarSim.prepareCar (arcade branch) and reads only its exported numbers (ARC.steerAngle,
- * PILOT.gripZone), so a change of those numbers moves the guide with it. If the feel model is moved to
- * src/physics/Feel.ts and exports its curve, call that here instead (one place).
- */
+/** The thumb → angle curve lives in the feel model (physics/Feel.ts, askShare); the guide and the recorder use that one. */
 export { askShare };
 
 /** Inverse of askShare: the thumb share that asks for `share` of the full angle (1 if out of reach). */
@@ -75,12 +73,28 @@ export const HUD_CSS = /* css */ `
 .hud canvas.chassis{position:absolute;left:calc(6px + env(safe-area-inset-left));bottom:calc(10px + env(safe-area-inset-bottom));width:64px;height:96px;opacity:.92}
 .hud.land canvas.chassis{left:calc(152px + env(safe-area-inset-left))}
 .hud canvas.chassis.off{display:none}
-.hud .tow{left:50%;top:calc(64px + env(safe-area-inset-top));transform:translateX(-50%) skewX(-8deg);background:#fff;display:flex;align-items:center;gap:8px;font-weight:900;font-size:13px;opacity:0;transition:opacity .15s}
-.hud .tow.on{opacity:1}
-.hud .tow .bar{width:84px;height:10px;border:2px solid var(--ink);background:var(--paper)}
-.hud .tow .bar i{display:block;height:100%;background:var(--teal);width:0}
+.hud .pace{position:absolute;left:50%;top:calc(98px + env(safe-area-inset-top));transform:translateX(-50%);display:flex;align-items:center;gap:6px;opacity:0;transition:opacity .15s;white-space:nowrap}
+.hud .pace.on{opacity:1}
+.hud .pace .n{background:var(--paper);border:2.5px solid var(--ink);border-radius:14px;padding:2px 11px 2px 9px;font-weight:900;font-size:16px;box-shadow:2px 2px 0 var(--ink);display:flex;align-items:center;gap:5px}
+.hud .pace .n i{font-style:normal;font-size:15px}
+.hud .pace .n.warn{background:var(--sun)}
+.hud .pace .n.ice{background:#cfefff}
+.hud .pace .n.dim{opacity:.7;font-size:13.5px}
+.hud .pace .j{font-size:11px;font-weight:900;opacity:.8}
+.hud .split{position:absolute;left:50%;top:30%;transform:translateX(-50%) skewX(-8deg);background:var(--ink);color:var(--paper);padding:4px 14px;font-weight:900;font-size:14px;display:flex;gap:10px;align-items:baseline;opacity:0;transition:opacity .25s;white-space:nowrap}
+.hud .split.on{opacity:1}
+.hud .split .num{font-size:20px}
+.hud .split .dn{color:#5fe0b8}
+.hud .split .up{color:#ff8a70}
+.hud .time .tg .gold{color:#a77800}
+.hud .time .tg .silver{color:#6d7380}
+.hud .time .tg .bronze{color:#9a5a22}
+.hud .view{position:absolute;top:calc(58px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:42px;height:30px;pointer-events:auto;background:var(--paper);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:8px;font:900 11px var(--zh);color:var(--ink);padding:0;cursor:pointer;display:none}
+.hud .view.on{display:block}
+.hud .view:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+.hud.cock canvas.gauge,.hud.cock .arc{display:none}
 .hud .arc{position:absolute;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));width:230px;height:74px;transform:translateX(-50%);opacity:0;pointer-events:none}
-.hud .drift{left:50%;top:calc(104px + env(safe-area-inset-top));transform:translateX(-50%) skewX(-8deg) rotate(-2deg);background:var(--hot);color:#fff;border-color:var(--ink);opacity:0;transition:opacity .2s;text-align:center;white-space:nowrap}
+.hud .drift{left:50%;top:calc(136px + env(safe-area-inset-top));transform:translateX(-50%) skewX(-8deg) rotate(-2deg);background:var(--hot);color:#fff;border-color:var(--ink);opacity:0;transition:opacity .2s;text-align:center;white-space:nowrap}
 .hud .drift.on{opacity:1}
 .hud .drift.bank{background:var(--teal)}
 .hud .drift.lost{background:#6b6177}
@@ -103,6 +117,8 @@ export const HUD_CSS = /* css */ `
 .hud .edge{position:absolute;inset:0;opacity:0;box-shadow:inset 0 0 0 var(--w,10px) var(--c,#fff)}
 .hud .edge.go{animation:eflash var(--t,.2s) ease-out}
 @keyframes eflash{0%{opacity:var(--o,.85)}100%{opacity:0}}
+.hud.land .pace{top:calc(12px + env(safe-area-inset-top))}
+.hud.land .drift{top:calc(60px + env(safe-area-inset-top))}
 @media (max-height:430px){.hud .lap{top:calc(58px + env(safe-area-inset-top))}.hud .pos .p{font-size:32px}.hud .big{font-size:90px}.hud .reset{top:auto;left:auto;right:calc(12px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom))}}
 `;
 
@@ -141,8 +157,18 @@ export class Hud {
   private readonly chassis: HTMLCanvasElement;
   private readonly thumb: HTMLCanvasElement;
   private readonly edge: HTMLElement;
-  private readonly tow: HTMLElement;
-  private readonly towBar: HTMLElement;
+  private readonly pace: HTMLElement;
+  private readonly splitEl: HTMLElement;
+  private readonly viewBtn: HTMLButtonElement;
+  private splitTimer = 0;
+  private paceKey = '';
+  private readonly paceNow: Pacenote[] = [];
+  private notes: Pacenote[] = [];
+  private track: TrackSpline | null = null;
+  private targets: StageTargets | null = null;
+  private cockpit = false;
+  /** Called when the player taps the view button (cockpit ↔ chase). */
+  onView: (() => void) | null = null;
   private readonly drift: HTMLElement;
   private readonly driftNum: HTMLElement;
   private readonly driftLbl: HTMLElement;
@@ -160,6 +186,8 @@ export class Hud {
   private mapBox = { x0: 0, z0: 0, scale: 1, ox: 0, oz: 0 };
   private mapBase: HTMLCanvasElement | null = null;
   private last = { pos: -1, of: -1, lap: -1, laps: -1, pb: -2, lastLap: -1 };
+  private lastDelta = '';
+  private lastKm = '';
   private frame = 0;
   /** Gauge face drawn once per car and size; only the needle, lamps and numbers are drawn each frame. */
   private dial: HTMLCanvasElement | null = null;
@@ -231,8 +259,12 @@ export class Hud {
     this.gauge = el('canvas', 'gauge', this.root);
     this.map = el('canvas', 'map', this.root);
     this.chassis = el('canvas', 'chassis', this.root);
-    this.tow = el('div', 'panel tow', this.root, '<span>尾流</span><span class="bar"><i></i></span><span class="num pct">0%</span>');
-    this.towBar = this.tow.querySelector('i') as HTMLElement;
+    this.pace = el('div', 'pace', this.root);
+    this.splitEl = el('div', 'split', this.root);
+    this.viewBtn = el('button', 'view', this.root, '车内');
+    this.viewBtn.setAttribute('aria-label', '切换视角');
+    this.viewBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    this.viewBtn.addEventListener('click', () => this.onView?.());
     this.arc = document.createElement('canvas');
     this.arc.className = 'arc';
     this.root.appendChild(this.arc);
@@ -265,15 +297,26 @@ export class Hud {
     HAPTIC.flash = s.flash;
   }
 
-  /** A new race: the personal best of this car on this course (0 = never run), and a clean slate. */
-  begin(pb: number, solo: boolean): void {
+  /**
+   * A new stage: the personal best of this car on this course (0 = never run), the medal times, the pacenotes and
+   * a clean slate.
+   */
+  begin(pb: number, solo: boolean, stage?: { targets: StageTargets; notes: Pacenote[]; track: TrackSpline }): void {
     this.pb = pb > 0 ? pb : 0;
+    this.targets = stage?.targets ?? null;
+    this.notes = stage?.notes ?? [];
+    this.track = stage?.track ?? null;
+    this.paceKey = '';
+    this.pace.classList.remove('on');
+    this.splitEl.classList.remove('on');
+    this.splitTimer = 0;
     this.last = { pos: -1, of: -1, lap: -1, laps: -1, pb: -2, lastLap: -1 };
     this.lastGear = -1;
     this.bankTimer = 0;
     this.driftShown = '';
     this.root.classList.toggle('solo', solo);
     this.timeLast.classList.remove('on');
+    this.lastDelta = '';
     this.gaugeKey = '';
     this.arcKey = '';
   }
@@ -417,6 +460,34 @@ export class Hud {
     if (kind === 'wall') this.gearPop(true);
   }
 
+  /** A split line passed: its time from the start and the gap to the reference run (NaN without one). */
+  split(index: number, count: number, time: number, delta: number): void {
+    const last = index === count - 1;
+    const d = Number.isFinite(delta) ? `<span class="num ${delta < 0 ? 'dn' : 'up'}">${delta < 0 ? '−' : '+'}${Math.abs(delta).toFixed(2)}</span>` : '';
+    this.splitEl.innerHTML = `<span>${last ? '终点' : `分段 ${index + 1}`}</span><span class="num">${fmt(time)}</span>${d}`;
+    this.splitEl.classList.add('on');
+    this.splitTimer = last ? 3.5 : 2.6;
+  }
+
+  /**
+   * First-person cockpit: the in-car LED strip and gear readout take over from the 2D rev counter and the angle
+   * arc, so those are hidden; the timer, pacenotes, thumb guide and (optional) chassis gauge stay.
+   */
+  setCockpitMode(on: boolean): void {
+    this.cockpit = on;
+    this.root.classList.toggle('cock', on);
+    this.viewBtn.textContent = on ? '追尾' : '车内';
+  }
+
+  /** Show the view button only where a cockpit camera exists. */
+  showViewButton(on: boolean): void {
+    this.viewBtn.classList.toggle('on', on);
+  }
+
+  get isCockpit(): boolean {
+    return this.cockpit;
+  }
+
   /** Big centre call-out. `zh` picks the Chinese face; `hold` keeps it up a little longer. */
   shout(text: string, zh = false, hold = false): void {
     const b = this.big;
@@ -462,34 +533,66 @@ export class Hud {
         L.pos = e.position;
         L.of = n;
       }
-      const lap = Math.min(race.totalLaps, Math.max(1, e.lapsCompleted + 1));
-      if (lap !== L.lap || race.totalLaps !== L.laps) {
-        this.lapN.textContent = `${lap}/${race.totalLaps}`;
-        L.lap = lap;
-        L.laps = race.totalLaps;
-      }
-      if (this.frame % 3 === 0) this.timeNow.textContent = fmt(race.phase === 'racing' || race.phase === 'green' || race.phase === 'finished' ? e.currentLapTime : 0);
-      if (e.lastLap !== L.lastLap) {
-        // A lap is done: how it compares with the best before it, then the best moves on.
-        if (e.lastLap > 0) {
-          const d = this.pb > 0 ? e.lastLap - this.pb : 0;
-          this.timeLast.innerHTML = this.pb > 0 ? `<span>上圈</span><span class="num ${d < 0 ? 'dn' : 'up'}">${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}</span>` : `<span>上圈</span><span class="num">${fmt(e.lastLap)}</span>`;
-          this.timeLast.classList.add('on');
-          if (!(this.pb > 0) || e.lastLap < this.pb) this.pb = e.lastLap;
+      const stage = race.totalLaps === 1 && this.track;
+      if (stage) {
+        // A stage: how far along it, not which lap.
+        const km = `${(Math.min(e.runDistance, this.track!.length) / 1000).toFixed(1)}/${(this.track!.length / 1000).toFixed(1)}`;
+        if (km !== this.lastKm) {
+          this.lapN.textContent = km;
+          (this.lapN.previousElementSibling as HTMLElement).textContent = '赛段 km';
+          this.lastKm = km;
         }
+      } else {
+        const lap = Math.min(race.totalLaps, Math.max(1, e.lapsCompleted + 1));
+        if (lap !== L.lap || race.totalLaps !== L.laps) {
+          this.lapN.textContent = `${lap}/${race.totalLaps}`;
+          (this.lapN.previousElementSibling as HTMLElement).textContent = '圈';
+          L.lap = lap;
+          L.laps = race.totalLaps;
+        }
+      }
+      const running = race.phase === 'racing' || race.phase === 'green' || race.phase === 'finished';
+      if (this.frame % 3 === 0) this.timeNow.textContent = fmt(running && e.status === 'racing' ? e.currentLapTime : e.status === 'finished' ? e.finishTime : 0);
+      // Live gap to the best run at this point of the stage (only once there is a best run to race).
+      if (this.frame % 6 === 0) {
+        const d = e.status === 'racing' && running ? e.liveDelta : NaN;
+        const txt = Number.isFinite(d) ? `${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}` : '';
+        if (txt !== this.lastDelta) {
+          this.lastDelta = txt;
+          this.timeLast.innerHTML = txt ? `<span>比最好</span><span class="num ${d < 0 ? 'dn' : 'up'}">${txt}</span>` : '';
+          this.timeLast.classList.toggle('on', !!txt);
+        }
+      }
+      if (e.lastLap !== L.lastLap) {
+        if (e.lastLap > 0 && (!(this.pb > 0) || e.lastLap < this.pb)) this.pb = e.lastLap;
         L.lastLap = e.lastLap;
       }
       if (this.pb !== L.pb) {
-        this.timeBest.innerHTML = `<span>最好</span><span class="num">${this.pb > 0 ? fmt(this.pb) : '首次'}</span>`;
+        // The next medal still to win (or the best time, once gold is in hand).
+        const t = this.targets;
+        let tg = '';
+        if (t) {
+          const want = !(this.pb > 0) || this.pb > t.bronze ? 'bronze' : this.pb > t.silver ? 'silver' : this.pb > t.gold ? 'gold' : '';
+          if (want) tg = `<span class="${want}">${MEDAL_NAME[want]}</span><span class="num">${fmt(t[want])}</span>`;
+        }
+        this.timeBest.innerHTML = tg || `<span>最好</span><span class="num">${this.pb > 0 ? fmt(this.pb) : '首次'}</span>`;
+        this.timeBest.classList.add('tg');
         L.pb = this.pb;
       }
     }
-    // Slipstream.
-    const tow = car.aero.slipstream;
-    this.tow.classList.toggle('on', tow > 0.03);
-    if (tow > 0.03) {
-      this.towBar.style.width = `${Math.min(100, (tow / 0.34) * 100).toFixed(0)}%`;
-      (this.tow.lastElementChild as HTMLElement).textContent = `-${Math.round(tow * 100)}%`;
+    if (this.splitTimer > 0 && (this.splitTimer -= dt) <= 0) this.splitEl.classList.remove('on');
+    // Pacenotes: the next call (and the one straight after it), a little ahead of the car.
+    if (this.track && this.notes.length && this.frame % 4 === 0) {
+      const live = e && e.status === 'racing' && race.phase !== 'formation' && race.phase !== 'lights';
+      const now = live ? upcoming(this.notes, this.track, car.track.s, car.speedAbs, this.paceNow) : [];
+      const key = now.map((n) => n.s).join(',');
+      if (key !== this.paceKey) {
+        this.paceKey = key;
+        this.pace.innerHTML = now
+          .map((n, i) => `${i ? '<span class="j">接</span>' : ''}<span class="n${n.warn ? (n.text === '冰' ? ' ice' : ' warn') : ''}${i ? ' dim' : ''}"><i>${n.icon}</i>${n.text}</span>`)
+          .join('');
+        this.pace.classList.toggle('on', now.length > 0);
+      }
     }
     // Drift: the live chain, or for a moment after it ends, what it was worth. Text only on a change.
     if (this.bankTimer > 0) this.bankTimer -= dt;

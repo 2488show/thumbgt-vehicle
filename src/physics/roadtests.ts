@@ -65,7 +65,7 @@ export const PAD_DEF: TrackDefinition = {
   description: 'test',
 };
 
-export const PEDALS: Assists = { tractionControl: 'off', abs: true, autoGears: true, steeringAssist: false, brakingAssist: false, racingLine: 'off', pitAssist: false, ersAssist: false, drsAssist: false };
+export const PEDALS: Assists = { tractionControl: 'off', abs: true, autoGears: true, steeringAssist: false, brakingAssist: false, racingLine: 'off' };
 // The two player modes are tested exactly as the game ships them.
 export const THUMB: Assists = CONTROL_PRESETS.thumb;
 
@@ -97,7 +97,7 @@ export const session = (def: TrackDefinition, specIds: string[], assists: Assist
   const physics = new VehiclePhysics();
   const cars = physics.createSession({ trackDef: def, track, teams: TEAMS, drivers: DRIVERS, teamById: TEAM_BY_ID, driverById: DRIVER_BY_ID, config }, entries);
   for (const c of cars) physics.setAssists(c.id, assists);
-  const race = { sessionType: 'practice', phase: 'racing', time: 0, timeRemaining: -1, lightsOn: 0, totalLaps: 10, leaderLap: 0, entries: [], entryByCar: [], sectorFlags: ['green', 'green', 'green'], globalFlag: 'green', drsEnabled: false, fastestLap: null, messages: [], safetyCarSpeed: 0, results: null } as RaceState;
+  const race: RaceState = { sessionType: 'practice', phase: 'racing', time: 0, lightsOn: 0, totalLaps: 10, leaderLap: 0, entries: [], entryByCar: [], splitCount: 1, results: null };
   const world: World = { mode: 'live', config, trackDef: def, track, cars, race, env: createEnvironment(14), playerCarId: 0, time: 0, realTime: 0, paused: false, racingLine: null, teams: TEAMS, drivers: DRIVERS, teamById: TEAM_BY_ID, driverById: DRIVER_BY_ID };
   return { world, physics, cars, inputs: cars.map(() => createDefaultInput()), track };
 };

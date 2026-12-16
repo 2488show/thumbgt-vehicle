@@ -14,7 +14,7 @@ import type { Assists, CarEntryConfig, CarState, DriverInput, SessionConfig, Tra
 import { createDefaultInput, createEnvironment } from '../core/world';
 import { AIDrivers } from '../ai/AIDrivers';
 import { VehiclePhysics } from '../physics/VehiclePhysics';
-import { RaceDirector } from '../race/RaceDirector';
+import { StageDirector } from '../race/StageDirector';
 import { AI_ASSISTS, CONTROL_PRESETS } from '../core/controls';
 import { pilotBot } from './bots';
 import { ARC, FEEL_STATS, PILOT } from '../physics/Feel';
@@ -94,7 +94,7 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
   const entries: CarEntryConfig[] = lineup.map((d, i) => ({ carId: i, driverId: d.id, teamId: d.teamId, isPlayer: i === 0, compound: 'medium', gridPosition: lineup.length - i }));
   const physics = new VehiclePhysics();
   const ai = new AIDrivers();
-  const race = new RaceDirector();
+  const race = new StageDirector();
   const env = createEnvironment(trackDef.environment.timeOfDay);
   const partial = { trackDef, track: spline, teams: TEAMS, drivers: DRIVERS, teamById: TEAM_BY_ID, driverById: DRIVER_BY_ID, config };
   const cars = physics.createSession(partial, entries);

@@ -10,7 +10,7 @@ import { Post } from './Post';
 import { Camera } from './Camera'; // [丙]
 import { buzz } from './haptic'; // [丁] 触觉事件
 import { MAX_PHYSICS_STEPS_PER_FRAME, PHYSICS_DT } from '../core/constants';
-import { CAR_SPECS, peakPower, specOf } from '../core/cars';
+import { CAR_SPECS, specOf } from '../core/cars';
 import { AI_ASSISTS, CONTROL_PRESETS, type ControlMode } from '../core/controls';
 import { COURSES } from '../core/courses';
 import { events } from '../core/events';
@@ -20,22 +20,31 @@ import type { CarEntryConfig, CarState, DriverDef, SessionConfig, World } from '
 import { createEnvironment } from '../core/world';
 import { AIDrivers } from '../ai/AIDrivers';
 import { VehiclePhysics } from '../physics/VehiclePhysics';
-import { RaceDirector } from '../race/RaceDirector';
+import { StageDirector } from '../race/StageDirector';
+import { buildPacenotes, type Pacenote } from '../race/Pacenotes';
+import { MEDAL_NAME, medalFor, stageTargets, type StageTargets } from '../race/targets';
+import { GhostCar, GhostRecorder, loadBest, saveBest, type StageBest } from './Ghost';
 import { buildCarMesh, shadowTexture, type CarView } from './CarMesh';
 import { Controls } from './Controls';
 import { Fx, SPRITE } from './Fx';
 import { Hud, formatTime } from './Hud';
-import { Menu, type ResultRow } from './Menu';
+import { Menu } from './Menu';
 import { Sound } from './Sound';
 // [乙] 真机录制器
 import { Recorder } from './Recorder';
 // [乙] end
 import { buildTrackScene, type TrackScene } from './TrackScene';
-import { LEVELS, applyTunable, installTuning, loadSettings, saveSettings, type Settings, LOOK } from './settings';
+import { applyTunable, installTuning, loadSettings, saveSettings, type Settings, LOOK } from './settings';
 import { PAL } from './toon';
 import { pilotBot } from '../sim/bots';
 
 type Phase = 'garage' | 'loading' | 'grid' | 'race' | 'paused' | 'results';
+
+/**
+ * The first-person cockpit view is the camera's (Camera.ts, the visual side): when it adds
+ * `cockpit(car, dt, lead, track, time)` with the same arguments as `chase`, the game offers it (view button, setting).
+ */
+type CockpitCamera = Camera & { cockpit?: (car: CarState, dt: number, lead: number, track: TrackSpline, time: number) => void };
 
 const wrapPi = (a: number): number => {
   while (a > Math.PI) a -= Math.PI * 2;
@@ -71,7 +80,7 @@ export class Game {
   private phase: Phase = 'garage';
   private physics: VehiclePhysics | null = null;
   private ai: AIDrivers | null = null;
-  private race: RaceDirector | null = null;
+  private race: StageDirector | null = null;
   private world: World | null = null;
   private views: CarView[] = [];
   private shadows: THREE.Mesh[] = [];
@@ -80,6 +89,15 @@ export class Game {
   private garageCar: CarView | null = null;
   private garageShadow: THREE.Mesh | null = null;
   private garageAngle = 0.6;
+  // Stage: the best run of this car here (its ghost and its splits), the medal times, the pacenotes.
+  private ghost: GhostCar | null = null;
+  private readonly ghostRec = new GhostRecorder();
+  private stageBest: StageBest | null = null;
+  private targets: StageTargets | null = null;
+  private notes: Pacenote[] = [];
+  private notesFor = '';
+  /** What the stage ended with (results screen). */
+  private stageEnd: { time: number; newBest: boolean; prev: number; splits: number[]; prevSplits: number[]; saved: boolean } | null = null;
 
   private last = performance.now();
   private acc = 0;
@@ -134,6 +152,12 @@ export class Game {
     this.hud.onPause = () => this.togglePause();
     this.hud.onReset = () => {
       this.wantReset = true;
+    };
+    this.hud.onView = () => {
+      this.settings.view = this.settings.view === 'cockpit' ? 'chase' : 'cockpit';
+      saveSettings(this.settings);
+      this.applyView();
+      this.chase.cut(); // [丙]
     };
     this.menu = new Menu(ui, this.settings, {
       onCar: (id) => this.showGarageCar(id),
@@ -378,6 +402,8 @@ export class Game {
     }
     this.views = [];
     this.shadows = [];
+    this.ghost?.dispose();
+    this.ghost = null;
     this.race?.dispose();
     this.ai?.dispose();
     this.physics?.dispose();
@@ -403,23 +429,16 @@ export class Game {
     const s = this.settings;
     if (this.settings.trackId !== this.trackDef.id) this.loadTrack(this.settings.trackId);
     const playerDriver = DRIVERS.find((d) => TEAM_BY_ID[d.teamId].carId === s.carId) ?? DRIVERS[0];
-    const rivals = DRIVERS.filter((d) => d.id !== playerDriver.id).slice(0, clamp(s.rivals, 0, DRIVERS.length - 1));
-    // Grid: quickest cars at the front, the player a little behind the middle so there is someone to chase.
-    const pace = (d: DriverDef): number => {
-      const spec = specOf(TEAM_BY_ID[d.teamId].carId);
-      return (peakPower(spec).kw / (spec.mass + spec.fuel)) * spec.tyre.mu * (0.9 + 0.1 * d.skill.pace);
-    };
-    const order = [...rivals].sort((a, b) => pace(b) - pace(a));
-    order.splice(Math.min(order.length, Math.round(order.length * 0.6)), 0, playerDriver);
-    const lineup = [playerDriver, ...rivals];
+    // A rally stage: the player alone against the clock, the medal times and their own best run (the ghost).
+    const lineup = [playerDriver];
     const config: SessionConfig = {
       mode: 'quick-race',
       sessionType: 'race',
       circuitId: this.trackDef.id,
-      laps: s.laps,
+      laps: 1,
       playerDriverId: playerDriver.id,
-      aiDifficulty: LEVELS[clamp(s.level, 0, LEVELS.length - 1)].ai,
-      aiCount: rivals.length,
+      aiDifficulty: 0.62,
+      aiCount: 0,
       weather: 'dry',
       timeOfDay: -1,
       assists: CONTROL_PRESETS.thumb,
@@ -428,10 +447,19 @@ export class Game {
       randomEvents: false,
       rules: 'street',
     };
-    const entries: CarEntryConfig[] = lineup.map((d, i) => ({ carId: i, driverId: d.id, teamId: d.teamId, isPlayer: i === 0, compound: 'medium', gridPosition: order.indexOf(d) + 1 }));
+    const entries: CarEntryConfig[] = lineup.map((d, i) => ({ carId: i, driverId: d.id, teamId: d.teamId, isPlayer: i === 0, compound: 'medium', gridPosition: i + 1 }));
     const physics = new VehiclePhysics();
     const ai = new AIDrivers();
-    const race = new RaceDirector();
+    const race = new StageDirector();
+    this.stageBest = loadBest(this.trackDef.id, s.carId);
+    this.targets = stageTargets(this.trackDef, s.carId);
+    if (this.notesFor !== this.trackDef.id) {
+      this.notes = buildPacenotes(this.spline);
+      this.notesFor = this.trackDef.id;
+    }
+    this.stageEnd = null;
+    this.ghostRec.reset();
+    race.setReference(0, this.stageBest);
     const partial = { trackDef: this.trackDef, track: this.spline, teams: TEAMS, drivers: DRIVERS, teamById: TEAM_BY_ID, driverById: DRIVER_BY_ID, config };
     const cars = physics.createSession(partial, entries);
     for (const c of cars) physics.setAssists(c.id, c.isPlayer ? CONTROL_PRESETS.thumb : AI_ASSISTS);
@@ -457,6 +485,14 @@ export class Game {
       physics.placeOnGridSlot(c.id, c.gridPosition - 1);
       physics.holdCar(c.id, true);
     }
+    {
+      // The ghost: the same car, see-through, on the line of the best run.
+      const spec = specOf(s.carId);
+      const ghostView = buildCarMesh(spec, 0xffffff, 0xffffff, 0xffffff);
+      this.ghost = new GhostCar(ghostView.root);
+      this.ghost.setRun(this.stageBest?.frames ?? null);
+      this.sessionGroup.add(this.ghost.root);
+    }
     this.wallCooldown = cars.map(() => 0);
     this.fx.reset(cars.length);
     this.driftTotal = 0;
@@ -464,8 +500,9 @@ export class Game {
     this.resultsAt = -1;
     this.raceStartClock = this.clock;
     this.acc = 0;
-    this.bestBefore = this.settings.best[`${this.trackDef.id}:${s.carId}`] ?? 0;
-    this.hud.begin(this.bestBefore, cars.length <= 1); // [丁] 个人最好、单车时不显示名次
+    this.bestBefore = this.stageBest?.time ?? this.settings.best[`${this.trackDef.id}:${s.carId}`] ?? 0;
+    this.hud.begin(this.bestBefore, cars.length <= 1, { targets: this.targets, notes: this.notes, track: this.spline });
+    this.applyView();
     this.subscribe(world);
 
     this.controls.enabled = true;
@@ -515,17 +552,21 @@ export class Game {
           saveSettings(this.settings);
         }
       }),
+      events.on('race:split', ({ carId, index, time, delta }) => {
+        if (carId !== me) return;
+        this.hud.split(index, world.race.splitCount, time, delta);
+        if (Number.isFinite(delta) && delta < 0) this.sound.chime();
+      }),
       events.on('race:finish', ({ carId, position }) => {
         if (carId !== me) return;
-        // [丁] 没有对手时不喊名次（B8）
+        this.finishStage();
         const solo = world.race.entries.length <= 1;
-        this.hud.shout(solo ? '完赛' : position === 1 ? '冠军!' : `P${position}`, solo || position === 1, true);
+        const e = world.race.entryByCar[me];
+        const medal = this.targets ? medalFor(e.finishTime, this.targets) : null;
+        this.hud.shout(solo ? (medal ? MEDAL_NAME[medal] : '完赛') : position === 1 ? '冠军!' : `P${position}`, true, true);
         this.sound.chime();
         this.resultsAt = this.clock + 2.4;
         this.controls.enabled = false;
-      }),
-      events.on('race:position-change', ({ carId, from, to }) => {
-        if (carId === me && this.phase === 'race' && world.race.phase === 'racing') this.hud.say(to < from ? `超车! 升到 P${to}` : `被超了 · P${to}`, 1.8);
       }),
       events.on('car:collision', ({ carId, withCar, impulse, point }) => {
         // Each car–car contact is reported once per car: draw it once.
@@ -575,16 +616,7 @@ export class Game {
     // [乙] end
     const race = world.race;
     const me = race.entryByCar[world.playerCarId];
-    const leader = race.entries[0];
-    const rows: ResultRow[] = race.entries.map((e) => {
-      const d = DRIVER_BY_ID[e.driverId];
-      const done = e.status === 'finished';
-      let time = '未完赛'; // [丁] 成绩页出现后模拟已停，对手不会再跑完
-      if (done) time = e === leader ? formatTime(e.finishTime) : e.lapsCompleted < leader.lapsCompleted ? `+${leader.lapsCompleted - e.lapsCompleted} 圈` : `+${(e.finishTime - leader.finishTime).toFixed(2)}`;
-      const mine = e.carId === world.playerCarId;
-      return { pos: e.position, code: mine ? '你' : d ? d.name : '?', car: TEAM_BY_ID[e.teamId]?.name ?? '', time, best: formatTime(e.bestLap), me: mine };
-    });
-    // [丁] 第一次跑不算“新纪录”；漂移总分记最高；单车显示完赛时间（A5、B8）
+    // [丁] 漂移总分记最高
     this.driftTotal += this.driftLive;
     this.driftLive = 0;
     const dkey = `${this.trackDef.id}:${this.settings.carId}`;
@@ -594,8 +626,46 @@ export class Game {
       saveSettings(this.settings);
     }
     this.hud.setVisible(false);
-    this.menu.showResults(me.position, race.entries.length, rows, this.driftTotal, me.bestLap, this.bestBefore, formatTime(me.finishTime), driftBest);
-    // [丁] end
+    const end = this.stageEnd;
+    const time = end?.time ?? me.finishTime;
+    const targets = this.targets ?? stageTargets(this.trackDef, this.settings.carId);
+    this.menu.showStage({
+      time,
+      medal: medalFor(time, targets),
+      targets,
+      prev: end?.prev ?? 0,
+      newBest: end?.newBest ?? false,
+      splits: end?.splits ?? me.lastSplits.slice(),
+      prevSplits: end?.prevSplits ?? [],
+      drift: this.driftTotal,
+      driftBest,
+      saved: end?.saved ?? true,
+    });
+  }
+
+  /** The player crossed the finish: keep the run if it is the best of this car on this stage (time, splits, ghost). */
+  private finishStage(): void {
+    const race = this.race;
+    const world = this.world;
+    if (!race || !world) return;
+    const run = race.lastRun(world.playerCarId);
+    if (!run) return;
+    const prev = this.stageBest;
+    const newBest = !prev || run.time < prev.time;
+    let saved = true;
+    if (newBest) {
+      const best: StageBest = { ...run, frames: this.ghostRec.take(), at: Date.now() };
+      saved = saveBest(this.trackDef.id, this.settings.carId, best);
+      this.stageBest = best;
+    }
+    this.stageEnd = { time: run.time, newBest: newBest && !!prev, prev: prev?.time ?? 0, splits: run.splits, prevSplits: prev?.splits ?? [], saved };
+  }
+
+  /** Cockpit or chase, as the setting says, where the camera has a cockpit view (Camera.cockpit). */
+  private applyView(): void {
+    const can = typeof (this.chase as CockpitCamera).cockpit === 'function';
+    this.hud.showViewButton(can);
+    this.hud.setCockpitMode(can && this.settings.view === 'cockpit');
   }
 
   /* ───────────────────────── simulation step ───────────────────────── */
@@ -621,6 +691,10 @@ export class Game {
     for (const id of this.aiIds) physics.setInput(id, ai.getInput(id));
     physics.step(world, dt);
     race.update(world, dt);
+    {
+      const e = world.race.entryByCar[world.playerCarId];
+      if (e && e.status === 'racing' && e.currentLapTime > 0) this.ghostRec.sample(world.cars[world.playerCarId], e.currentLapTime);
+    }
     // Walls do not raise an event; look at what each car hit this step.
     for (const c of world.cars) {
       if (this.wallCooldown[c.id] > 0) {
@@ -689,6 +763,17 @@ export class Game {
         this.views[i].update(c, dt, c.chassis.held ? 0 : lead);
         this.placeShadow(this.shadows[i], this.views[i], this.spline.groundAt(c.track.s, c.track.lateral, _gn), _gn);
       }
+      if (this.ghost && this.ghost.hasRun) {
+        const e = world.race.entryByCar[world.playerCarId];
+        const running = world.race.phase === 'green' || world.race.phase === 'racing' || world.race.phase === 'finished';
+        if (e && running && e.status === 'racing') {
+          // Fade out when it is right on top of the player car, so it never blocks the view of your own car.
+          this.ghost.place(e.currentLapTime + lead, 1);
+          const d = this.ghost.root.position.distanceTo(me.position);
+          this.ghost.place(e.currentLapTime + lead, smooth(2.5, 7, d));
+        } else if (world.race.phase === 'formation' || world.race.phase === 'lights') this.ghost.place(0, 0.6);
+        else this.ghost.place(-1);
+      }
       if (simulating) {
         this.updateDrift(me, dt);
         // The push out of a slide: flames from the exhaust and the speed lines come on.
@@ -715,7 +800,11 @@ export class Game {
       // [丙] cameras
       if (this.phase === 'results' || (this.resultsAt > 0 && this.phase === 'race')) this.chase.orbit(me.position, dt, 7.5, 2.2, 0.35);
       else if (this.phase === 'grid') this.chase.grid(me, dt);
-      else if (this.phase !== 'paused') this.chase.chase(me, dt, this.lead, this.spline, world.time);
+      else if (this.phase !== 'paused') {
+        const cam = this.chase as CockpitCamera;
+        if (this.hud.isCockpit && cam.cockpit) cam.cockpit(me, dt, this.lead, this.spline, world.time);
+        else this.chase.chase(me, dt, this.lead, this.spline, world.time);
+      }
       {
         // The angle arc: slide angle as a share of this car's full angle.
         const q = me.quaternion;

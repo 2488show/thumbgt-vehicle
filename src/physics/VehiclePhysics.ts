@@ -23,9 +23,6 @@ const DEFAULT_ASSISTS: Assists = {
   steeringAssist: false,
   brakingAssist: false,
   racingLine: 'off',
-  pitAssist: false,
-  ersAssist: true,
-  drsAssist: true,
 };
 
 const _sample = makeScratchSample();
@@ -256,33 +253,6 @@ export class VehiclePhysics implements IVehiclePhysics {
     }
   }
 
-  serviceCar(carId: number, opts: { compound?: TyreCompound; repair?: boolean }): void {
-    const c = this.cars[carId];
-    if (!c) return;
-    const st = c.state;
-    if (opts.compound) {
-      st.tyres.compound = opts.compound;
-      st.tyres.age = 0;
-      st.tyres.wear = 0;
-      st.tyres.gripFactor = 1;
-      for (const w of st.wheels) {
-        w.wear = 0;
-        w.temp = c.tune.TYRE.startTemp;
-      }
-    }
-    if (opts.repair) {
-      const d = st.damage;
-      d.frontWing = 0;
-      d.rearWing = 0;
-      d.floor = 0;
-      d.suspension[0] = d.suspension[1] = d.suspension[2] = d.suspension[3] = 0;
-      d.total = 0;
-      st.engine.health = 1;
-      c.failed = false;
-    }
-    if (this.world && this.world.config.sessionType !== 'race') st.fuel = Math.max(st.fuel, c.tune.spec.fuel * 0.6);
-  }
-
   resetCar(carId: number, s?: number): void {
     const c = this.cars[carId];
     const track = this.track;
@@ -303,7 +273,6 @@ export class VehiclePhysics implements IVehiclePhysics {
     const c = this.cars[carId];
     if (!c) return;
     c.state.status = 'retired';
-    c.state.drs.open = false;
   }
 
   placeOnGridSlot(carId: number, slot: number): void {
@@ -314,20 +283,6 @@ export class VehiclePhysics implements IVehiclePhysics {
     this.placePose(c, g.position, g.quaternion, g.s, g.lateral, true);
     c.state.engine.gear = 1;
     c.targetGear = 1;
-  }
-
-  placeInPitBox(carId: number, boxIndex: number): void {
-    const c = this.cars[carId];
-    const track = this.track;
-    if (!c || !track) return;
-    const g = track.pitBox(boxIndex);
-    this.placePose(c, g.position, g.quaternion, g.s, g.lateral, true);
-    c.state.engine.gear = 1;
-  }
-
-  setDrsAvailable(carId: number, available: boolean): void {
-    const c = this.cars[carId];
-    if (c) c.state.drs.available = available;
   }
 
   /* ─────────────────────────────── placement ─────────────────────────────── */
@@ -400,7 +355,6 @@ export class VehiclePhysics implements IVehiclePhysics {
     tr.inPitLane = track.isInPitLane(s, lateral);
     tr.forwardSpeed = 0;
     tr.wheelsOff = 0;
-    st.drs.open = false;
     st.chassis.airborne = false;
     st.chassis.bottoming = 0;
     st.chassis.kerbRumble = 0;

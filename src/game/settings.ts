@@ -11,6 +11,7 @@ import { FEEL_PRESETS, type FeelPreset } from '../physics/feelPresets';
 export interface Settings {
   carId: string;
   trackId: string;
+  /** Laps, rivals and their level belonged to circuit races; a stage is one run alone. Kept so old saves load. */
   laps: number;
   rivals: number;
   /** 0 新手, 1 熟练, 2 老手 */
@@ -37,11 +38,13 @@ export interface Settings {
   thumbGuide: boolean;
   /** Best drift total per course:car. */
   driftBest: Record<string, number>;
+  /** Default view in a stage: behind the car, or the first-person cockpit (where the camera has one). */
+  view: 'chase' | 'cockpit';
 }
 
 const KEY = 'thumb-gt.v6';
 
-export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {} });
+export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'chase' });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();

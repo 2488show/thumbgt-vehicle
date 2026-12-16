@@ -67,7 +67,6 @@ export const CAR = {
   dryMass: 1340,
   maxFuel: 30,
   /** Pit lane speed limit (m/s) = 60 km/h. */
-  pitSpeedLimit: 60 / 3.6,
   /** Fallback gearbox / rev range; real values come from the car's spec via CarState.engine. */
   gears: 6,
   maxRpm: 8000,
@@ -101,15 +100,6 @@ export const TRACK = {
 } as const;
 
 /** DRS activation rules. */
-export const DRS = {
-  /** Gap (seconds) to the car ahead at the detection line required to enable DRS. */
-  detectionGap: 1.0,
-  /** DRS is enabled for everyone after this many racing laps have started. */
-  enabledFromLap: 3,
-  dragReductionFactor: 0.82, // multiplier on drag while open
-  downforceLossFactor: 0.88, // multiplier on rear downforce while open
-} as const;
-
 export const TYRE_COMPOUNDS = ['soft', 'medium', 'hard', 'intermediate', 'wet'] as const;
 export type TyreCompound = (typeof TYRE_COMPOUNDS)[number];
 
@@ -128,23 +118,3 @@ export type QualityLevel = (typeof QUALITY_LEVELS)[number];
 export const POINTS_TABLE = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1] as const;
 export const FASTEST_LAP_POINT = 1;
 
-export const SESSION_LIMITS = {
-  practiceMinutes: 10,
-  qualifyingMinutes: 8,
-  /** Race laps are configurable in the UI; these are the bounds. */
-  minRaceLaps: 3,
-  maxRaceLaps: 70,
-  defaultRaceLaps: 10,
-} as const;
-
-/** Timing thresholds used by RaceDirector and UI. */
-export const TIMING = {
-  pitStopBaseSeconds: 2.3,
-  pitStopVarianceSeconds: 0.9,
-  trackLimitsWheelsOff: 4, // all four wheels beyond the white line = off track
-  trackLimitsStrikesBeforePenalty: 3,
-  timePenaltySeconds: 5,
-  lightsIntervalSeconds: 1.0,
-  lightsHoldMin: 0.6,
-  lightsHoldMax: 2.6,
-} as const;

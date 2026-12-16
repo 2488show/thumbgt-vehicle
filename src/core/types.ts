@@ -186,12 +186,6 @@ export interface Assists {
   /** Auto-brake into corners (heavy). */
   brakingAssist: boolean;
   racingLine: RacingLineAssist;
-  /** Pit limiter engages automatically at pit entry and the car auto-drives through the pit lane. */
-  pitAssist: boolean;
-  /** ERS deployment is managed automatically. */
-  ersAssist: boolean;
-  /** DRS opens automatically when available. */
-  drsAssist: boolean;
   /** The throttle is held wide open by the car; the driver never touches a pedal. */
   autoThrottle?: boolean;
   /** No neutral and no reverse: the car only ever drives forward (reset instead of backing up). */
@@ -281,8 +275,6 @@ export interface SessionResults {
  * Live simulation state: cars (owned + mutated in place by physics), race (owned by race director)
  * ──────────────────────────────────────────────────────────────────────────────────────────── */
 
-export type ErsMode = 'harvest' | 'balanced' | 'overtake';
-
 /**
  * Per-step driver commands. Produced by InputSystem (player) and AIDrivers (AI), consumed by physics.
  * Booleans marked EDGE are pulses that must be true for exactly one physics step.
@@ -297,15 +289,6 @@ export interface DriverInput {
   /** EDGE: shift up / down this step. Ignored when Assists.autoGears is on. */
   gearUp: boolean;
   gearDown: boolean;
-  /** Hold to request DRS open (only opens when CarState.drs.available). */
-  drs: boolean;
-  ersMode: ErsMode;
-  /** Pit limiter state (toggle handled by input system). */
-  pitLimiter: boolean;
-  /** Sticky flag: wants to enter the pits at the end of this lap. */
-  pitRequest: boolean;
-  /** Compound wanted at the next stop (AI sets this; null = let the race director's strategy pick). */
-  pitCompound: TyreCompound | null;
   /** EDGE: player asks to be reset onto the track. */
   reset: boolean;
   /** Hold: handbrake (rear brakes on, clutch out). */
@@ -390,20 +373,6 @@ export interface CarState {
   aero: { slipstream: number; dirtyAir: number };
   /** Id of the CarSpec this car is built from. */
   specId: string;
-  ers: {
-    /** 0..1 battery charge. */
-    battery: number;
-    mode: ErsMode;
-    /** True while electrical power is being deployed / harvested this step. */
-    deploying: boolean;
-    harvesting: boolean;
-  };
-  drs: {
-    /** Race director grants availability (in an active zone, gap condition met, DRS enabled). */
-    available: boolean;
-    /** Flap is physically open. */
-    open: boolean;
-  };
   /** kg of fuel remaining. */
   fuel: number;
   tyres: {
@@ -463,20 +432,12 @@ export interface CarState {
 
 export type RacePhase =
   | 'idle'
-  | 'formation' // cars settling on grid, camera flyover
-  | 'lights' // 5 red lights sequence
-  | 'green' // lights out, first seconds
+  | 'formation' // car settled at the start, camera in place
+  | 'lights' // the countdown
+  | 'green' // just released, first seconds
   | 'racing'
-  | 'safety-car'
-  | 'vsc'
-  | 'red-flag'
-  | 'finished' // leader took the flag; others finishing
-  | 'complete'; // everyone classified
-
-export type FlagType = 'green' | 'yellow' | 'double-yellow' | 'red' | 'blue' | 'chequered' | 'black-white' | 'sc' | 'vsc';
-export type SectorStatus = 'none' | 'yellow' | 'green' | 'purple';
-export type PenaltyType = 'time' | 'drive-through' | 'warning' | 'disqualification';
-export type PitPhase = 'none' | 'requested' | 'entering' | 'in-lane' | 'stopped' | 'released' | 'exiting';
+  | 'finished' // a car has crossed the finish
+  | 'complete'; // everyone done
 
 export interface RaceEntry {
   carId: number;
@@ -487,41 +448,24 @@ export interface RaceEntry {
   lap: number;
   lapsCompleted: number;
   status: EntryStatus;
-  /** Seconds behind the leader (or interval to car ahead). Infinity if incomparable. */
   gapToLeader: number;
-  interval: number;
-  lapsBehind: number;
   lastLap: number;
   bestLap: number;
-  /** Current lap sector times so far (0 = not yet set). */
-  currentSectors: [number, number, number];
-  bestSectors: [number, number, number];
-  currentSectorStatus: [SectorStatus, SectorStatus, SectorStatus];
-  /** Live lap time so far. */
+  /** Live time of the run in progress. */
   currentLapTime: number;
   lapTimes: number[];
-  pitStops: number;
-  pitPhase: PitPhase;
-  /** Seconds remaining of an in-progress stop. */
-  pitStopTimer: number;
-  requestedCompound: TyreCompound | null;
-  tyreCompound: TyreCompound;
-  tyreAge: number;
-  penaltySeconds: number;
-  warnings: number;
-  penalties: { type: PenaltyType; seconds: number; reason: string; lap: number }[];
-  drsAvailable: boolean;
-  drsOpen: boolean;
-  /** Track position at the DRS detection line (gap to car ahead, s). */
-  drsDetectionGap: number;
-  /** Total race time at finish (seconds). */
+  /** Total time at the finish (seconds). */
   finishTime: number;
-  /** Set when the car is under blue flags (a faster car is lapping it). */
-  blueFlag: boolean;
-  /** Deltas for the HUD: to car ahead/behind in seconds, updated live. */
-  deltaAhead: number;
-  deltaBehind: number;
-  retireReason: string;
+  /** Split times of the run in progress, cumulative from the start (0 = not reached yet). The last one is the finish. */
+  splits: number[];
+  /** The previous complete run's splits. */
+  lastSplits: number[];
+  /** Each split of the run in progress against the reference run (− = quicker), NaN without one. */
+  splitDelta: number[];
+  /** Metres into the run in progress. */
+  runDistance: number;
+  /** Live gap to the reference run at this distance (− = quicker), NaN without one. */
+  liveDelta: number;
 }
 
 export interface WeatherState {
@@ -546,21 +490,12 @@ export interface EnvironmentState {
   weather: WeatherState;
 }
 
-export interface RaceControlMessage {
-  time: number;
-  text: string;
-  kind: 'info' | 'flag' | 'penalty' | 'drs' | 'pit' | 'radio' | 'warning';
-  carId?: number;
-}
-
 export interface RaceState {
   sessionType: SessionType;
   phase: RacePhase;
-  /** Seconds since session start (running clock; frozen during formation). */
+  /** Seconds since the start (frozen during the countdown). */
   time: number;
-  /** For timed sessions: seconds remaining. -1 for races. */
-  timeRemaining: number;
-  /** 0..5 lights currently lit during 'lights' phase. */
+  /** Countdown step 1..5 while counting, 0 otherwise. */
   lightsOn: number;
   totalLaps: number;
   leaderLap: number;
@@ -568,16 +503,8 @@ export interface RaceState {
   entries: RaceEntry[];
   /** entryByCar[carId] → same objects as in entries. */
   entryByCar: RaceEntry[];
-  /** Flag per sector (0..2). */
-  sectorFlags: [FlagType, FlagType, FlagType];
-  globalFlag: FlagType;
-  /** DRS enabled race-wide (after lap DRS.enabledFromLap, dry, no SC). */
-  drsEnabled: boolean;
-  fastestLap: { carId: number; time: number; lap: number } | null;
-  /** Newest last. UI shows the tail. */
-  messages: RaceControlMessage[];
-  /** Safety car / VSC delta target speed (m/s) when applicable. */
-  safetyCarSpeed: number;
+  /** Number of timing splits on a run (the last is the finish). */
+  splitCount: number;
   results: SessionResults | null;
 }
 
@@ -631,60 +558,6 @@ export interface RenderStats {
   quality: QualityLevel;
 }
 
-/** src/render — Agent 1 */
-export interface IRenderSystem {
-  readonly renderer: THREE.WebGLRenderer;
-  readonly scene: THREE.Scene;
-  /** All per-session content (track, cars, vfx) is parented here. `clearSession()` empties & disposes it. */
-  readonly sessionGroup: THREE.Group;
-  /** Rebuild sky, sun, fog, lighting rig and post-processing look for a circuit. Call before building the track. */
-  setEnvironment(def: TrackDefinition, env: EnvironmentState): void;
-  setCamera(camera: THREE.PerspectiveCamera): void;
-  setQuality(q: QualityLevel): void;
-  getQuality(): QualityLevel;
-  /** Per frame before render(): sun position from env.timeOfDay, weather look, exposure, shadow follow camera, etc. */
-  update(world: World | null, camera: THREE.PerspectiveCamera, dt: number): void;
-  render(): void;
-  resize(width: number, height: number): void;
-  getStats(): RenderStats;
-  clearSession(): void;
-  /** Menu background: a slowly-drifting beauty look (no world). */
-  setMenuMode(enabled: boolean): void;
-  dispose(): void;
-}
-
-/** src/track — Agent 2 */
-export interface ITrackBuilder {
-  /**
-   * Build all visual geometry for a circuit (asphalt, kerbs, run-off, barriers, fences, pit complex, grid, gantry,
-   * grandstands, crowd, buildings, trees, sponsor boards, marshal posts, lights...) into `parent`.
-   * Async: yield to the event loop between chunks and report progress 0..1 so the loading screen can update.
-   */
-  build(def: TrackDefinition, track: TrackSpline, parent: THREE.Object3D, onProgress: (progress: number, label: string) => void): Promise<void>;
-  /** Per frame: crowd animation, flag waving, marshal flags (world.race.sectorFlags), start lights (world.race.lightsOn), DRS boards, LOD. */
-  update(world: World, camera: THREE.PerspectiveCamera, dt: number): void;
-  setQuality(q: QualityLevel): void;
-  dispose(): void;
-}
-
-/** src/car — Agent 3 */
-export interface ICarVisuals {
-  /** Create a visual for every car in world.cars (liveries from world.teams, helmets from world.drivers) and add to parent. */
-  build(world: World, parent: THREE.Object3D, onProgress: (progress: number, label: string) => void): Promise<void>;
-  /**
-   * Menu showroom: build ONE static, fully-detailed car at the origin facing +Z (wheels straight, DRS closed) and add it to
-   * `parent`. Returns the root object. Synchronous. The menu camera orbits the origin at ~1 m height, 6-9 m radius.
-   */
-  buildShowcase(team: TeamDef, driver: DriverDef, parent: THREE.Object3D): THREE.Object3D;
-  /** Per frame: pose from CarState (position/quaternion), wheels (spin/steer/suspension), DRS flap, brake glow, damage, rain light, driver head. */
-  update(world: World, camera: THREE.PerspectiveCamera, dt: number): void;
-  setQuality(q: QualityLevel): void;
-  getCarObject(carId: number): THREE.Object3D | undefined;
-  /** Hide chassis parts that would block a cockpit camera. */
-  setCockpitView(carId: number, enabled: boolean): void;
-  dispose(): void;
-}
-
 export interface CarEntryConfig {
   carId: number;
   driverId: string;
@@ -694,20 +567,14 @@ export interface CarEntryConfig {
   gridPosition: number;
 }
 
-/** Narrow service interface the race director uses to control cars (implemented by physics). */
 export interface ICarService {
   holdCar(carId: number, held: boolean): void;
-  /** Pit stop service: fit tyres, repair damage, refuel not allowed in F1 (fuel ignored unless practice). */
-  serviceCar(carId: number, opts: { compound?: TyreCompound; repair?: boolean }): void;
   /** Place car stationary on the centreline at `s` (defaults to nearest point ahead) facing forward. */
   resetCar(carId: number, s?: number): void;
   /** Retire a car: it will coast to a stop and be removed from contact (ghosted) after a few seconds. */
   retireCar(carId: number): void;
-  /** Teleport a car to a grid slot (index 0 = pole) or pit box (team index). */
+  /** Teleport a car to a grid slot (index 0 = pole). */
   placeOnGridSlot(carId: number, slot: number): void;
-  placeInPitBox(carId: number, boxIndex: number): void;
-  /** DRS availability is granted by the race director each step; physics opens the flap when input.drs && available. */
-  setDrsAvailable(carId: number, available: boolean): void;
 }
 
 /** src/physics — Agent 4 */
@@ -742,188 +609,14 @@ export interface IAIDrivers {
 export interface IRaceDirector {
   /** Create the RaceState (stable) for a session. `cars` is the service to hold/serve/reset cars. */
   createSession(world: Omit<World, 'race'>, cars: ICarService): RaceState;
-  /** Called each physics step after physics.step(). Timing, positions, gaps, flags, DRS grants, penalties, pit stops, weather progression. */
+  /** Called each physics step after physics.step(). Timing, splits, positions. */
   update(world: World, dt: number): void;
-  /** Player pit request. */
-  requestPit(carId: number, compound: TyreCompound): void;
-  cancelPit(carId: number): void;
-  /** Immediately classify everyone with current standings and finish the session. */
+  /** Classify everyone as they stand and end the session. */
   endSession(): void;
-  /** Trigger the start procedure (formation → lights → green). Race sessions only; called by main when the player is ready. */
+  /** Start the countdown (formation → lights → green). Timed sessions only; called when the player is ready. */
   startProcedure(): void;
   dispose(): void;
 }
 
 export type CameraMode = 'chase' | 'chase-far' | 'cockpit' | 'tcam' | 'nose' | 'tv' | 'helicopter';
 export type CinematicKind = 'menu-orbit' | 'grid-flyover' | 'podium' | 'replay-director' | null;
-
-/** src/camera — Agent 9 */
-export interface ICameraSystem {
-  readonly camera: THREE.PerspectiveCamera;
-  setMode(mode: CameraMode): void;
-  getMode(): CameraMode;
-  cycle(): CameraMode;
-  setTarget(carId: number): void;
-  getTarget(): number;
-  /** Camera follows world.cars[target]; smooth, lag, speed-fov, g-force sway; TV cams from track geometry. */
-  update(world: World | null, dt: number): void;
-  shake(intensity: number, duration?: number): void;
-  resize(aspect: number): void;
-  snap(): void;
-  /** Hold to look behind (mirrors). */
-  setLookBack(active: boolean): void;
-  setCinematic(kind: CinematicKind): void;
-  getCinematic(): CinematicKind;
-  dispose(): void;
-}
-
-export type InputCommand =
-  | { type: 'pause' }
-  | { type: 'cycle-camera' }
-  | { type: 'look-back'; active: boolean }
-  | { type: 'toggle-mute' }
-  | { type: 'toggle-hud' }
-  | { type: 'toggle-replay' }
-  | { type: 'menu-up' }
-  | { type: 'menu-down' }
-  | { type: 'menu-left' }
-  | { type: 'menu-right' }
-  | { type: 'menu-confirm' }
-  | { type: 'menu-back' }
-  | { type: 'mfd-toggle' }
-  | { type: 'mfd-next' }
-  | { type: 'mfd-prev' }
-  | { type: 'request-pit' }
-  | { type: 'ers-cycle' }
-  | { type: 'radio' }
-  | { type: 'screenshot' };
-
-/** src/input — Agent 9 */
-export interface IInputSystem {
-  update(dt: number): void;
-  /** Player driving input for this step (call once per physics step; edge flags are pulsed correctly). */
-  getDriverInput(): DriverInput;
-  /** Non-driving commands since last call. */
-  consumeCommands(): InputCommand[];
-  setDrivingEnabled(enabled: boolean): void;
-  /** Gamepad rumble 0..1 for `duration` seconds. */
-  rumble(intensity: number, duration: number): void;
-  isGamepadConnected(): boolean;
-  /** Raw (pre-smoothing) steering for the HUD. */
-  getRawSteer(): number;
-  /** Set the ERS mode carried in DriverInput (the input system also cycles it on the 'ers-cycle' key). */
-  setErsMode(mode: ErsMode): void;
-  /** Optional: player car speed (m/s) so keyboard steering rate can be speed-sensitive. main calls this every frame. */
-  setSpeedHint?(speedMs: number): void;
-  dispose(): void;
-}
-
-/** src/replay — Agent 9 */
-export interface IReplaySystem {
-  startRecording(world: World): void;
-  /** Record a frame (call once per rendered frame while live). */
-  record(world: World, dt: number): void;
-  stopRecording(): void;
-  /** Enter replay: returns the replay car array to swap into world.cars. */
-  enter(world: World): CarState[];
-  exit(): void;
-  isReplaying(): boolean;
-  /** Advance replay playback; writes interpolated poses into the replay CarState array. */
-  update(dt: number): void;
-  seek(time: number): void;
-  setSpeed(speed: number): void;
-  getTime(): number;
-  getDuration(): number;
-  getSpeed(): number;
-  dispose(): void;
-}
-
-/** src/vfx — Agent 10 */
-export interface IVFXSystem {
-  createSession(world: World, parent: THREE.Object3D): void;
-  /** Per frame: tyre smoke, sparks, dust/gravel, rain & spray, skid marks, brake glow haze, exhaust, confetti, screen droplets. */
-  update(world: World, camera: THREE.PerspectiveCamera, dt: number): void;
-  setQuality(q: QualityLevel): void;
-  endSession(): void;
-  dispose(): void;
-}
-
-export type UISound = 'nav' | 'confirm' | 'back' | 'error' | 'start' | 'lights' | 'lights-out' | 'notify' | 'purple' | 'penalty' | 'finish';
-
-export type AppPhase = 'boot' | 'title' | 'menu' | 'loading' | 'pre-session' | 'session' | 'paused' | 'results' | 'replay';
-
-export interface GameSettings {
-  quality: QualityLevel;
-  masterVolume: number;
-  muted: boolean;
-  cameraMode: CameraMode;
-  assists: Assists;
-  aiDifficulty: number;
-  showTelemetry: boolean;
-  fov: number;
-}
-
-export type UICommand =
-  | { type: 'start-session'; config: SessionConfig }
-  | { type: 'pause' }
-  | { type: 'resume' }
-  | { type: 'restart-session' }
-  | { type: 'quit-to-menu' }
-  | { type: 'next-session' }
-  | { type: 'skip-to-end' }
-  | { type: 'ready' } // player pressed "start race" in pre-session
-  | { type: 'set-quality'; quality: QualityLevel }
-  | { type: 'set-camera'; mode: CameraMode }
-  | { type: 'cycle-camera' }
-  | { type: 'set-assists'; assists: Assists }
-  | { type: 'set-audio'; muted?: boolean; volume?: number }
-  | { type: 'set-fov'; fov: number }
-  | { type: 'request-pit'; compound: TyreCompound }
-  | { type: 'cancel-pit' }
-  | { type: 'set-ers-mode'; mode: ErsMode }
-  | { type: 'replay-start' }
-  | { type: 'replay-stop' }
-  | { type: 'replay-seek'; time: number }
-  | { type: 'replay-speed'; speed: number }
-  /** Menu: the highlighted driver changed → main rebuilds the showroom car. */
-  | { type: 'preview-driver'; driverId: string }
-  | { type: 'set-menu-cinematic'; enabled: boolean };
-
-/** src/ui — Agent 7 */
-export interface IUISystem {
-  setPhase(phase: AppPhase): void;
-  setLoading(progress: number, label: string): void;
-  /** Results screen. `nextSession` non-null in Grand Prix mode (qualifying → race). */
-  showResults(results: SessionResults, world: World, nextSession: SessionType | null): void;
-  /** Per frame: HUD (timing tower, speed/gear/rpm/ers/drs, minimap, deltas, sector colours, flags, race control, radio), menus. */
-  update(world: World | null, dt: number, stats: RenderStats): void;
-  /** Gamepad/keyboard navigation forwarded from the input system. */
-  handleCommand(cmd: InputCommand): void;
-  onCommand(cb: (cmd: UICommand) => void): void;
-  setHudVisible(visible: boolean): void;
-  /** Toast-style notification. */
-  notify(text: string, kind?: RaceControlMessage['kind'], durationSeconds?: number): void;
-  getSettings(): GameSettings;
-  /** Provide static data for menus. Call once at boot. */
-  setData(teams: TeamDef[], drivers: DriverDef[], circuits: TrackDefinition[]): void;
-  setGamepadConnected(connected: boolean): void;
-  /** Optional: real replay clock (seconds) for the scrubber; main calls this every frame while in replay. */
-  setReplayTime?(time: number, duration: number, speed: number): void;
-  dispose(): void;
-}
-
-/** src/audio — Agent 8 */
-export interface IAudioSystem {
-  /** Call after a user gesture; idempotent. */
-  resume(): Promise<void>;
-  createSession(world: World): void;
-  endSession(): void;
-  /** Per frame: engines (player + spatialised AI cars via camera position), tyres, wind, kerbs, surfaces, crowd, rain, radio. */
-  update(world: World | null, camera: THREE.PerspectiveCamera, dt: number): void;
-  setMuted(muted: boolean): void;
-  setMasterVolume(v: number): void;
-  playUI(sound: UISound): void;
-  /** Procedural menu music / ambience. */
-  setMenuMusic(enabled: boolean): void;
-  dispose(): void;
-}

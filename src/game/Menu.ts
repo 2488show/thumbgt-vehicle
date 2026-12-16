@@ -8,6 +8,8 @@ import { COURSES } from '../core/courses';
 import { FEEL_PRESETS } from '../physics/feelPresets';
 import { buzz, canVibrate } from './haptic';
 import { formatTime } from './Hud';
+import { loadBest } from './Ghost';
+import { MEDAL_NAME, medalFor, stageTargets, type Medal } from '../race/targets';
 
 export const MENU_CSS = /* css */ `
 .menu{position:absolute;inset:0;font-family:var(--zh);color:var(--ink);user-select:none;-webkit-user-select:none;display:none}
@@ -48,7 +50,14 @@ export const MENU_CSS = /* css */ `
 .menu .opt.g3 button{padding:5px 1px}
 .menu .pair{grid-column:1/3;display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:6px 8px;align-items:center}
 .menu .pb{grid-column:1/3;display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;font-weight:800;background:var(--ink);color:var(--paper);padding:4px 8px}
-.menu .pb .num{font:italic 900 16px var(--num);color:var(--sun)}
+.menu .pb .num{font:italic 900 16px var(--num);color:var(--sun);white-space:nowrap}
+.menu .pb .tg{font-size:11.5px;white-space:nowrap}
+.menu .gold{color:#f2c230}.menu .silver{color:#c9d0da}.menu .bronze{color:#d98d4a}
+.menu .medal{display:inline-block;font:900 13px var(--zh);padding:2px 9px;border:2.5px solid var(--ink);border-radius:12px;margin-left:6px;vertical-align:middle;color:var(--ink)}
+.menu .medal.gold{background:#f2c230}.menu .medal.silver{background:#c9d0da}.menu .medal.bronze{background:#d98d4a}.menu .medal.none{background:var(--paper)}
+.menu .splits{display:grid;grid-template-columns:auto 1fr auto;gap:2px 10px;font-size:12.5px;font-weight:800;margin:4px 0}
+.menu .splits .num{font:italic 900 14px var(--num);text-align:right}
+.menu .splits .dn{color:#16806f}.menu .splits .up{color:#c0301a}
 .menu .feelnote{font-size:11.5px;font-weight:700;line-height:1.45;background:rgba(42,167,160,.14);border-left:4px solid var(--teal);padding:4px 8px}
 .menu .toast{position:absolute;left:50%;top:calc(120px + env(safe-area-inset-top));transform:translateX(-50%);max-width:min(340px,86vw);width:max-content;box-sizing:border-box;background:var(--ink);color:var(--paper);border:3px solid var(--paper);font-weight:800;font-size:13px;line-height:1.45;padding:7px 12px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:5;text-align:center}
 .menu .toast.on{opacity:1}
@@ -216,35 +225,15 @@ export class Menu {
     );
     const pair = el('div', 'pair', opts);
     option(
-      '圈数',
-      'laps',
+      '视角',
+      'view',
       [
-        ['1', 1],
-        ['2', 2],
-        ['3', 3],
-        ['5', 5],
+        ['追尾', 'chase'],
+        ['车内', 'cockpit'],
       ],
       pair,
     );
-    option(
-      '对手',
-      'rivals',
-      [
-        ['0', 0],
-        ['1', 1],
-        ['3', 3],
-        ['5', 5],
-      ],
-      pair,
-    );
-    const pair2 = el('div', 'pair', opts);
-    option(
-      '水平',
-      'level',
-      LEVELS.map((l, i) => [l.name, i] as [string, number]),
-      pair2,
-    );
-    this.feelRow(pair2, undefined, '手感');
+    this.feelRow(pair, undefined, '手感');
     this.pbLine = el('div', 'pb', opts);
     this.how = el('div', 'how', opts);
     this.soundNote = el('div', 'snd', opts);
@@ -301,8 +290,13 @@ export class Menu {
     stat('抓地', (spec.tyre.mu - 0.95) / 0.26, `μ ${spec.tyre.mu.toFixed(2)}`);
     for (const o of this.optButtons) o.b.classList.toggle('sel', (this.s as unknown as Record<string, unknown>)[o.key] === o.value);
     const course = COURSES.find((c) => c.id === this.s.trackId) ?? COURSES[0];
-    const pb = this.s.best[`${course.id}:${spec.id}`];
-    this.pbLine.innerHTML = pb > 0 ? `<span>最好单圈 · ${spec.name} @ ${course.name}</span><span class="num">${formatTime(pb)}</span>` : `<span>${spec.name} 还没在${course.name}跑过</span><span class="num">-:--.--</span>`;
+    // The stage: the medal times for this car, and the best run so far (with its medal).
+    const t = stageTargets(course, spec.id);
+    const run = loadBest(course.id, spec.id);
+    const m = run ? medalFor(run.time, t) : null;
+    this.pbLine.innerHTML =
+      `<span class="tg"><b class="gold">金</b> ${formatTime(t.gold)} · <b class="silver">银</b> ${formatTime(t.silver)} · <b class="bronze">铜</b> ${formatTime(t.bronze)}</span>` +
+      `<span class="num">${run ? `${m ? `<b class="${m}">${MEDAL_NAME[m]}</b> ` : ''}${formatTime(run.time)}` : `<small>${spec.name} 还没跑过</small>`}</span>`;
     this.refreshHow();
   }
 
@@ -434,6 +428,40 @@ export class Menu {
     el('div', 'line', d, `<span>漂移总分${driftBest > 0 && drift > driftBest ? ' <b style="color:var(--hot)">新高!</b>' : ''}</span><span class="num">${Math.round(drift)}${driftBest > 0 ? ` <small style="opacity:.6">/ 最高 ${Math.round(Math.max(drift, driftBest))}</small>` : ''}</span>`);
     this.buttons(d, [
       ['再来一局', () => this.cb.onRestart(), true],
+      ['换车', () => this.cb.onQuit()],
+    ]);
+  }
+
+  /**
+   * The end of a stage: the time, the medal it earned, against the best run before it (split by split), the drift
+   * total. A first run has nothing to beat, so it is never called a record.
+   */
+  showStage(o: { time: number; medal: Medal; targets: { gold: number; silver: number; bronze: number }; prev: number; newBest: boolean; splits: number[]; prevSplits: number[]; drift: number; driftBest: number; saved: boolean }): void {
+    this.garage.style.display = 'none';
+    const d = this.dialog();
+    const medal = o.medal ? `<span class="medal ${o.medal}">${MEDAL_NAME[o.medal]}</span>` : '<span class="medal none">无奖牌</span>';
+    el('h2', '', d, `<span>完赛 ${medal}</span><em style="font-size:40px">${formatTime(o.time)}</em>`);
+    if (o.prev > 0) {
+      const dt = o.time - o.prev;
+      el('div', 'line', d, `<span>之前最好 ${formatTime(o.prev)}${o.newBest ? ' <b style="color:var(--hot)">新纪录!</b>' : ''}</span><span class="num" style="color:${dt < 0 ? '#16806f' : '#c0301a'}">${dt < 0 ? '−' : '+'}${Math.abs(dt).toFixed(2)}</span>`);
+    } else el('div', 'line', d, '<span>第一次跑这条赛段：记为最好，下次会有影子车陪跑</span><span></span>');
+    if (o.splits.length > 1) {
+      const g = el('div', 'splits', d);
+      o.splits.forEach((t, i) => {
+        const last = i === o.splits.length - 1;
+        const ref = o.prevSplits[i] ?? 0;
+        const dd = t > 0 && ref > 0 ? t - ref : NaN;
+        el('span', '', g, last ? '终点' : `分段 ${i + 1}`);
+        el('span', 'num', g, formatTime(t));
+        el('span', `num ${dd < 0 ? 'dn' : 'up'}`, g, Number.isFinite(dd) ? `${dd < 0 ? '−' : '+'}${Math.abs(dd).toFixed(2)}` : '');
+      });
+    }
+    const t = o.targets;
+    el('div', 'line', d, `<span><b class="gold">金</b> ${formatTime(t.gold)} · <b class="silver">银</b> ${formatTime(t.silver)} · <b class="bronze">铜</b> ${formatTime(t.bronze)}</span><span></span>`);
+    el('div', 'line', d, `<span>漂移总分${o.driftBest > 0 && o.drift > o.driftBest ? ' <b style="color:var(--hot)">新高!</b>' : ''}</span><span class="num">${Math.round(o.drift)}${o.driftBest > 0 ? ` <small style="opacity:.6">/ 最高 ${Math.round(Math.max(o.drift, o.driftBest))}</small>` : ''}</span>`);
+    if (o.newBest && !o.saved) el('div', 'small', d, '这台设备存不下影子车（存储已满或被禁用），成绩只记在这一次。');
+    this.buttons(d, [
+      ['再跑一次', () => this.cb.onRestart(), true],
       ['换车', () => this.cb.onQuit()],
     ]);
   }

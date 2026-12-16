@@ -4,7 +4,7 @@
  * finishCar (once per step). No allocations in any of them. Every number a car uses comes from its CarTune.
  */
 import * as THREE from 'three';
-import { CAR, DRS, GRAVITY, TYRE_DATA } from '../core/constants';
+import { CAR, GRAVITY, TYRE_DATA } from '../core/constants';
 import { events } from '../core/events';
 import { TAU, clamp, clamp01, lerp, smoothstep, wrapAngle } from '../core/math';
 import type { TrackProjection, TrackSample, TrackSpline } from '../core/track/TrackSpline';
@@ -333,16 +333,6 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
       st.angularVelocity.set(0, 0, 0);
     }
   }
-  if (input.pitLimiter && !car.frozen) {
-    const lim = CAR.pitSpeedLimit;
-    const v = st.speed;
-    if (v > lim - 0.2) {
-      throttle = 0;
-      if (v > lim + 0.3) brake = Math.max(brake, Math.min(0.35, (v - lim) * 0.25));
-    } else {
-      throttle = Math.min(throttle, clamp((lim - v) * 1.0, 0.15, 1));
-    }
-  }
   if (backing) {
     throttle = speedAbs < 2.5 ? 0.55 : 0;
     brake = speedAbs > 3.5 ? 0.4 : 0;
@@ -471,19 +461,6 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
       car.wantReset = true;
     }
   } else car.stuckTimer = 0;
-
-  /* ── DRS (only ever available if a circuit defines zones) ── */
-  const drs = st.drs;
-  let open = drs.open;
-  if (!drs.available || brake > 0.2) open = false;
-  else if (input.drs || assists.drsAssist) open = true;
-  if (open !== drs.open) {
-    drs.open = open;
-    events.emit('car:drs', { carId: st.id, open });
-  }
-  st.ers.mode = input.ersMode;
-  st.ers.deploying = false;
-  st.ers.harvesting = false;
 
   /* ── fuel & engine health ── */
   if (!car.frozen && throttle > 0) {
@@ -896,7 +873,7 @@ function aeroAndFloor(car: PhysCar): void {
   const dmg = st.damage;
   const aeroBase = AERO.cl * v2 * car.aeroFactor * (1 - 0.3 * dmg.floor);
   const dfFront = aeroBase * AERO.frontShare * (1 - 0.8 * dmg.frontWing) * (1 - car.dirtyAir);
-  const dfRear = aeroBase * (1 - AERO.frontShare) * (1 - 0.8 * dmg.rearWing) * (st.drs.open ? DRS.downforceLossFactor : 1);
+  const dfRear = aeroBase * (1 - AERO.frontShare) * (1 - 0.8 * dmg.rearWing);
   if (v2 > 1) {
     _p.copy(_o).addScaledVector(fwd, T.frontAxleZ);
     _r.subVectors(_p, com);
@@ -908,7 +885,7 @@ function aeroAndFloor(car: PhysCar): void {
     car.applyForce(_f, _r);
 
     const bottoming = st.chassis.bottoming;
-    const drag = AERO.cd * v2 * (st.drs.open ? DRS.dragReductionFactor : 1) * (1 - car.slipstream) * (1 + 0.25 * dmg.frontWing) + bottoming * AERO.bottomingDrag;
+    const drag = AERO.cd * v2 * (1 - car.slipstream) * (1 + 0.25 * dmg.frontWing) + bottoming * AERO.bottomingDrag;
     const vLen = Math.sqrt(v2);
     _f.copy(v).multiplyScalar(-drag / vLen);
     _r.copy(up).multiplyScalar(AERO.dragHeight);

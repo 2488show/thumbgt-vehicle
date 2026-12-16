@@ -19,7 +19,7 @@ import type { DrsZoneDef, LooseSurface, LooseZone, ReliefFeature, SurfaceType, T
 export const LOOSE_ROAD_SURFACE: LooseSurface = 'dirt';
 
 /** A relief feature resolved to arc length. */
-interface Relief {
+export interface Relief {
   kind: ReliefFeature['kind'];
   s0: number;
   len: number;
@@ -158,6 +158,8 @@ export class TrackSpline {
   private grid = new Map<string, number[]>();
   /** [戊] Bumps across the width and loose stretches, resolved to s. */
   private lateralRelief: Relief[] = [];
+  /** Every relief feature with its start resolved to s (pacenotes read this). */
+  readonly reliefs: readonly Relief[];
   private loose: Loose[] = [];
   /** True if any feature varies across the width (heightAt then depends on lateral). */
   readonly hasLateralRelief: boolean;
@@ -210,6 +212,7 @@ export class TrackSpline {
       if (f.kind === 'crossfall' || f.kind === 'sidebump') this.lateralRelief.push(r);
       else along.push(r);
     }
+    this.reliefs = [...along, ...this.lateralRelief];
     for (const z of def.looseZones ?? []) this.loose.push({ s0: resolveS(z.cp, z.at), len: z.len, side: z.side, surface: z.surface ?? LOOSE_ROAD_SURFACE });
     this.hasLateralRelief = this.lateralRelief.length > 0;
     this.washboards = along.filter((r) => r.kind === 'washboard').map((r) => ({ s0: r.s0, len: r.len, wavelength: r.side || 2 }));

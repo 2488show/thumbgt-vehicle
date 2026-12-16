@@ -11,11 +11,6 @@ export const createDefaultInput = (): DriverInput => ({
   brake: 0,
   gearUp: false,
   gearDown: false,
-  drs: false,
-  ersMode: 'balanced',
-  pitLimiter: false,
-  pitRequest: false,
-  pitCompound: null,
   reset: false,
 });
 
@@ -25,11 +20,6 @@ export const copyInput = (from: DriverInput, to: DriverInput): DriverInput => {
   to.brake = from.brake;
   to.gearUp = from.gearUp;
   to.gearDown = from.gearDown;
-  to.drs = from.drs;
-  to.ersMode = from.ersMode;
-  to.pitLimiter = from.pitLimiter;
-  to.pitRequest = from.pitRequest;
-  to.pitCompound = from.pitCompound;
   to.reset = from.reset;
   to.handbrake = from.handbrake;
   return to;
@@ -70,8 +60,6 @@ export const createEmptyCarState = (id: number, driverId: string, teamId: string
   engine: { rpm: CAR.idleRpm, gear: 0, throttle: 0, brake: 0, steer: 0, limiter: false, powerKw: 0, health: 1, idleRpm: CAR.idleRpm, maxRpm: CAR.maxRpm, gears: CAR.gears, boost: 0, targetGear: 1, autoBrake: false, handbrake: false },
   aero: { slipstream: 0, dirtyAir: 0 },
   specId: '',
-  ers: { battery: 1, mode: 'balanced', deploying: false, harvesting: false },
-  drs: { available: false, open: false },
   fuel: CAR.maxFuel,
   tyres: { compound, age: 0, wear: 0, gripFactor: 1 },
   damage: { frontWing: 0, rearWing: 0, floor: 0, suspension: [0, 0, 0, 0], total: 0 },
@@ -114,8 +102,6 @@ export const copyCarState = (from: CarState, to: CarState): CarState => {
   Object.assign(to.engine, from.engine);
   Object.assign(to.aero, from.aero);
   to.specId = from.specId;
-  Object.assign(to.ers, from.ers);
-  Object.assign(to.drs, from.drs);
   to.fuel = from.fuel;
   Object.assign(to.tyres, from.tyres);
   to.damage.frontWing = from.damage.frontWing;
