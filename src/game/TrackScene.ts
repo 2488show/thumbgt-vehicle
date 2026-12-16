@@ -11,6 +11,7 @@ import { TRACK } from '../core/constants';
 import { INK, PAL, Soup, lin, noise2, outlineGeometry, outlineMat, rng, toonMat } from './toon';
 import { SIGN_CELL, getBoostStripTex, getChaletWindowTex, getRallyTapeTex, getRoadTextures, getStageSignAtlas, signCellUv } from './RallyMaterials';
 import { buildLongHighwayScene } from './LongHighwayScene';
+import { makeRoadMaterial } from './vis/road';
 
 const STEP = 2;
 const SHELF = 12;
@@ -476,15 +477,8 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     surfGeo.setAttribute('position', new THREE.Float32BufferAttribute(rPos, 3));
     surfGeo.setAttribute('uv', new THREE.Float32BufferAttribute(rUv, 2));
     surfGeo.computeVertexNormals();
-    const rTex = getRoadTextures(isSnow ? 'snow' : 'dirt');
-    const surfMat = new THREE.MeshStandardMaterial({
-      map: rTex.map,
-      normalMap: rTex.normalMap,
-      normalScale: new THREE.Vector2(isSnow ? 0.6 : 0.58, isSnow ? 0.6 : 0.58),
-      roughnessMap: rTex.roughnessMap,
-      roughness: isSnow ? 0.84 : 0.98,
-      metalness: 0.01,
-    });
+    // [④ 路] 路面材质：砂石 / 雪（含冰面）由 vis/road 生成。
+    const surfMat = makeRoadMaterial(isSnow ? 'snow' : 'dirt', { track, width: HW[0] * 2 });
     const surfMesh = new THREE.Mesh(surfGeo, surfMat);
     surfMesh.receiveShadow = true;
     surfMesh.matrixAutoUpdate = false;
