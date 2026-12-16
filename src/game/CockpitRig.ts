@@ -15,7 +15,8 @@
 import * as THREE from 'three';
 import type { CarSpec } from '../core/cars';
 import type { CarState } from '../core/types';
-import { Batch, bodyFrame, eul, mat, tube, type RGB } from './CarMesh';
+import { Batch, bodyFrame, eul, mat, type RGB } from './CarMesh';
+import { buildCockpitInterior, ClusterDisplay, CockpitMirrors, WHEEL_R } from './vis/car/cockpit';
 import { lin } from './toon';
 
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, x));
@@ -84,25 +85,6 @@ function makeSleeveTex(): THREE.CanvasTexture {
   return tex;
 }
 
-function makeMirrorTex(): THREE.CanvasTexture {
-  const cv = document.createElement('canvas');
-  cv.width = 128;
-  cv.height = 64;
-  const g = cv.getContext('2d') as CanvasRenderingContext2D;
-  const gr = g.createLinearGradient(0, 0, 0, 64);
-  gr.addColorStop(0, '#729ec8');
-  gr.addColorStop(0.45, '#e8cfa0');
-  gr.addColorStop(0.5, '#3b4a2b');
-  gr.addColorStop(1, '#785f42');
-  g.fillStyle = gr;
-  g.fillRect(0, 0, 128, 64);
-  g.fillStyle = 'rgba(255,255,255,0.22)';
-  g.fillRect(10, 8, 108, 10);
-  const tex = new THREE.CanvasTexture(cv);
-  tex.colorSpace = THREE.SRGBColorSpace;
-  return tex;
-}
-
 /** A gloved hand, one geometry: palm, four curled fingers, thumb, cuff with a coral strap. Local +z = knuckles, +y = back of the hand. */
 function buildGlove(side: number): THREE.BufferGeometry {
   const b = new Batch();
@@ -154,10 +136,8 @@ export class CockpitRig {
 
   private readonly arm: { upper: THREE.Mesh; fore: THREE.Mesh; elbow: THREE.Mesh; glove: THREE.Mesh; shoulder: THREE.Vector3; side: number }[] = [];
 
-  private readonly clusterCanvas: HTMLCanvasElement;
-  private readonly clusterCtx: CanvasRenderingContext2D;
-  private readonly clusterTex: THREE.CanvasTexture;
-  private clusterKey = '';
+  private readonly cluster: ClusterDisplay;
+  private readonly mirrors: CockpitMirrors;
   private clusterAge = 1;
 
   private readonly disposables: { dispose(): void }[] = [];
@@ -198,172 +178,20 @@ export class CockpitRig {
       this.disposables.push(x);
       return x;
     };
-    const matte = new Batch();
-    const metal = new Batch();
-    const cDash: RGB = lin(0x15181f);
-    const cPad: RGB = lin(0x1d212a);
-    const cFoam: RGB = lin(0x101318);
-    const cTeal: RGB = lin(0x18a6a4);
-    const cCoral: RGB = lin(0xe84630);
-    const cCage: RGB = lin(0xdbe2ea);
-
-    /* ── 1. Scuttle under the wipers (closes the gap between the hood and the dash), dash, door cards ── */
-    matte.geo(new THREE.BoxGeometry(hw * 1.94, 0.03, 0.36), cDash, mat(V(0, hoodTop - 0.02, cowlZ - 0.06)));
-    // Main dash top: a rounded slab, and its face.
-    matte.geo(new THREE.CapsuleGeometry(0.06, spec.width * 0.86, 2, 8), cPad, mat(V(0, dashTopY - 0.05, cowlZ - 0.15), eul(0, 0, Math.PI / 2), V(1, 1, 2.0)));
-    matte.geo(new THREE.BoxGeometry(spec.width * 0.9, 0.2, 0.12), cPad, mat(V(0, dashTopY - 0.16, cowlZ - 0.21)));
-    // Binnacle over the cluster.
-    matte.geo(new THREE.CapsuleGeometry(0.035, 0.24, 2, 8), cDash, mat(V(wheelX, wheelY + 0.105, cowlZ - 0.265), eul(0, 0, Math.PI / 2), V(1, 0.6, 1.6)));
-    matte.geo(new THREE.BoxGeometry(spec.width * 0.88, 0.008, 0.01), cTeal, mat(V(0, dashTopY - 0.07, cowlZ - 0.272)));
-    // Door cards with a padded bar.
-    for (const side of [1, -1]) {
-      matte.geo(new THREE.BoxGeometry(0.06, 0.3, 0.95), cDash, mat(V(side * hw * 0.91, F.belt - 0.13, cowlZ - 0.45)));
-      matte.geo(new THREE.CylinderGeometry(0.03, 0.03, 0.8, 8), cFoam, mat(V(side * hw * 0.86, F.belt - 0.05, cowlZ - 0.5), eul(Math.PI / 2, 0, 0)));
-    }
-    // Round vents.
-    for (const vx of [wheelX + 0.3, -0.21, -hw * 0.65]) {
-      matte.geo(new THREE.CylinderGeometry(0.042, 0.042, 0.02, 14), lin(0x0e1014), mat(V(vx, dashTopY - 0.12, cowlZ - 0.276), eul(Math.PI / 2, 0, 0)));
-      for (let k = -2; k <= 2; k++) matte.geo(new THREE.BoxGeometry(0.07, 0.006, 0.01), lin(0x2a2f39), mat(V(vx, dashTopY - 0.12 + k * 0.014, cowlZ - 0.288)));
-    }
-    // Switch panel: kill switch, toggles, the diagonal livery stripes.
-    matte.geo(new THREE.CylinderGeometry(0.027, 0.029, 0.014, 16), cDash, mat(V(0.02, dashTopY - 0.125, cowlZ - 0.278), eul(Math.PI / 2, 0, 0)));
-    matte.geo(new THREE.CylinderGeometry(0.021, 0.023, 0.024, 16), cCoral, mat(V(0.02, dashTopY - 0.125, cowlZ - 0.29), eul(Math.PI / 2, 0, 0)));
-    for (let t = 0; t < 4; t++) {
-      const tx = -0.032 - t * 0.026;
-      metal.geo(new THREE.CylinderGeometry(0.0035, 0.0035, 0.022, 6), lin(0xdbe2ea), mat(V(tx, dashTopY - 0.12, cowlZ - 0.288), eul(-0.6, 0, 0)));
-      matte.geo(new THREE.BoxGeometry(0.014, 0.006, 0.004), t % 2 ? cTeal : lin(0xf2c24b), mat(V(tx, dashTopY - 0.145, cowlZ - 0.283)));
-    }
-    matte.geo(new THREE.BoxGeometry(0.011, 0.13, 0.008), cTeal, mat(V(-0.165, dashTopY - 0.135, cowlZ - 0.276), eul(0, 0, 0.48)));
-    matte.geo(new THREE.BoxGeometry(0.011, 0.13, 0.008), cCoral, mat(V(-0.181, dashTopY - 0.135, cowlZ - 0.276), eul(0, 0, 0.48)));
-    // Centre tunnel and console between the seats.
-    const floorY = F.floorY;
-    matte.geo(new THREE.BoxGeometry(0.22, 0.24, 0.9), cDash, mat(V(wheelX - 0.27, floorY + 0.12, wheelZ - 0.1)));
-
-    /* ── 2. Instrument screen: shift lights, big gear, big digital speed ── */
-    this.clusterCanvas = document.createElement('canvas');
-    this.clusterCanvas.width = 512;
-    this.clusterCanvas.height = 256;
-    this.clusterCtx = this.clusterCanvas.getContext('2d') as CanvasRenderingContext2D;
-    this.clusterTex = track(new THREE.CanvasTexture(this.clusterCanvas));
-    this.clusterTex.colorSpace = THREE.SRGBColorSpace;
-    this.clusterTex.anisotropy = 4;
-    const screenGeo = track(new THREE.PlaneGeometry(0.27, 0.135));
-    screenGeo.rotateY(Math.PI);
-    const screenMat = track(new THREE.MeshBasicMaterial({ map: this.clusterTex, toneMapped: false }));
-    const screen = new THREE.Mesh(screenGeo, screenMat);
-    screen.position.set(wheelX, wheelY + 0.035, cowlZ - 0.285);
-    screen.rotation.x = -0.12;
-    this.group.add(screen);
-
-    /* ── 3. Steering wheel: three spokes, suede rim, coral 12 o'clock tape, horn pad, thumb buttons ── */
+    // 仪表台、仪表、方向盘、换挡杆、手刹、防滚架、镜子、门板：③ 车包的 vis/car/cockpit.ts。
+    const interior = buildCockpitInterior(spec, F, { group: this.group, wheelSpin: this.wheelSpin, lever: this.lever, knob: this.knob, hbLever: this.hbLever, track });
+    this.cluster = interior.cluster;
+    this.mirrors = interior.mirrors;
     const wheelMount = new THREE.Group();
     wheelMount.position.set(wheelX, wheelY, wheelZ);
     wheelMount.rotation.x = 0.22;
     this.group.add(wheelMount);
-    const wheelB = new Batch();
-    const wR = 0.152;
-    wheelB.geo(new THREE.CylinderGeometry(0.032, 0.04, 0.18, 12), cDash, mat(V(0, 0, 0.09), eul(Math.PI / 2, 0, 0)));
-    const rim = new THREE.TorusGeometry(wR, 0.0195, 10, 40);
-    wheelB.geo(rim, (p) => (p.y > wR * 0.95 && Math.abs(p.x) < 0.028 ? cCoral : lin(0x17191e)));
-    wheelB.geo(new THREE.BoxGeometry(wR * 1.84, 0.034, 0.012), lin(0x2c313b), mat(V(0, 0, 0.015)));
-    wheelB.geo(new THREE.BoxGeometry(0.04, wR * 0.92, 0.012), lin(0x2c313b), mat(V(0, -wR * 0.46, 0.015)));
-    wheelB.geo(new THREE.CylinderGeometry(0.046, 0.05, 0.028, 18), cDash, mat(V(0, 0, 0.008), eul(Math.PI / 2, 0, 0)));
-    for (const [hx, c] of [
-      [0.009, cTeal],
-      [0, lin(0xdbe2ea)],
-      [-0.009, cCoral],
-    ] as const) {
-      wheelB.geo(new THREE.BoxGeometry(0.0055, 0.022, 0.004), c, mat(V(hx, 0, -0.007), eul(0, 0, 0.25)));
-    }
-    wheelB.geo(new THREE.CylinderGeometry(0.011, 0.011, 0.01, 10), cCoral, mat(V(-0.07, 0.012, 0.006), eul(Math.PI / 2, 0, 0)));
-    wheelB.geo(new THREE.CylinderGeometry(0.011, 0.011, 0.01, 10), cTeal, mat(V(0.07, -0.012, 0.006), eul(Math.PI / 2, 0, 0)));
-    const wheelMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.12 }));
-    const wheelMesh = new THREE.Mesh(track(wheelB.build()), wheelMat);
-    this.wheelSpin.add(wheelMesh);
     wheelMount.add(this.wheelSpin);
+    const wR = WHEEL_R;
     // Grips at a quarter to three (slightly above the spokes).
     this.gripL.position.set(wR * 0.97, 0.04, -0.004);
     this.gripR.position.set(-wR * 0.97, 0.04, -0.004);
     this.wheelSpin.add(this.gripL, this.gripR);
-
-    /* ── 4. Sequential shifter and hydraulic handbrake ── */
-    {
-      const baseY = floorY + 0.2;
-      // Knob just right of the rim at about half past three, where a rally driver's hand drops to it.
-      const pivot = V(wheelX - 0.25, baseY + 0.02, wheelZ + 0.13);
-      const top = V(wheelX - 0.19, wheelY - 0.02, wheelZ - 0.02);
-      this.lever.position.copy(pivot);
-      this.group.add(this.lever);
-      const lb = new Batch();
-      const rel = top.clone().sub(pivot);
-      lb.geo(new THREE.CylinderGeometry(0.06, 0.07, 0.04, 12), cDash, mat(V(0, -0.01, 0)));
-      lb.geo(new THREE.ConeGeometry(0.05, 0.1, 10, 1, true), lin(0x23262d), mat(V(0, 0.05, 0)));
-      // Rod: polished, with a slight dog-leg towards the driver.
-      const elbowPt = rel.clone().multiplyScalar(0.55).add(V(0.0, 0, 0.0));
-      tube(lb, V(0, 0, 0), elbowPt, 0.011, lin(0xc9d0d8), 8);
-      tube(lb, elbowPt, rel, 0.011, lin(0xc9d0d8), 8);
-      // Knob: a short T handle.
-      lb.geo(new THREE.CylinderGeometry(0.022, 0.026, 0.07, 12), lin(0x16181d), mat(rel.clone().add(V(0, 0.03, 0))));
-      lb.geo(new THREE.SphereGeometry(0.024, 10, 6), cCoral, mat(rel.clone().add(V(0, 0.068, 0))));
-      lb.geo(new THREE.BoxGeometry(0.03, 0.004, 0.004), lin(0xf2f4f6), mat(rel.clone().add(V(0, 0.072, -0.024))));
-      const leverMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.55 }));
-      this.lever.add(new THREE.Mesh(track(lb.build()), leverMat));
-      this.knob.position.copy(rel).add(V(0, 0.035, 0));
-      this.lever.add(this.knob);
-
-      // Handbrake: further back and a touch lower.
-      const hbPivot = V(wheelX - 0.27, baseY - 0.02, wheelZ - 0.13);
-      this.hbLever.position.copy(hbPivot);
-      this.group.add(this.hbLever);
-      const hb = new Batch();
-      tube(hb, V(0, 0, 0), V(0, 0.34, -0.06), 0.013, lin(0x2c313b), 8);
-      hb.geo(new THREE.CylinderGeometry(0.02, 0.022, 0.09, 10), lin(0x16181d), mat(V(0, 0.32, -0.055), eul(-0.17, 0, 0)));
-      hb.geo(new THREE.BoxGeometry(0.05, 0.05, 0.05), cDash, mat(V(0, -0.01, 0)));
-      this.hbLever.add(new THREE.Mesh(track(hb.build()), leverMat));
-    }
-
-    /* ── 5. A pillars, roof header, cage diagonal, mirror, wipers ── */
-    {
-      const aFoot = F.aFoot.clone();
-      const aTop = F.aTop.clone();
-      aFoot.y = Math.max(aFoot.y, dashTopY - 0.02);
-      for (const side of [1, -1]) {
-        const a = V(side * aFoot.x, aFoot.y, aFoot.z);
-        const b = V(side * aTop.x * 0.97, aTop.y - 0.03, aTop.z);
-        tube(matte, a, b, 0.02, cFoam, 10);
-      }
-      matte.geo(new THREE.BoxGeometry(hw * 1.5, 0.06, 0.14), cFoam, mat(V(0, roofTop - 0.035, F.roofFZ - 0.04)));
-      // Diagonal cage bar framed in the passenger corner.
-      const d0 = V(-hw * 0.44, dashTopY - 0.01, cowlZ - 0.14);
-      const d1 = V(-hw * 0.68, dashTopY + 0.26, cowlZ - 0.32);
-      tube(matte, d0, d1, 0.022, cFoam, 8);
-      for (const [f, c] of [
-        [0.32, cCage],
-        [0.44, cTeal],
-        [0.56, cCage],
-      ] as const) {
-        const p = d0.clone().lerp(d1, f);
-        const e = d1.clone().sub(d0).normalize().multiplyScalar(0.017);
-        tube(matte, p.clone().sub(e), p.clone().add(e), 0.025, c, 8);
-      }
-      // Rear-view mirror.
-      tube(matte, V(-0.08, roofTop - 0.06, F.roofFZ - 0.03), V(-0.08, roofTop - 0.15, F.roofFZ - 0.03), 0.007, cDash, 6);
-      matte.geo(new THREE.BoxGeometry(0.21, 0.06, 0.022), cDash, mat(V(-0.08, roofTop - 0.175, F.roofFZ - 0.035)));
-      const mg = track(new THREE.PlaneGeometry(0.19, 0.046));
-      mg.rotateY(Math.PI);
-      const mm = track(new THREE.MeshStandardMaterial({ map: track(makeMirrorTex()), roughness: 0.08, metalness: 0.65, emissive: new THREE.Color(0x28303b), emissiveIntensity: 0.35 }));
-      const mirror = new THREE.Mesh(mg, mm);
-      mirror.position.set(-0.08, roofTop - 0.175, F.roofFZ - 0.047);
-      this.group.add(mirror);
-      // Wipers parked on the scuttle.
-      matte.geo(new THREE.BoxGeometry(0.46, 0.01, 0.016), cDash, mat(V(0.22, hoodTop - 0.002, cowlZ - 0.01), eul(0, 0.04, -0.03)));
-      matte.geo(new THREE.BoxGeometry(0.46, 0.01, 0.016), cDash, mat(V(-0.24, hoodTop - 0.002, cowlZ - 0.0), eul(0, -0.04, 0.03)));
-    }
-
-    const matteMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.84, metalness: 0.08 }));
-    const metalMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.35, metalness: 0.6 }));
-    this.group.add(new THREE.Mesh(track(matte.build()), matteMat));
-    this.group.add(new THREE.Mesh(track(metal.build()), metalMat));
 
     /* ── 6. Arms and gloves ── */
     const sleeveTex = track(makeSleeveTex());
@@ -385,57 +213,21 @@ export class CockpitRig {
   }
 
   private drawCluster(gear: number, kmh: number, rpmRatio: number): void {
-    const leds = Math.round(clamp((rpmRatio - 0.5) / 0.46, 0, 1) * 10);
-    const key = `${gear}|${kmh}|${leds}`;
-    if (key === this.clusterKey) return;
-    this.clusterKey = key;
-    const g = this.clusterCtx;
-    g.fillStyle = '#0a0d12';
-    g.fillRect(0, 0, 512, 256);
-    g.strokeStyle = '#2a313d';
-    g.lineWidth = 6;
-    g.strokeRect(3, 3, 506, 250);
-    // Shift lights.
-    for (let i = 0; i < 10; i++) {
-      const on = i < leds;
-      const col = i < 5 ? (on ? '#3dff7a' : '#123d22') : i < 8 ? (on ? '#ffd83a' : '#3d3412') : on ? '#ff3b2a' : '#3d1612';
-      g.fillStyle = col;
-      g.beginPath();
-      g.arc(76 + i * 40, 28, 13, 0, Math.PI * 2);
-      g.fill();
-      if (on) {
-        g.fillStyle = 'rgba(255,255,255,0.55)';
-        g.beginPath();
-        g.arc(72 + i * 40, 24, 4, 0, Math.PI * 2);
-        g.fill();
-      }
-    }
-    // Gear.
-    g.fillStyle = '#141922';
-    g.fillRect(16, 56, 118, 180);
-    g.strokeStyle = '#e84630';
-    g.lineWidth = 5;
-    g.strokeRect(18, 58, 114, 176);
-    g.fillStyle = '#ffffff';
-    g.textAlign = 'center';
-    g.textBaseline = 'middle';
-    g.font = 'italic 900 150px "DIN Condensed", "Arial Narrow", Impact, sans-serif';
-    g.fillText(gear > 0 ? String(gear) : gear === 0 ? 'N' : 'R', 75, 152);
-    // Speed: the big number.
-    g.fillStyle = '#f4fbff';
-    g.font = 'italic 900 168px "DIN Condensed", "Arial Narrow", Impact, sans-serif';
-    g.textAlign = 'right';
-    g.fillText(String(kmh), 470, 146);
-    g.fillStyle = '#7ad7d4';
-    g.font = '900 30px "DIN Condensed", "Arial Narrow", Impact, sans-serif';
-    g.fillText('km/h', 486, 228);
-    // Rev bar along the bottom.
-    const w = 260 * clamp(rpmRatio, 0, 1);
-    g.fillStyle = '#1b222d';
-    g.fillRect(150, 214, 260, 18);
-    g.fillStyle = rpmRatio > 0.9 ? '#ff3b2a' : rpmRatio > 0.75 ? '#ffd83a' : '#18a6a4';
-    g.fillRect(150, 214, w, 18);
-    this.clusterTex.needsUpdate = true;
+    this.cluster.draw(gear, kmh, rpmRatio);
+  }
+
+  /**
+   * 后视镜和侧视镜的实时画面（低分辨率渲染到纹理，两面镜子轮流更新；画质 low 时什么都不做）。
+   * 每帧在主画面渲染之前调用一次；车内视角没开时直接返回。
+   */
+  renderMirrors(renderer: THREE.WebGLRenderer, scene: THREE.Scene): void {
+    if (!this.group.visible) return;
+    this.mirrors.render(renderer, scene, this.group);
+  }
+
+  /** 性能记录：上一次镜子渲染的绘制次数和三角形数。 */
+  get mirrorStats(): { calls: number; triangles: number } {
+    return this.mirrors.stats;
   }
 
   setVisible(on: boolean): void {
@@ -444,6 +236,7 @@ export class CockpitRig {
       this.lastGear = Number.NaN;
       this.queue.length = 0;
     }
+    this.mirrors.setInside(on, this.group.parent);
     this.group.visible = on;
   }
 
@@ -559,6 +352,7 @@ export class CockpitRig {
   }
 
   dispose(): void {
+    this.mirrors.dispose();
     for (const d of this.disposables) d.dispose();
   }
 }

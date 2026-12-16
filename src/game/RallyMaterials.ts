@@ -603,12 +603,14 @@ export function liveryUv(name: LiveryRect): [number, number, number, number] {
  * door panels (both sides, number upright on each), roof number, hood stripes, rear plate, quarter-window
  * number sticker and the windscreen banner.
  */
-export function getLiveryAtlas(num: string, tealHex: string, redHex: string, darkHex: string, panelHex = '#f8fafc'): THREE.CanvasTexture {
-  const key = `livery:${num}:${tealHex}:${redHex}:${darkHex}:${panelHex}`;
+export function getLiveryAtlas(num: string, tealHex: string, redHex: string, darkHex: string, panelHex = '#f8fafc', scale = 1, anisotropy = 4): THREE.CanvasTexture {
+  const key = `livery:${num}:${tealHex}:${redHex}:${darkHex}:${panelHex}:${scale}`;
   const ex = texCache.get(key);
   if (ex) return ex;
-  const [cv, g] = makeCanvas(1024, 1024);
-  g.clearRect(0, 0, 1024, 1024);
+  // 画布按 scale 放大（高画质 2048²，拉花边缘更清楚），下面的绘制一律用 1024 坐标。
+  const [cv, g] = makeCanvas(1024 * scale, 1024 * scale);
+  g.clearRect(0, 0, 1024 * scale, 1024 * scale);
+  g.scale(scale, scale);
   const font = (px: number): string => `italic 900 ${px}px "DIN Condensed", "Arial Narrow", Impact, sans-serif`;
   const round = (x: number, y: number, w: number, h: number, r: number): void => {
     g.beginPath();
@@ -757,6 +759,7 @@ export function getLiveryAtlas(num: string, tealHex: string, redHex: string, dar
     g.fillRect(x, y, w, h);
   }
   const tex = finalizeTex(cv, true);
+  tex.anisotropy = anisotropy;
   texCache.set(key, tex);
   return tex;
 }
