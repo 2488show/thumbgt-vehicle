@@ -1138,6 +1138,14 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     rect(tr, true, -xc * 0.42, xc * 0.42, yB + h0 * 0.1, yBump - h0 * 0.06, zN + 0.052, lin(0x0c0d10));
     for (let k = 0; k < 3; k++) box(tr, V(0, yB + h0 * (0.14 + k * 0.06), zN + 0.056), xc * 0.4, 0.006, 0.006, lin(0x343943));
     box(tr, V(0, yB + 0.012, zN + 0.03), xc * 0.98, 0.011, 0.07, cTeal);
+    // 主角车：参考视频里的前脸是一整块黑色大格栅，两道红色斜条，青绿下唇。
+    if (isHero) {
+      rect(tr, true, -xc * 0.86, xc * 0.86, yB + h0 * 0.08, lampY0 - 0.012, zN + 0.062, lin(0x0b0c0f));
+      for (let k = 0; k < 7; k++) box(tr, V(0, yB + h0 * (0.12 + k * 0.058), zN + 0.066), xc * 0.84, 0.0055, 0.006, lin(0x2a2f37));
+      for (const sd of [1, -1]) {
+        trim.geo(new THREE.BoxGeometry(0.022, h0 * 0.42, 0.012), cCoral, mat(V(sd * xc * 0.42, yB + h0 * 0.3, zN + 0.072), eul(0, 0, sd * 0.42)));
+      }
+    }
     // Grille between the lamps.
     const gW = st.lamps === 'popup' ? xc * 0.6 : xc * 0.36;
     rect(tr, true, -gW, gW, yBump + h0 * 0.04, lampY1, zN + 0.002, lin(0x0c0d10));
@@ -1229,6 +1237,11 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
         rect(lr, false, lo + 0.01, hi - 0.01, ly1 - (ly1 - ly0) * 0.42, ly1 - 0.01, zT - 0.007, lin(0xff3a24));
         rect(lr, false, side > 0 ? lo + 0.01 : hi - 0.06, side > 0 ? lo + 0.06 : hi - 0.01, ly0 + 0.01, ly1 - (ly1 - ly0) * 0.5, zT - 0.007, lin(0xffe6da));
       }
+    }
+    // 主角车：贯穿式尾灯细条（参考视频的车尾），加在两个尾灯之间。
+    if (isHero) {
+      rect(lr, false, -xc * 0.4, xc * 0.4, ly1 - 0.03, ly1 - 0.012, zT - 0.006, lin(0xff3020));
+      glowRear.geo(new THREE.PlaneGeometry(xc * 1.0, 0.09).rotateY(Math.PI), 0xffffff, mat(V(0, ly1 - 0.021, zT - 0.025)));
     }
     // Plate.
     {
