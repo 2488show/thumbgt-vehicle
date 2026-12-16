@@ -929,9 +929,8 @@ export class Game {
             this.pushFlame = 0.11;
           }
           if (!this.pushOn) {
-            this.hud.say(push > 0.8 ? '完美!!' : push > 0.45 ? '漂亮!' : '不错', 0.9);
-            // A perfect one: the camera punches and flashes (Camera.onBoost, from exitBoost); a buzz in the hand. [丙][丁]
-            buzz(push > 0.8 ? 'perfect' : 'boost'); // [丁]
+            // The push now only comes from a boost strip or a perfect landing: the HUD shouts those itself
+            // ('car:boost-zone', 'car:landing') and buzzes the hand; the camera punches by itself (Camera.onBoost).
           }
           this.pushOn = true;
         } else {
