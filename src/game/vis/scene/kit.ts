@@ -66,15 +66,16 @@ export const buildKit = (theme: KitTheme): Kit => {
   const flatMat = vegMaterial({ doubleSide: true });
   const rockMat = vegMaterial({ roughness: 0.95 });
 
-  const nearTree = q === 'high' ? 150 : q === 'mid' ? 120 : 90;
+  // 距离是高档的值，Scatter 里再按画质档乘 1 / 0.8 / 0.6
+  const nearTree = 150;
   const kinds: ScatterKind[] = [];
   kinds[K.pineA] = { near: { geo: pineA, mat: treeMat, range: nearTree, castShadow: shadowsOn }, far: { geo: pineFar, mat: treeMat, range: 4000 } };
   kinds[K.pineB] = { near: { geo: pineB, mat: treeMat, range: nearTree, castShadow: shadowsOn }, far: { geo: pineFar, mat: treeMat, range: 4000 } };
   kinds[K.larch] = { near: { geo: larch, mat: treeMat, range: nearTree, castShadow: shadowsOn }, far: { geo: pineFar, mat: treeMat, range: 4000 } };
   kinds[K.broad] = { near: { geo: broad, mat: leafMat, range: nearTree, castShadow: shadowsOn }, far: { geo: broadFar, mat: leafMat, range: 4000 } };
   kinds[K.bush] = { near: { geo: bush, mat: leafMat, range: 150, castShadow: false } };
-  kinds[K.grass] = { near: { geo: grass, mat: grassMat, range: q === 'high' ? 80 : 65, castShadow: false } };
-  kinds[K.tallGrass] = { near: { geo: tallGrass, mat: grassMat, range: q === 'high' ? 95 : 75, castShadow: false } };
+  kinds[K.grass] = { near: { geo: grass, mat: grassMat, range: 80, castShadow: false } };
+  kinds[K.tallGrass] = { near: { geo: tallGrass, mat: grassMat, range: 95, castShadow: false } };
   kinds[K.litter] = { near: { geo: litter, mat: flatMat, range: 80, castShadow: false } };
   kinds[K.rock] = { near: { geo: rock, mat: rockMat, range: 170, castShadow: shadowsOn } };
   kinds[K.slab] = { near: { geo: slab, mat: rockMat, range: 900, castShadow: shadowsOn } };
