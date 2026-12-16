@@ -30,8 +30,10 @@ export interface PineOpts {
   snow?: boolean;
   /** 稀疏（落叶松）：层与层之间露缝，缺口更深。 */
   sparse?: boolean;
-  /** 远处简化版：不做下底面、枝尖少。 */
+  /** 远处简化版：枝尖少。 */
   far?: boolean;
+  /** 单独做下底面（材质是单面时才需要）。 */
+  underside?: boolean;
 }
 
 /** 层叠锥体的松树：每层是一圈参差的枝尖（星形锥面），尖端下垂，层层相叠。 */
@@ -94,8 +96,8 @@ export const pineGeometry = (o: PineOpts): THREE.BufferGeometry => {
       const wp = wA + (isTip[k] ? 0.12 : 0.05) * (0.4 + f);
       const wq = wA + (isTip[(k + 1) % rim.length] ? 0.12 : 0.05) * (0.4 + f);
       b.tri(apex, q, p, up, nq, np, cApex, cq, cp, 1, wA, wq, wp);
-      if (!o.far) {
-        // 下底面：从树干上一点到边缘，暗色
+      if (!o.far && o.underside) {
+        // 下底面：从树干上一点到边缘，暗色（默认不做：树的材质是双面的，背面就是下底面）
         const hub = V(0, yb + tierH * 0.28, 0);
         const dn = V(0, -1, 0);
         b.tri(hub, p, q, dn, V(p.x, -0.3, p.z), V(q.x, -0.3, q.z), gray(0.42), gray(0.6 * lv), gray(0.6 * lv), 1, wA * 0.6, wp, wq);

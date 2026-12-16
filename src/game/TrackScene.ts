@@ -262,7 +262,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
 
   /* ── terrain height field: the road's own height near the road, each side pulled up or down by what stands there ── */
   // [景] 林边的土坡高低起伏（参考视频里路两边是一人多高的土坡，不是平地）。
-  const bankLift = (t: Side, i: number, seed: number): number => (flat || t !== 'trees' ? 0 : 2.6 * (vnoise((i * ds) / 46, seed, 3) + 0.55));
+  const bankLift = (t: Side, i: number, seed: number): number => (flat || t !== 'trees' ? 0 : 4.2 * (vnoise((i * ds) / 46, seed, 3) + 0.6));
   const ctrl: number[] = []; // x, z, y triples
   for (let i = 0; i < N; i += 5) {
     ctrl.push(X[i], Z[i], Y[i]);
@@ -486,8 +486,9 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     }
     const far = smooth(45, 260, d);
     // [景] 多一层起伏（缓丘），近路弱、远处强。
-    const roll = fbm(x / 95, z / 95, 5) * 7 * smooth(20, 90, d);
-    return sh / Math.max(sw, 1e-12) + noise2(x / 23, z / 23) * 1.6 * smooth(8, 40, d) + roll + far * (16 + 26 * (noise2(x / 120, z / 120) * 0.5 + 0.5) + 60 * smooth(200, 520, d));
+    const roll = fbm(x / 95, z / 95, 5) * 12 * smooth(18, 80, d);
+    const farB = smooth(35, 220, d);
+    return sh / Math.max(sw, 1e-12) + noise2(x / 23, z / 23) * 1.6 * smooth(8, 40, d) + roll + farB * (20 + 34 * (noise2(x / 120, z / 120) * 0.5 + 0.5)) + far * 60 * smooth(200, 520, d);
   };
   /** Far from the road (beyond `FAR` m) the exact nearest-point search is skipped. */
   const FAR = 150;
@@ -600,6 +601,19 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     const vergeY = isSnow ? 0.24 : 0.04;
     ribbon((i) => BL[i], (i) => HW[i], vergeY, (i) => (noise2((i * ds) / 14, 1.3) > 0.1 ? cGrassDark : cGrass));
     ribbon((i) => -HW[i], (i) => -BR[i], vergeY, (i) => (noise2((i * ds) / 14, 8.6) > 0.1 ? cGrassDark : cGrass));
+    // [景] 路肩比路面高出 vergeY：补上路边的竖面，不然从低处能透过缝看到下面
+    for (let i = 0; i < N; i++) {
+      const j = W(i + 1);
+      if (bridges.length && inSpans(bridges, S[i], 0)) continue;
+      for (const sg of [1, -1]) {
+        const a = P(i, sg * HW[i], vergeY);
+        const b = P(j, sg * HW[j], vergeY);
+        const c = P(j, sg * HW[j], -0.12);
+        const d = P(i, sg * HW[i], -0.12);
+        soup.quad(a, b, c, d, cGrassDark);
+        soup.quad(b, a, d, c, cGrassDark);
+      }
+    }
 
     // Subtle organic washboard ripples on rally surface
     const cRip = lin(isSnow ? 0xaabbd4 : 0x5c4631);

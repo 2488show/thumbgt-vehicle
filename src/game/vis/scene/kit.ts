@@ -53,14 +53,14 @@ export const buildKit = (theme: KitTheme): Kit => {
   const broadFar = G(broadleafGeometry(67, 7.5, true, snow));
   const bush = G(bushGeometry(71, 1.1));
   const grass = G(grassGeometry(81, { blades: q === 'low' ? 7 : 11, height: 0.5, spread: 0.32, width: 0.045, segs: q === 'low' ? 1 : 2 }));
-  const tallGrass = G(grassGeometry(83, { blades: q === 'low' ? 7 : 11, height: 1.05, spread: 0.28, width: 0.035, segs: q === 'low' ? 2 : 3 }));
+  const tallGrass = G(grassGeometry(83, { blades: q === 'low' ? 7 : 10, height: 1.05, spread: 0.28, width: 0.035, segs: 2 }));
   const litter = G(leafLitterGeometry(91, 1.0, q === 'low' ? 10 : 18));
   const rock = G(rockGeometry(5, 0, snow));
   const slab = G(slabGeometry(9, snow));
   const mound = G(snowMoundGeometry(13));
 
   const shadowsOn = q !== 'low';
-  const treeMat = vegMaterial({ wind: 0.45, windFreq: 0.9, translucency: 0.06 });
+  const treeMat = vegMaterial({ wind: 0.45, windFreq: 0.9, translucency: 0.06, doubleSide: true });
   const leafMat = vegMaterial({ wind: 0.55, windFreq: 1.1, translucency: 0.1 });
   const grassMat = vegMaterial({ doubleSide: true, wind: 0.22, windFreq: 2.1, translucency: 0.12, forceLambert: q !== 'high' });
   const flatMat = vegMaterial({ doubleSide: true });
