@@ -699,7 +699,8 @@ export class Fx {
           tr.quaternion.copy(player.quaternion);
           tr.translateZ(-1.6);
           const jig = 0.8 + 0.4 * ((Math.floor(this.clock * 12) * 7) % 5) / 4;
-          tr.scale.set(1.15, 1, Math.min(30, player.speedAbs * 0.5) * jig * (0.4 + 0.6 * this.boostK));
+          // (Short enough to end in front of the chase camera, about 7 m behind the car.)
+          tr.scale.set(1.15, 1, Math.min(5.5, player.speedAbs * 0.15) * jig * (0.5 + 0.5 * this.boostK));
           this.trailMat.opacity = 0.85 * Math.min(1, this.boostK * 1.5);
         }
       }
