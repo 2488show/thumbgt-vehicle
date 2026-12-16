@@ -8,3 +8,9 @@
  * - `buildStandingFigure(opts)`：站着的低面数工作人员 / 观众，给物品包放在起终点、跳台旁，见 standing.ts。
  */
 export { seatedCrewKit, SeatedCrewKit, crewPalette, type SeatedCrewOpts, type CrewFrame } from './seated';
+export { CockpitArms, buildGloveGeo, type CockpitArmsOpts } from './arms';
+export { buildStandingFigure, buildStandingFigureGeometry, standingFigureMaterial, figureTriangles, type StandingFigureOpts, type FigureOutfit, type FigurePose } from './standing';
+
+import { buildStandingFigure, figureTriangles } from './standing';
+/** 截图检查用的探针（只挂两个只读函数；不想要时删掉这一行即可）。 */
+(globalThis as unknown as { __crew?: object }).__crew = { buildStandingFigure, figureTriangles };
