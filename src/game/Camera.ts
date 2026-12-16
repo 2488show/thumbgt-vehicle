@@ -32,6 +32,8 @@ export const CAM = {
   shift: 1,
   /** Exit-push punch and flash. */
   boost: 1,
+  /** [视] Jumps: how far the camera floats back and up in the air, and the slam on landing. */
+  air: 1,
   /** Lean into corners. */
   roll: 1,
   /** Road buzz at high speed. */
@@ -49,6 +51,8 @@ export type CamKey = keyof typeof CAM;
 export interface CamPost {
   blur: number;
   flash: number;
+  /** [视] 0..1 colour fringe at the edges (the push of a boost strip), optional. */
+  aberr?: number;
 }
 export interface CamFx {
   shake: number;
@@ -110,7 +114,7 @@ export class Camera {
   /** 0..1 how hard the car is pulling forward, smoothed (the exhaust pops read it). */
   accFeel = 0;
   /** Pose of the camera relative to the car at the last chase frame, for tests. */
-  readonly debug = { dist: 0, height: 0, fov: 0, roll: 0, corridor: 0, groundY: 0, floor: 0, baseY: 0, tuck: 0 };
+  readonly debug = { dist: 0, height: 0, fov: 0, roll: 0, corridor: 0, groundY: 0, floor: 0, baseY: 0, tuck: 0, air: 0, land: 0, landY: 0 };
 
   private mode: Mode = 'none';
   private yaw = 0;
@@ -146,6 +150,15 @@ export class Camera {
 
   /** 0..1: the camera is near the barrier / trees at the side of the road; it closes in and drops a little. */
   private squeeze = 0;
+  // [视] Jumps. airT: time off the ground; airK: 0..1 how much the airborne pose is in; airVy: last vertical speed in
+  // the air (the sink rate the landing is judged by); land: 0..1 the slam, decaying; landY a short stiff spring.
+  private airT = 0;
+  private airK = 0;
+  private airVy = 0;
+  private land = 0;
+  private landT = 0;
+  private readonly landY = new Spring(5.5, 0.42);
+  private aberr = 0;
   private cockpitLookYaw = 0;
   private cockpitPitch = 0;
   private cockpitRoll = 0;
@@ -183,7 +196,48 @@ export class Camera {
       this.kickFov.set(0);
       this.kickRoll.set(0);
       this.flash = 0;
+      this.resetAir();
     }
+  }
+
+  private resetAir(): void {
+    this.airT = 0;
+    this.airK = 0;
+    this.airVy = 0;
+    this.land = 0;
+    this.landY.set(0);
+    this.aberr = 0;
+  }
+
+  /**
+   * [视] Off the ground or not, once a frame: the float in the air and the slam on landing. Returns the landing
+   * strength this frame (0 when nothing landed). A hop shorter than 0.12 s is not a jump (washboard, kerbs).
+   */
+  private air(car: CarState, dt: number): number {
+    const off = car.chassis.airborne || car.wheels.every((w) => !w.contact);
+    let landed = 0;
+    if (off) {
+      this.airT += dt;
+      this.airVy = car.velocity.y;
+    } else {
+      if (this.airT > 0.12) {
+        // Sink rate at touch-down (m/s), more for a long flight; 0..1.
+        const sink = Math.max(0, -this.airVy);
+        landed = clamp(sink / 7 + (this.airT - 0.12) * 0.35, 0.15, 1) * CAM.air;
+        this.land = Math.max(this.land, landed);
+        this.landT = 0;
+        this.landY.v -= (1.1 + 2.6 * landed) * CAM.air;
+      }
+      this.airT = 0;
+    }
+    // The airborne pose comes in only for a real flight (after 0.15 s), eased; goes out fast on landing.
+    const want = off && this.airT > 0.15 ? 1 : 0;
+    this.airK += (want - this.airK) * ease(want ? 3.2 : 4.5, dt);
+    this.land = Math.max(0, this.land - dt * 3.2);
+    this.landT += dt;
+    this.debug.air = this.airK;
+    this.debug.land = this.land;
+    return landed;
   }
 
   /** A gear went in. */
@@ -205,6 +259,8 @@ export class Camera {
     this.kickFov.v += (perfect ? 120 : 70) * level * k;
     this.kickY.v -= 0.6 * level * k;
     this.flash = Math.max(this.flash, (perfect ? 0.85 : 0.35) * level * Math.min(1, k));
+    // [视] A short colour fringe at the edges with the punch.
+    this.aberr = Math.max(this.aberr, (0.5 + 0.5 * level) * Math.min(1, k));
   }
 
   /** How much the speed lines should show, 0..1. */
@@ -274,6 +330,9 @@ export class Camera {
     this.push += (push - this.push) * ease(6, dt);
     if (push > 0.05 && !this.boostOn) this.onBoost(push);
     this.boostOn = push > 0.05;
+    if (snap) this.resetAir();
+    this.air(car, dt);
+    const airK = this.airK * CAM.air;
     const far = this.far ? 1.5 : 1;
     const speedK = smooth(8, 42, car.speedAbs);
     const kick = CAM.kick;
@@ -294,9 +353,13 @@ export class Camera {
     // Low and close behind the car: the road rushes past at eye level.
     // Near the barrier (trees beyond it) the camera tucks in closer and lower so branches stay out of the frame.
     const tuck = this.squeeze;
-    const dist = (7.0 * CAM.dist * far * (1 + 0.06 * speedK + 0.16 * this.push * CAM.boost + 0.17 * surge * kick - 0.1 * dive * kick) + kz) * (1 - 0.3 * tuck);
+    // In the air the camera drifts back and up a little (the car hangs in the frame), then comes in on landing.
+    const dist = (7.0 * CAM.dist * far * (1 + 0.06 * speedK + 0.16 * this.push * CAM.boost + 0.17 * surge * kick - 0.1 * dive * kick + 0.13 * airK) + kz) * (1 - 0.3 * tuck);
     // Accelerating, the camera drops and falls behind (the car squats and leaves); braking, it rides up over the tail.
-    const height = (2.5 * CAM.height * far * (1 - 0.1 * surge * kick + 0.12 * dive * kick) + ky) * (1 - 0.16 * tuck);
+    // (The spring's own position, not its smoothed output: the slam should land on the frame it happens.)
+    this.landY.step(0, dt);
+    const landDip = clamp(this.landY.x, -0.38, 0.2);
+    const height = (2.5 * CAM.height * far * (1 - 0.1 * surge * kick + 0.12 * dive * kick + 0.16 * airK) + ky) * (1 - 0.16 * tuck) + landDip;
     const ahead = 7 + 5 * speedK;
     const fx = Math.sin(this.yaw);
     const fz = Math.cos(this.yaw);
@@ -314,7 +377,9 @@ export class Camera {
     const vyNow = dtY > 0 ? (cp.y - this.yPrev) / dtY : 0;
     this.yPrev = cp.y;
     this.vy += (clamp(vyNow, -30, 30) - this.vy) * ease(Math.PI * 2 * CAM.vert * 0.8, dtY);
-    const ry = this.rideY.step(cp.y + (this.vy * 2 * 0.75) / (Math.PI * 2 * CAM.vert), dtY, CAM.vert);
+    // (In the air the ride height follows more slowly: the camera hangs back while the car rises and falls.)
+    const vertHz = CAM.vert * (1 - 0.3 * airK);
+    const ry = this.rideY.step(cp.y + (this.vy * 2 * 0.75 * (1 - 0.4 * airK)) / (Math.PI * 2 * vertHz), dtY, vertHz);
     // (Never much further than 1.6 m from the car's own height, whatever the spring is doing: a soft limit.)
     const baseY = cp.y + 1.6 * Math.tanh((ry - cp.y) / 1.6);
 
@@ -349,7 +414,9 @@ export class Camera {
     const floor = Math.max(gCam + 1.0, gMid + 0.8);
     pos.y = softMax(pos.y, floor, 0.25);
 
-    const look = _v2.set(cp.x + fx * ahead, baseY + 1.5 - 0.35 * dive * kick + 0.15 * surge * kick, cp.z + fz * ahead);
+    // (In the air the look point follows the car's own height more, so a high flight stays in the frame.)
+    const lookBase = baseY + (cp.y - baseY) * 0.6 * airK;
+    const look = _v2.set(cp.x + fx * ahead, lookBase + 1.5 - 0.35 * dive * kick + 0.15 * surge * kick + landDip * 0.5, cp.z + fz * ahead);
     this.camera.position.copy(pos);
 
     // Shake: a hit (from Fx) and a faint road buzz at speed. Smooth noise, never a new random number per frame.
@@ -360,7 +427,9 @@ export class Camera {
     const nx = Math.sin(b * 37.1) * 0.6 + Math.sin(b * 23.3 + 1.3) * 0.4;
     const ny = Math.sin(b * 41.7 + 0.7) * 0.6 + Math.sin(b * 29.9 + 2.1) * 0.4;
     const nz = Math.sin(b * 33.3 + 2.9) * 0.5 + Math.sin(b * 19.1) * 0.5;
-    const amp = 0.012 * cruise + 0.14 * hit;
+    // (A landing: a short, quickly fading judder on top of the slam, scaled by how hard it came down.)
+    const landShake = this.land * this.land * 0.07 * CAM.air;
+    const amp = 0.012 * cruise + 0.14 * hit + landShake;
     this.camera.position.x += nx * amp;
     this.camera.position.y += ny * amp * 0.8;
     this.camera.position.z += nz * amp;
@@ -375,8 +444,10 @@ export class Camera {
     const blurWant = clamp(speedK * 0.85 + this.push * 0.6 * CAM.boost + surge * 0.55 * kick + Math.max(0, kf) * 0.03, 0, 1.6) * CAM.blur;
     this.post.blur += (blurWant - this.post.blur) * ease(4, dt);
     this.post.flash = this.flash;
+    this.aberr = Math.max(0, this.aberr - dt * 2.6);
+    this.post.aberr = this.aberr * this.aberr;
     // (Wide enough to feel the rush, capped so it never turns into a fish-eye.)
-    const fovWant = 72 * CAM.fov + 12 * speedK + 6 * this.push * CAM.boost + 6 * surge * kick - 5 * dive * kick + 3 * Math.min(1, car.aero.slipstream / 0.25);
+    const fovWant = 72 * CAM.fov + 12 * speedK + 6 * this.push * CAM.boost + 6 * surge * kick - 5 * dive * kick + 3 * Math.min(1, car.aero.slipstream / 0.25) + 3 * airK;
     if (snap) this.fovNow = fovWant;
     this.fovNow += (fovWant - this.fovNow) * ease(5, dt);
     this.setFov(clamp(this.fovNow + kf, 50, 100 * Math.max(1, CAM.fov)));
@@ -390,6 +461,7 @@ export class Camera {
     this.debug.floor = floor;
     this.debug.baseY = baseY;
     this.debug.tuck = this.squeeze;
+    this.debug.landY = landDip;
     this.snap = false;
     this.finish('chase', dtRaw, 0.6, cp);
   }
@@ -425,6 +497,12 @@ export class Camera {
     if (push > 0.05 && !this.boostOn) this.onBoost(push);
     this.boostOn = push > 0.05;
     this.flash = Math.max(0, this.flash - dt * 3.2);
+    if (this.snap) this.resetAir();
+    this.air(car, dt);
+    const airK = this.airK * CAM.air;
+    // The head floats up a little in the air and is pressed down on landing (a short stiff spring).
+    this.landY.step(0, dt);
+    const headDip = clamp(this.landY.x, -0.38, 0.2) * 0.3;
 
     // Head suspension dynamics inside seat
     const gLong = clamp(car.localAccel.z / 9.81, -1.2, 1.2);
@@ -437,7 +515,7 @@ export class Camera {
     // Look target in car-local space aimed cleanly over wheel rim, hood, pods and road ahead
     const targetLookYaw = clamp(slip * 0.32 + steer * 0.18, -0.2, 0.2);
     // Landscape: a wider view tipped further down, so the whole wheel and the dash fit under a lower horizon.
-    const targetPitchOff = portrait ? -1.15 - gLong * 0.16 : -2.9 - gLong * 0.14;
+    const targetPitchOff = (portrait ? -1.15 - gLong * 0.16 : -2.9 - gLong * 0.14) - 0.25 * airK;
     const targetRoll = clamp(-gLat * 0.022, -0.04, 0.04);
 
     const k = ease(10, dt);
@@ -455,7 +533,8 @@ export class Camera {
     // (Landscape sits the head 6 cm further back, so the whole wheel and the shifter fit under the wide view.)
     const bz = -clamp(gLong * 0.015, -0.02, 0.02) - (portrait ? 0 : 0.06);
 
-    _v1.set(eyeLocal.x + bx - gLat * 0.012, eyeLocal.y + by, eyeLocal.z + bz);
+    const landBuzz = this.land * this.land * 0.012 * CAM.air * Math.sin(b * 61.3);
+    _v1.set(eyeLocal.x + bx - gLat * 0.012, eyeLocal.y + by + 0.035 * airK + headDip + landBuzz, eyeLocal.z + bz);
     _v1.applyQuaternion(_carQ).add(cp);
     this.camera.position.copy(_v1);
 
@@ -477,6 +556,9 @@ export class Camera {
     const blurWant = clamp(speedK * 0.6 + this.push * 0.45 * CAM.boost, 0, 1.1) * CAM.blur;
     this.post.blur += (blurWant - this.post.blur) * ease(4, dt);
     this.post.flash = this.flash;
+    this.aberr = Math.max(0, this.aberr - dt * 2.6);
+    this.post.aberr = this.aberr * this.aberr;
+    this.debug.landY = headDip;
 
     this.debug.dist = 0;
     this.debug.height = eyeLocal.y;
@@ -509,6 +591,7 @@ export class Camera {
     this.snap = true;
     this.post.blur = 0;
     this.post.flash = 0;
+    this.post.aberr = 0;
     this.finish('grid', dt, 0.5, car.position);
   }
 
@@ -521,6 +604,7 @@ export class Camera {
     this.camera.lookAt(target.x, target.y + 0.7, target.z);
     this.post.blur *= 0.9;
     this.post.flash = 0;
+    this.post.aberr = 0;
     this.finish('orbit', dt, 1.0, target);
   }
 
@@ -538,6 +622,7 @@ export class Camera {
     this.camera.lookAt(target.x, target.y + 0.55, target.z);
     this.post.blur = 0;
     this.post.flash = 0;
+    this.post.aberr = 0;
     this.mode = 'garage';
     this.blendT = 1;
   }

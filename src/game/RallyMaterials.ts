@@ -788,3 +788,334 @@ export function getPassSignTex(title: string, elevM?: number): THREE.CanvasTextu
   texCache.set(key, tex);
   return tex;
 }
+
+/* ───────────────────────── [视] 加速带、跳台和坡顶的路面标识 ───────────────────────── */
+
+/**
+ * Cells of the stage-sign atlas (4 × 3 cells of 256 px). The banner takes the top half of cells 8–9 (512 × 128).
+ * Cells that are boards (boost, jump, crest, wash) are cut out by alpha (diamond warning signs).
+ */
+export const SIGN_CELL = { boost: 0, jump: 1, crest: 2, hazard: 3, planks: 4, white: 5, back: 6, wash: 7, banner: 8 } as const;
+export const SIGN_COLS = 4;
+export const SIGN_ROWS = 3;
+/** uv rectangle [u0, v0, u1, v1] of a cell (the banner: two cells wide, half a cell high). */
+export function signCellUv(cell: number): [number, number, number, number] {
+  const cx = cell % SIGN_COLS;
+  const cy = Math.floor(cell / SIGN_COLS);
+  const u0 = cx / SIGN_COLS;
+  const v1 = 1 - cy / SIGN_ROWS;
+  if (cell === SIGN_CELL.banner) return [u0, v1 - 0.5 / SIGN_ROWS, u0 + 2 / SIGN_COLS, v1];
+  return [u0 + 0.5 / 1024, v1 - 1 / SIGN_ROWS + 0.5 / 768, u0 + 1 / SIGN_COLS - 0.5 / 1024, v1 - 0.5 / 768];
+}
+
+const BOOST_CYAN = '#2fe6ff';
+const BOOST_CORE = '#e8fdff';
+const SIGN_INK = '#14161c';
+const SIGN_FONT = '"PingFang SC","HarmonyOS Sans SC","Noto Sans SC","Microsoft YaHei","Heiti SC",sans-serif';
+
+/** Two chevrons ▶▶ (pointing right when `up` is false, pointing to the top of the canvas when true). */
+function chevrons(g: CanvasRenderingContext2D, cx: number, cy: number, s: number, n: number, fill: string, core: string, outline: string | null): void {
+  for (let k = 0; k < n; k++) {
+    const x = cx + (k - (n - 1) / 2) * s * 0.78;
+    const path = (): void => {
+      g.beginPath();
+      g.moveTo(x - s * 0.34, cy - s * 0.5);
+      g.lineTo(x + s * 0.26, cy);
+      g.lineTo(x - s * 0.34, cy + s * 0.5);
+    };
+    g.lineJoin = 'miter';
+    g.lineCap = 'butt';
+    if (outline) {
+      path();
+      g.strokeStyle = outline;
+      g.lineWidth = s * 0.38;
+      g.stroke();
+    }
+    path();
+    g.strokeStyle = fill;
+    g.lineWidth = s * 0.26;
+    g.stroke();
+    path();
+    g.strokeStyle = core;
+    g.lineWidth = s * 0.09;
+    g.stroke();
+  }
+}
+
+/** A yellow diamond warning board with a black rim (the classic rally "caution" sign). */
+function diamond(g: CanvasRenderingContext2D, x: number, y: number, size: number): void {
+  const c = size / 2;
+  const d = (r: number): void => {
+    g.beginPath();
+    g.moveTo(x + c, y + c - r);
+    g.lineTo(x + c + r, y + c);
+    g.lineTo(x + c, y + c + r);
+    g.lineTo(x + c - r, y + c);
+    g.closePath();
+  };
+  d(c - 2);
+  g.fillStyle = SIGN_INK;
+  g.fill();
+  d(c - 12);
+  g.fillStyle = '#ffd21f';
+  g.fill();
+  d(c - 22);
+  g.strokeStyle = SIGN_INK;
+  g.lineWidth = 5;
+  g.stroke();
+}
+
+function signLabel(g: CanvasRenderingContext2D, text: string, x: number, y: number, size: number, fill = SIGN_INK): void {
+  g.font = `900 ${size}px ${SIGN_FONT}`;
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillStyle = fill;
+  g.fillText(text, x, y);
+}
+
+/**
+ * The atlas for everything built at the roadside for boost strips, jumps and crests: sign faces, hazard stripes,
+ * the plank deck of a jump ramp, a white cell for plain vertex-coloured parts. `emissiveMap` lights the sign faces a
+ * little (retro-reflective), so they read in shade and at dusk; the boost cells glow fully.
+ */
+export function getStageSignAtlas(): { map: THREE.CanvasTexture; emissiveMap: THREE.CanvasTexture } {
+  const key = 'stageSigns';
+  if (texCache.has(`${key}:map`)) return { map: texCache.get(`${key}:map`)!, emissiveMap: texCache.get(`${key}:emi`)! };
+  const C = 256;
+  const [cv, g] = makeCanvas(C * SIGN_COLS, C * SIGN_ROWS);
+  const [ce, e] = makeCanvas(C * SIGN_COLS, C * SIGN_ROWS);
+  e.fillStyle = '#000';
+  e.fillRect(0, 0, ce.width, ce.height);
+  const at = (cell: number): [number, number] => [(cell % SIGN_COLS) * C, Math.floor(cell / SIGN_COLS) * C];
+  const rand = lcg(4242);
+
+  // Boost board: dark navy, cyan rim, ▶▶ and 加速.
+  const boostBoard = (ctx: CanvasRenderingContext2D, x: number, y: number, glowOnly: boolean): void => {
+    ctx.fillStyle = glowOnly ? '#000' : '#0c1a2b';
+    ctx.fillRect(x + 6, y + 6, C - 12, C - 12);
+    ctx.strokeStyle = BOOST_CYAN;
+    ctx.lineWidth = 12;
+    ctx.strokeRect(x + 16, y + 16, C - 32, C - 32);
+    chevrons(ctx, x + C / 2, y + C * 0.42, 86, 2, BOOST_CYAN, BOOST_CORE, null);
+    signLabel(ctx, '加速', x + C / 2, y + C * 0.8, 52, glowOnly ? '#bfefff' : '#e8fdff');
+  };
+  {
+    const [x, y] = at(SIGN_CELL.boost);
+    boostBoard(g, x, y, false);
+    boostBoard(e, x, y, true);
+  }
+  // Jump: car leaving a ramp, 飞跃.
+  const jumpIcon = (ctx: CanvasRenderingContext2D, x: number, y: number): void => {
+    ctx.fillStyle = SIGN_INK;
+    // ramp
+    ctx.beginPath();
+    ctx.moveTo(x + 62, y + 150);
+    ctx.lineTo(x + 122, y + 150);
+    ctx.lineTo(x + 122, y + 128);
+    ctx.closePath();
+    ctx.fill();
+    // car in the air, nose up
+    ctx.save();
+    ctx.translate(x + 150, y + 104);
+    ctx.rotate(-0.28);
+    ctx.fillRect(-30, -9, 60, 16);
+    ctx.fillRect(-16, -22, 30, 14);
+    ctx.beginPath();
+    ctx.arc(-17, 9, 8, 0, Math.PI * 2);
+    ctx.arc(19, 9, 8, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+    // landing ground
+    ctx.fillRect(x + 150, y + 150, 48, 7);
+  };
+  {
+    const [x, y] = at(SIGN_CELL.jump);
+    diamond(g, x, y, C);
+    jumpIcon(g, x, y - 18);
+    signLabel(g, '飞跃', x + C / 2, y + 178, 40);
+    diamond(e, x, y, C);
+  }
+  {
+    // Blind crest: a hill with an arrow over it, 盲坡.
+    const [x, y] = at(SIGN_CELL.crest);
+    diamond(g, x, y, C);
+    g.fillStyle = SIGN_INK;
+    g.beginPath();
+    g.moveTo(x + 58, y + 140);
+    g.quadraticCurveTo(x + 128, y + 56, x + 198, y + 140);
+    g.closePath();
+    g.fill();
+    g.strokeStyle = '#ffd21f';
+    g.lineWidth = 6;
+    g.beginPath();
+    g.moveTo(x + 104, y + 124);
+    g.lineTo(x + 128, y + 96);
+    g.lineTo(x + 152, y + 124);
+    g.stroke();
+    signLabel(g, '盲坡', x + C / 2, y + 176, 40);
+    diamond(e, x, y, C);
+  }
+  {
+    // Washboard: three wavy lines, 搓板.
+    const [x, y] = at(SIGN_CELL.wash);
+    diamond(g, x, y, C);
+    g.strokeStyle = SIGN_INK;
+    g.lineWidth = 9;
+    for (let k = 0; k < 3; k++) {
+      g.beginPath();
+      for (let i = 0; i <= 24; i++) {
+        const px = x + 70 + i * 5;
+        const py = y + 92 + k * 22 + Math.sin(i * 0.9) * 7;
+        if (i) g.lineTo(px, py);
+        else g.moveTo(px, py);
+      }
+      g.stroke();
+    }
+    signLabel(g, '搓板', x + C / 2, y + 180, 40);
+    diamond(e, x, y, C);
+  }
+  // Dim the warning boards' glow (only a little retro-reflection).
+  {
+    for (const cell of [SIGN_CELL.jump, SIGN_CELL.crest, SIGN_CELL.wash]) {
+      const [x, y] = at(cell);
+      e.fillStyle = 'rgba(0,0,0,0.55)';
+      e.fillRect(x, y, C, C);
+    }
+  }
+  {
+    // Hazard stripes, yellow and black at 45°.
+    const [x, y] = at(SIGN_CELL.hazard);
+    g.save();
+    g.beginPath();
+    g.rect(x, y, C, C);
+    g.clip();
+    g.fillStyle = '#ffd21f';
+    g.fillRect(x, y, C, C);
+    g.fillStyle = SIGN_INK;
+    for (let k = -C; k < C * 2; k += 64) {
+      g.beginPath();
+      g.moveTo(x + k, y);
+      g.lineTo(x + k + 32, y);
+      g.lineTo(x + k + 32 - C, y + C);
+      g.lineTo(x + k - C, y + C);
+      g.closePath();
+      g.fill();
+    }
+    g.restore();
+    e.fillStyle = '#3a3000';
+    e.fillRect(x, y, C, C);
+  }
+  {
+    // Ramp deck: weathered planks running across the road, dark gaps and grain.
+    const [x, y] = at(SIGN_CELL.planks);
+    const planks = 6;
+    const h = C / planks;
+    for (let k = 0; k < planks; k++) {
+      const shade = 0.82 + rand() * 0.25;
+      const r = Math.round(176 * shade);
+      const gg = Math.round(132 * shade);
+      const b = Math.round(86 * shade);
+      g.fillStyle = `rgb(${r},${gg},${b})`;
+      g.fillRect(x, y + k * h, C, h);
+      g.strokeStyle = `rgba(70,45,25,0.35)`;
+      g.lineWidth = 1.5;
+      for (let l = 0; l < 5; l++) {
+        const yy = y + k * h + 5 + rand() * (h - 10);
+        g.beginPath();
+        g.moveTo(x, yy);
+        g.bezierCurveTo(x + C * 0.3, yy + (rand() - 0.5) * 6, x + C * 0.6, yy + (rand() - 0.5) * 6, x + C, yy);
+        g.stroke();
+      }
+      g.fillStyle = '#2b1d12';
+      g.fillRect(x, y + k * h, C, 5);
+      // nail heads
+      g.fillStyle = '#5b5550';
+      for (const nx of [18, C / 2, C - 18]) g.fillRect(x + nx - 3, y + k * h + h / 2 - 3, 6, 6);
+    }
+  }
+  {
+    const [x, y] = at(SIGN_CELL.white);
+    g.fillStyle = '#ffffff';
+    g.fillRect(x, y, C, C);
+  }
+  {
+    // Sign back: galvanised grey (drawn through the board's own alpha, see the material).
+    const [x, y] = at(SIGN_CELL.back);
+    g.fillStyle = '#7d838b';
+    g.fillRect(x, y, C, C);
+  }
+  {
+    // Banner over the road: 512 × 128, ▶▶▶ 加速带 ▶▶▶ on navy, cyan rims.
+    const [x, y] = at(SIGN_CELL.banner);
+    const draw = (ctx: CanvasRenderingContext2D, glow: boolean): void => {
+      ctx.fillStyle = glow ? '#000' : '#0c1a2b';
+      ctx.fillRect(x, y, 512, 128);
+      ctx.fillStyle = BOOST_CYAN;
+      ctx.fillRect(x, y + 6, 512, 10);
+      ctx.fillRect(x, y + 112, 512, 10);
+      chevrons(ctx, x + 84, y + 64, 50, 3, BOOST_CYAN, BOOST_CORE, null);
+      chevrons(ctx, x + 428, y + 64, 50, 3, BOOST_CYAN, BOOST_CORE, null);
+      signLabel(ctx, '加速带', x + 256, y + 66, 64, glow ? '#bfefff' : '#e8fdff');
+    };
+    draw(g, false);
+    draw(e, true);
+  }
+  const map = finalizeTex(cv, true);
+  const emissiveMap = finalizeTex(ce, true);
+  map.anisotropy = 4;
+  texCache.set(`${key}:map`, map);
+  texCache.set(`${key}:emi`, emissiveMap);
+  return { map, emissiveMap };
+}
+
+/**
+ * One tile of the boost strip painted on the road (repeats along the road; v runs forward): a glowing cyan chevron
+ * pointing the way, outlined dark so it reads on white snow too, with a glowing rail along each edge. Transparent
+ * elsewhere, so the road shows through.
+ */
+export function getBoostStripTex(): THREE.CanvasTexture {
+  const key = 'boostStrip';
+  const ex = texCache.get(key);
+  if (ex) return ex;
+  const W = 256;
+  const H = 256;
+  const [cv, g] = makeCanvas(W, H);
+  g.clearRect(0, 0, W, H);
+  // Edge rails.
+  for (const x of [6, W - 22]) {
+    g.fillStyle = 'rgba(8,20,32,0.85)';
+    g.fillRect(x - 3, 0, 22, H);
+    g.fillStyle = BOOST_CYAN;
+    g.fillRect(x, 0, 16, H);
+    g.fillStyle = BOOST_CORE;
+    g.fillRect(x + 5, 0, 6, H);
+  }
+  // One chevron pointing up the canvas (= forward along the road).
+  // (Flat and fat: seen low along the road a pointed chevron squashes into thin lines.)
+  const path = (): void => {
+    g.beginPath();
+    g.moveTo(W * 0.1, H * 0.78);
+    g.lineTo(W * 0.5, H * 0.36);
+    g.lineTo(W * 0.9, H * 0.78);
+  };
+  g.lineJoin = 'miter';
+  g.miterLimit = 4;
+  path();
+  g.strokeStyle = 'rgba(8,20,32,0.92)';
+  g.lineWidth = 96;
+  g.stroke();
+  path();
+  g.strokeStyle = BOOST_CYAN;
+  g.lineWidth = 72;
+  g.stroke();
+  path();
+  g.strokeStyle = BOOST_CORE;
+  g.lineWidth = 26;
+  g.stroke();
+  const tex = finalizeTex(cv, true, 1, 2);
+  tex.wrapS = THREE.ClampToEdgeWrapping;
+  tex.repeat.set(1, 1);
+  tex.anisotropy = 8;
+  texCache.set(key, tex);
+  return tex;
+}

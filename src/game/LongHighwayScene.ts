@@ -9,6 +9,7 @@ import type { TrackSpline, TrackSample } from '../core/track/TrackSpline';
 import type { HighwayBiome, TrackDefinition } from '../core/types';
 import { getChaletWindowTex, getPassSignTex, getRallyTapeTex, getRoadTextures } from './RallyMaterials';
 import { INK, PAL, Soup, lin, noise2, rng } from './toon';
+import { buildStageFeatures, stageFeatureSignature, tickStageFeatures, type StageFeatures } from './TrackScene';
 
 const STEP = 2.5;
 const CHUNK_LEN = 620;
@@ -443,6 +444,7 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     cz: number;
   }
   const chunks: ChunkRec[] = [];
+  const featChunks: { group: THREE.Group; feats: StageFeatures; from: number; to: number; snow: boolean }[] = [];
   let totalTriangles = 0;
   const rand = rng(9021);
   const propQ = new THREE.Quaternion();
@@ -804,6 +806,14 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     addInst(lampPostGeo, lampPostMat, lampPosts, false);
     addInst(lampBulbGeo, lampBulbMat, lampBulbs, false);
 
+    // [视] Boost strips, jump ramps and crest boards that start in this chunk (built only here, shown with it).
+    const fFrom = S[i0];
+    const fTo = i1 < N ? S[i1] : track.length;
+    const feats = buildStageFeatures(track, { snow: BIOME[midIdx] === 3, from: fFrom, to: fTo });
+    cgGroup.add(feats.group);
+    totalTriangles += feats.triangles;
+    featChunks.push({ group: cgGroup, feats, from: fFrom, to: fTo, snow: BIOME[midIdx] === 3 });
+
     cgGroup.visible = false;
     group.add(cgGroup);
     chunks.push({ group: cgGroup, sMid, cx, cz });
@@ -891,6 +901,8 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
   const curHemiGnd = ATMOS.forest.hemiGnd.clone();
   let curHemiInt = ATMOS.forest.hemiInt;
   let lastChunkPassS = -99999;
+  let featSig = stageFeatureSignature(track);
+  let featT = performance.now();
 
   const update = (
     carPos: THREE.Vector3,
@@ -900,6 +912,21 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     hemi?: THREE.HemisphereLight,
   ): void => {
     horizonGroup.position.set(carPos.x, carPos.y * 0.15, carPos.z);
+
+    // [视] Scroll the boost chevrons; rebuild the features if the track data changed.
+    const now = performance.now();
+    tickStageFeatures(Math.min(0.1, (now - featT) / 1000));
+    featT = now;
+    const sig = stageFeatureSignature(track);
+    if (sig !== featSig) {
+      featSig = sig;
+      for (const fc of featChunks) {
+        fc.group.remove(fc.feats.group);
+        fc.feats.dispose();
+        fc.feats = buildStageFeatures(track, { snow: fc.snow, from: fc.from, to: fc.to });
+        fc.group.add(fc.feats.group);
+      }
+    }
 
     // Visibility culling updated whenever car moves >= 20m along track
     if (Math.abs(carS - lastChunkPassS) > 20 || lastChunkPassS < -1000) {
@@ -951,6 +978,7 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     update,
     dispose(): void {
       for (const d of disposables) d.dispose();
+      for (const fc of featChunks) fc.feats.dispose();
     },
   };
 };
