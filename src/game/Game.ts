@@ -36,6 +36,7 @@ import { Sound } from './Sound';
 import { Recorder } from './Recorder';
 // [乙] end
 import { buildTrackScene, type TrackScene } from './TrackScene';
+import { buildRoadsideProps, type RoadsideProps } from './vis/props';
 import { applyTunable, installTuning, loadSettings, saveSettings, type Settings, LOOK } from './settings';
 import { PAL } from './toon';
 import { pilotBot } from '../sim/bots';
@@ -71,6 +72,8 @@ export class Game {
   private trackDef = COURSES[0];
   private spline!: TrackSpline;
   private trackScene!: TrackScene;
+  /** 路边物品（场景物品包）。 */
+  private props: RoadsideProps | null = null;
   private hemi!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
   private readonly sessionGroup = new THREE.Group();
@@ -242,11 +245,18 @@ export class Game {
       this.scene.remove(this.trackScene.group);
       this.trackScene.dispose();
     }
+    if (this.props) {
+      this.scene.remove(this.props.group);
+      this.props.dispose();
+      this.props = null;
+    }
     this.trackDef = def;
     this.settings.trackId = def.id;
     this.spline = new TrackSpline(def);
     this.trackScene = buildTrackScene(this.spline, def);
     this.scene.add(this.trackScene.group);
+    this.props = buildRoadsideProps(this.spline, def, (x, z) => this.trackScene.heightAt(x, z));
+    this.scene.add(this.props.group);
     const isSnow = (def.environment.theme as string) === 'snow';
     const isRally = !def.flat;
     if (isRally) {
@@ -905,6 +915,7 @@ export class Game {
       }
       // A long road streams its scenery around the car.
       this.trackScene.update?.(me.position, me.track.s, this.scene, this.renderer, this.hemi, this.sunLight);
+      this.props?.update?.(dt, this.camera.position);
       const lead = simulating && this.phase !== 'grid' ? Math.min(this.acc, PHYSICS_DT) : 0;
       this.lead = lead;
       for (let i = 0; i < world.cars.length; i++) {
