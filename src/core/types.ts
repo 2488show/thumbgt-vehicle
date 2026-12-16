@@ -146,6 +146,11 @@ export interface TrackDefinition {
   relief?: ReliefFeature[];
   /** [戊] Stretches of loose road (gravel), whole width or one side only. */
   looseZones?: LooseZone[];
+  /**
+   * Hand-placed boost strips (加速带), on top of the ones TrackSpline finds by itself on long straights. Driving into
+   * one releases the drift charge stored over the corners before it.
+   */
+  boostZones?: { cp: number; at: number; len: number }[];
   /** A long road: streamed scenery in chunks, heading-up radar instead of the whole-course map. */
   longRoad?: boolean;
   /** Named places along the road (mountain passes, villages), at control points. */

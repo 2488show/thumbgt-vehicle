@@ -160,6 +160,11 @@ export class TrackSpline {
   private lateralRelief: Relief[] = [];
   /** Every relief feature with its start resolved to s (pacenotes read this). */
   readonly reliefs: readonly Relief[];
+  /**
+   * Boost strips (加速带), sorted by s0: the hand-placed ones (def.boostZones) plus the ones found on long straights
+   * (findBoostZones). [赛] fills in the finder; physics asks boostAt(), scenery and HUD read the list.
+   */
+  boostZones: { s0: number; len: number }[] = [];
   private loose: Loose[] = [];
   /** True if any feature varies across the width (heightAt then depends on lateral). */
   readonly hasLateralRelief: boolean;
@@ -213,6 +218,7 @@ export class TrackSpline {
       else along.push(r);
     }
     this.reliefs = [...along, ...this.lateralRelief];
+    this.boostZones = (def.boostZones ?? []).map((z) => ({ s0: resolveS(z.cp, z.at), len: z.len }));
     for (const z of def.looseZones ?? []) this.loose.push({ s0: resolveS(z.cp, z.at), len: z.len, side: z.side, surface: z.surface ?? LOOSE_ROAD_SURFACE });
     this.hasLateralRelief = this.lateralRelief.length > 0;
     this.washboards = along.filter((r) => r.kind === 'washboard').map((r) => ({ s0: r.s0, len: r.len, wavelength: r.side || 2 }));
@@ -826,6 +832,14 @@ export class TrackSpline {
   /** Left unit vector at s (XZ). */
   leftAt(s: number, out = _v2): THREE.Vector3 {
     return out.copy(this.sample(s, _scratchSample).left);
+  }
+
+  /** True on a boost strip. */
+  boostAt(s: number): boolean {
+    if (!this.boostZones.length) return false;
+    s = this.wrapS(s);
+    for (const z of this.boostZones) if (wrap(s - z.s0, this.length) < z.len) return true;
+    return false;
   }
 
   /** Scenery biome at s on a multi-biome long road, or null on single-theme courses. */

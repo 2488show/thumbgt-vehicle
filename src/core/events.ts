@@ -38,6 +38,10 @@ export interface GameEvents {
   'car:limiter': { carId: number; active: boolean };
   'car:airborne': { carId: number; airborne: boolean };
   'car:engine-failure': { carId: number };
+  /** Back on the ground after `airtime` s in the air (all four wheels off). quality: how it came down; boost: a landing push was given. */
+  'car:landing': { carId: number; airtime: number; quality: 'perfect' | 'ok' | 'rough'; boost: boolean };
+  /** The stored drift charge was released on a boost strip: `charge` 0..3 (how many cells were stored). */
+  'car:boost-zone': { carId: number; charge: number };
 }
 
 type Handler<T> = (payload: T) => void;
