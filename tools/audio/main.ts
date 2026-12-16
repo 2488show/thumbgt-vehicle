@@ -5,6 +5,11 @@
  * The script: full throttle up through three gears, brake and two downshifts into a corner, a slide that sits in
  * the sweet zone, goes past it, comes back and takes a gear at the limiter, the exit with the push, then a stretch
  * sideways on gravel, on packed snow and on ice, and a lift at high revs (anti-lag).
+ *
+ * Then the chassis part (工作包二·声): steady gravel, a small crest taken light, a big jump (nose first, the rear axle
+ * ~80–110 ms later), a stretch of washboard and a stretch of big whoops. The travel of each wheel comes from a
+ * quarter-car per corner (this car's springs, dampers, bump stop and droop) run at 120 Hz over a ground profile, so
+ * the suspension moves the way the game's would.
  */
 import { CAR_SPECS, peakPower, specOf, type CarSpec } from '../../src/core/cars';
 import { Sound, type SoundFrame, type SoundGroup } from '../../src/game/Sound';
@@ -33,6 +38,8 @@ const script = (spec: CarSpec): { frames: SoundFrame[]; marks: Mark[] } => {
   let slide = 0;
   let push = 0;
   let surface: SurfaceType = 'asphalt';
+  // Suspension state fed into each frame (still = all wheels down, no travel).
+  const sus = { travel: [0, 0, 0, 0], contact: [true, true, true, true], vy: 0 };
   const mark = (label: string): void => {
     marks.push({ t, label });
   };
@@ -44,8 +51,8 @@ const script = (spec: CarSpec): { frames: SoundFrame[]; marks: Mark[] } => {
     if (shift > 0) rpm += (need - rpm) * Math.min(1, dt * 22);
     else rpm = Math.min(E.limiter, need);
     const limiter = rpm >= E.limiter - 5 && thr > 0.5;
-    const wheel = (i: number) => ({ contact: true, surface: i >= 2 || surface !== 'asphalt' ? surface : 'asphalt', slip: 0.6 + slide, slipAngle: front, locked: false }) as SoundFrame['wheels'][number];
-    frames.push({ rpm, throttle: thr, boost: E.turbo ? Math.min(1, thr * rpm / E.limiter) : 0, limiter, gear, speed: v, slide, wheels: [wheel(0), wheel(1), wheel(2), wheel(3)], exitBoost: push, driftCharge: 0, slipstream: 0 });
+    const wheel = (i: number) => ({ contact: sus.contact[i], surface: i >= 2 || surface !== 'asphalt' ? surface : 'asphalt', slip: 0.6 + slide, slipAngle: front, locked: false }) as SoundFrame['wheels'][number];
+    frames.push({ rpm, throttle: thr, boost: E.turbo ? Math.min(1, thr * rpm / E.limiter) : 0, limiter, gear, speed: v, slide, wheels: [wheel(0), wheel(1), wheel(2), wheel(3)], exitBoost: push, driftCharge: 0, slipstream: 0, travel: [...sus.travel], vy: sus.vy, airborne: !sus.contact.some((c) => c), bottoming: 0 });
     t += dt;
   };
   const shiftTo = (g: number): void => {
@@ -127,6 +134,91 @@ const script = (spec: CarSpec): { frames: SoundFrame[]; marks: Mark[] } => {
   for (let i = 0; i < 30; i++) step(0, -2);
   mark('end');
   for (let i = 0; i < 20; i++) step(0.5, 0, 0.03);
+
+  // 6. The chassis. Four quarter-cars (one per corner) over a ground profile; rear wheels a wheelbase behind.
+  const S = spec.susp;
+  const bumpAt = S.bumpStopTravel ?? 0.085;
+  const droop = S.maxDroop ?? 0.11;
+  const maxT = S.maxTravel ?? 0.16;
+  const wb = 2.5;
+  const m = spec.mass / 4;
+  const corner = [0, 1, 2, 3].map((i) => ({ y: 0, v: 0, front: i < 2, k: i < 2 ? S.springF : S.springR, cb: i < 2 ? S.bumpF : S.bumpR, cr: i < 2 ? S.reboundF : S.reboundR, prevT: 0 }));
+  let dist = 0;
+  let ground: (x: number, i: number) => number = () => 0;
+  /** Drive `n` frames at speed `vel` over `g` (x = distance of that wheel along the road, metres). */
+  const drive = (n: number, vel: number, g: (x: number, i: number) => number, thr = 0.8): void => {
+    ground = g;
+    for (let f = 0; f < n; f++) {
+      v = vel;
+      for (let sub = 0; sub < 2; sub++) {
+        const h = dt / 2;
+        dist += vel * h;
+        corner.forEach((c, i) => {
+          const x = dist - (c.front ? 0 : wb);
+          let tr = ground(x, i) - c.y;
+          let on = true;
+          if (tr < -droop) {
+            on = false;
+            tr = -droop;
+          } else if (tr > maxT) tr = maxT;
+          const rate = on ? (tr - c.prevT) / h : 0;
+          let F = 0;
+          if (on) {
+            F = m * 9.81 + c.k * tr + (rate > 0 ? c.cb : c.cr) * rate * 2.2;
+            if (tr > bumpAt) F += 500_000 * (tr - bumpAt);
+            if (F < 0) F = 0;
+          }
+          c.v += (F / m - 9.81) * h;
+          c.y += c.v * h;
+          // The tyre will not go through the road: a corner pushed past full travel moves with the ground.
+          if (ground(x, i) - c.y > maxT) {
+            const gy = ground(x, i) - maxT;
+            c.v = Math.max(c.v, (gy - c.y) / h);
+            c.y = gy;
+          }
+          c.prevT = tr;
+          sus.travel[i] = tr;
+          sus.contact[i] = on;
+        });
+      }
+      sus.vy = corner.reduce((a, c) => a + c.v, 0) / 4;
+      step(thr, 0, 0.04);
+    }
+  };
+  const tex = (x: number, i: number): number => 0.003 * Math.sin(x * 7 + i * 1.7) + 0.0015 * Math.sin(x * 23.1 + i);
+  surface = 'gravel';
+  slide = 0;
+  mark('cruise');
+  drive(90, 20, tex);
+  // A small crest taken light: 0.12 m high over 8 m.
+  const crestAt = dist + 4;
+  const crest = (x: number, i: number): number => {
+    const u = (x - crestAt) / 8;
+    return tex(x, i) + (u > 0 && u < 1 ? 0.09 * (1 - Math.cos(2 * Math.PI * u)) : 0);
+  };
+  mark('crest');
+  drive(80, 21, crest);
+  drive(30, 21, tex);
+  // The big jump: a 1.0 m kicker over 7 m, a sharp lip, then the road falls away by 1.2 m to a flat landing.
+  const kickAt = dist + 4;
+  const jump = (x: number, i: number): number => {
+    const u = x - kickAt;
+    if (u < 0) return tex(x, i);
+    if (u < 7) return 1.0 * (u / 7) ** 1.6;
+    return -0.2 + tex(x, i);
+  };
+  mark('jump');
+  drive(150, 30, jump);
+  // Washboard: corrugations 0.75 m apart, a little deeper on the left.
+  const wash = (x: number, i: number): number => (i % 2 === 0 ? 0.011 : 0.008) * Math.sin((2 * Math.PI * x) / 0.75 + (i % 2) * 0.9) + tex(x, i) - 0.2;
+  mark('washboard');
+  drive(150, 14, wash);
+  // Big whoops: 0.13 m waves 10 m long (the suspension works its whole range, and now and then a wheel hangs).
+  const whoop = (x: number, i: number): number => 0.13 * Math.sin((2 * Math.PI * x) / 10 + (i % 2) * 0.35) + tex(x, i) - 0.2;
+  mark('whoops');
+  drive(180, 16, whoop);
+  mark('chassis-end');
+  drive(40, 16, (x, i) => tex(x, i) - 0.2);
   return { frames, marks };
 };
 
@@ -145,6 +237,13 @@ const toB64 = (f: Float32Array): string => {
   const { samples, events } = await Sound.renderScript(spec, frames, FPS, groups ?? undefined);
   let peak = 0;
   for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
-  return { b64: toB64(samples), peak, events, marks, fps: FPS, gears: frames.map((f) => f.gear), slide: frames.map((f) => f.slide) };
+  return { b64: toB64(samples), peak, events, marks, fps: FPS, gears: frames.map((f) => f.gear), slide: frames.map((f) => f.slide), travel: frames.map((f) => f.travel), contact: frames.map((f) => f.wheels.map((w) => w.contact)), vy: frames.map((f) => f.vy) };
+};
+/** A recorded run (tools/audio/record.ts): the frames the game's sound read on a real lap. */
+(window as unknown as Record<string, unknown>).renderFrames = async (carId: string, frames: SoundFrame[], fps: number, groups: SoundGroup[] | null) => {
+  const { samples, events } = await Sound.renderScript(specOf(carId), frames, fps, groups ?? undefined);
+  let peak = 0;
+  for (let i = 0; i < samples.length; i++) peak = Math.max(peak, Math.abs(samples[i]));
+  return { b64: toB64(samples), peak, events };
 };
 (window as unknown as Record<string, unknown>).carIds = CAR_SPECS.map((c) => c.id);

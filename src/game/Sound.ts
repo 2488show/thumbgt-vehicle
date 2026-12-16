@@ -12,7 +12,12 @@
  * A gear change is a sequence on the audio clock (never a timer): ignition cut, lever out, neutral, lever home, engine
  * back, and on a downshift a blip of the revs. Tyres are layered by slide angle against the sweet zone (hiss while
  * gripping, full screech inside it, a chattering scrub past it); loose ground crunches instead. The exit push has
- * its own whoomp and rush. Mixer groups (engine / shift / tyre / fx / wind) let tools/audio render each on its own.
+ * its own whoomp and rush. Mixer groups (engine / shift / tyre / fx / wind / chassis) let tools/audio render each on
+ * its own.
+ *
+ * The chassis group is the body and the suspension, read from each wheel's travel frame to frame: landings (by axle,
+ * so a nose-first landing is two hits), the bump stop, top-out, damper strokes (a continuous low glug that follows
+ * the suspension speed, knocks on fast or deep strokes), bush creaks and the skid plate.
  */
 import { specOf, type CarSpec, type EngineSpec } from '../core/cars';
 import { CONTROL_PRESETS } from '../core/controls';
@@ -329,6 +334,15 @@ export interface SoundFrame {
   exitBoost: number;
   driftCharge: number;
   slipstream: number;
+  /**
+   * Suspension, for the chassis layer (optional: frames without it leave that layer silent). Per wheel travel in m
+   * (+ = compressed, the same order as `wheels`: FL, FR, RL, RR); body vertical speed (m/s, + = up); all wheels off
+   * the ground; floor-scrape 0..1.
+   */
+  travel?: number[];
+  vy?: number;
+  airborne?: boolean;
+  bottoming?: number;
 }
 
 const wrapPi = (a: number): number => {
@@ -366,6 +380,10 @@ export const frameOf = (car: CarState): SoundFrame => {
     exitBoost: e.exitBoost ?? 0,
     driftCharge: e.driftCharge ?? 0,
     slipstream: car.aero.slipstream,
+    travel: car.wheels.map((w) => w.suspensionTravel),
+    vy: car.velocity.y,
+    airborne: car.chassis.airborne,
+    bottoming: car.chassis.bottoming,
   };
 };
 
@@ -387,8 +405,8 @@ export type RingerMode = 'loud' | 'mix';
 export const DEFAULT_RINGER: RingerMode = 'loud';
 
 /** Mixer groups. The offline check renders them one at a time. */
-export type SoundGroup = 'engine' | 'shift' | 'tyre' | 'fx' | 'wind';
-const GROUPS: SoundGroup[] = ['engine', 'shift', 'tyre', 'fx', 'wind'];
+export type SoundGroup = 'engine' | 'shift' | 'tyre' | 'fx' | 'wind' | 'chassis';
+const GROUPS: SoundGroup[] = ['engine', 'shift', 'tyre', 'fx', 'wind', 'chassis'];
 
 interface Pan {
   node: AudioNode;
@@ -463,6 +481,8 @@ const snowBuffer = (ctx: BaseAudioContext, seconds: number): AudioBuffer => {
 export interface SoundEvent {
   t: number;
   kind: string;
+  /** Strength, where the event has one (landings: 0..1). */
+  v?: number;
 }
 
 /** Rivals closer than this get an engine voice; further than RIVAL_FAR lose it again. At most RIVAL_VOICES at once. */
@@ -508,6 +528,38 @@ export class Sound {
   /** Anti-lag bangs on a lift (rally turbo cars): time until another burst may fire. */
   private alsTimer = 0;
   private push: { f: BiquadFilterNode; g: GainNode; whine: OscillatorNode; wg: GainNode } | null = null;
+  /** Chassis group: three fixed pans (left wheels, centre, right wheels) that every chassis sound goes through. */
+  private chPan: AudioNode[] = [];
+  /** The dampers working: a low "glug" per side and a mid knock, their gains following the suspension speed. */
+  private damper: { lowL: GainNode; lowR: GainNode; mid: GainNode; midF: BiquadFilterNode } | null = null;
+  private susp = { bump: 0.085, droop: 0.11, max: 0.16 };
+  private sus = {
+    ready: false,
+    travel: [0, 0, 0, 0],
+    rate: [0, 0, 0, 0],
+    contact: [true, true, true, true],
+    /** Seconds each wheel has been off the ground; its travel the last time it was on it. */
+    air: [0, 0, 0, 0],
+    lastOn: [0, 0, 0, 0],
+    /** Per-wheel cool-downs: bump stop, top-out, damper knock, bush creak. */
+    coolStop: [0, 0, 0, 0],
+    coolDroop: [0, 0, 0, 0],
+    coolKnock: [0, 0, 0, 0],
+    coolCreak: [0, 0, 0, 0],
+    /** Strokes: smoothed suspension speed, direction (+1 compressing, −1 extending), where it began, its top speed. */
+    rs: [0, 0, 0, 0],
+    dir: [1, 1, 1, 1],
+    from: [0, 0, 0, 0],
+    peak: [0, 0, 0, 0],
+    /** Per axle: seconds both wheels have been off the ground, the fastest sink seen meanwhile. */
+    axleAir: [0, 0],
+    axleSink: [0, 0],
+    /** Small one-shots share a budget (tokens/s) so rough ground cannot flood the phone with nodes. */
+    tokens: 6,
+    lastVy: 0,
+    lastBottom: 0,
+    coolBottom: 0,
+  };
   private layerNodes: AudioNode[] = [];
   private layerSources: AudioScheduledSourceNode[] = [];
   /** One-shots that are playing or waiting to start: a pause or a restart stops them. */
@@ -530,6 +582,8 @@ export class Sound {
   onShift: ((down: boolean) => void) | null = null;
   private paused = false;
   onBlowOff: (() => void) | null = null;
+  /** A landing (one per axle), strength 0..1: for a camera shake or the cockpit rig, if the game wants one. */
+  onLand: ((strength: number, rear: boolean) => void) | null = null;
   /** Offline check: one-shot events with their audio-clock times. */
   log: SoundEvent[] | null = null;
 
@@ -571,6 +625,12 @@ export class Sound {
       n.connect(this.bus);
       this.groups[g] = n;
     }
+    this.chPan = [-0.35, 0, 0.35].map((v) => {
+      const p = makePan(ctx);
+      p.set(v, 0);
+      p.node.connect(this.out('chassis'));
+      return p.node;
+    });
     this.bus.connect(comp);
     comp.connect(this.master);
     this.master.connect(ctx.destination);
@@ -951,6 +1011,38 @@ export class Sound {
       wg.connect(this.out('fx'));
       this.push = { f, g, whine, wg };
     }
+    // The dampers: low-passed noise per side (the "glug" of oil through the valves and the body moving on its
+    // springs) and a mid knock a phone speaker can play. Gains follow the suspension speed frame by frame.
+    if (this.chPan.length === 3) {
+      const n = loop(0.7);
+      const lp = keep(ctx.createBiquadFilter());
+      lp.type = 'lowpass';
+      lp.frequency.value = 125;
+      lp.Q.value = 1.1;
+      const lowL = keep(ctx.createGain());
+      const lowR = keep(ctx.createGain());
+      lowL.gain.value = 0;
+      lowR.gain.value = 0;
+      n.connect(lp);
+      lp.connect(lowL);
+      lp.connect(lowR);
+      lowL.connect(this.chPan[0]);
+      lowR.connect(this.chPan[2]);
+      const midF = keep(ctx.createBiquadFilter());
+      midF.type = 'bandpass';
+      midF.frequency.value = 340;
+      midF.Q.value = 1.3;
+      const mid = keep(ctx.createGain());
+      mid.gain.value = 0;
+      n.connect(midF);
+      midF.connect(mid);
+      mid.connect(this.chPan[1]);
+      this.damper = { lowL, lowR, mid, midF };
+    }
+    const sp = spec.susp;
+    this.susp = { bump: sp.bumpStopTravel ?? 0.085, droop: sp.maxDroop ?? 0.11, max: sp.maxTravel ?? 0.16 };
+    this.sus.ready = false;
+    this.sus.tokens = 6;
     for (const s of this.layerSources) s.start();
     this.lastGear = gear;
     this.lastThrottle = 0;
@@ -987,6 +1079,7 @@ export class Sound {
     this.gravel = null;
     this.snow = null;
     this.push = null;
+    this.damper = null;
     this.shiftAge = 9;
   }
 
@@ -1203,7 +1296,263 @@ export class Sound {
       this.push.whine.frequency.setTargetAtTime(900 + 900 * pushOn + f.speed * 5, t, 0.08);
       this.push.wg.gain.setTargetAtTime(0.022 * pushOn, t, 0.06);
     }
+    this.chassis(f, dt);
   }
+
+  /* ───────────────────────── chassis: landings and the suspension ───────────────────────── */
+
+  /**
+   * Everything the body and the suspension say, from the frame-to-frame change of each wheel's travel:
+   * - a landing (an axle back on the ground after ≥ 70 ms in the air): the floor and the body coming down, by how
+   *   fast it was sinking; front and rear axles each land on their own, so a nose-first landing is heard twice;
+   * - the bump stop (travel crossing into it): a hard rubber-and-metal "clank";
+   * - top-out (a wheel leaving the ground and dropping to full droop): a short "clack";
+   * - damper strokes: the continuous low glug follows the suspension speed; a fast compression adds a knock;
+   * - a bush creak when a wheel turns round at the far end of its travel;
+   * - the skid plate slamming the ground (chassis.bottoming rising).
+   */
+  private chassis(f: SoundFrame, dt: number): void {
+    const tr = f.travel;
+    const ctx = this.ctx;
+    if (!tr || tr.length < 4 || !ctx || !this.damper) return;
+    const S = this.sus;
+    const R = this.susp;
+    const t = ctx.currentTime;
+    const h = Math.max(1 / 240, dt);
+    const vy = f.vy ?? 0;
+    S.tokens = Math.min(6, S.tokens + dt * 14);
+    const spend = (): boolean => {
+      if (S.tokens < 1) return false;
+      S.tokens -= 1;
+      return true;
+    };
+    let actL = 0;
+    let actR = 0;
+    let comp = 0;
+    const landed: number[] = [];
+    for (let i = 0; i < 4; i++) {
+      const c = f.wheels[i].contact;
+      const was = S.contact[i];
+      const x = tr[i];
+      // Suspension speed (m/s, + = compressing). Anything absurd is a reset or a teleport, not a stroke.
+      let rate = S.ready && c && was ? (x - S.travel[i]) / h : 0;
+      if (Math.abs(rate) > 8) rate = 0;
+      S.coolStop[i] -= dt;
+      S.coolDroop[i] -= dt;
+      S.coolKnock[i] -= dt;
+      S.coolCreak[i] -= dt;
+      if (c) {
+        if (!was) {
+          landed.push(i);
+          // The landing has its own sound: its compression stroke does not knock as well.
+          if (S.air[i] >= 0.07) S.coolKnock[i] = 0.25;
+        }
+        S.air[i] = 0;
+        S.lastOn[i] = x;
+      } else {
+        const before = S.air[i];
+        S.air[i] += dt;
+        // Top-out: off the ground long enough to be a real drop (not one missed frame on rough ground).
+        if (S.ready && before < 0.035 && S.air[i] >= 0.035 && S.coolDroop[i] <= 0 && f.speed > 2 && spend()) {
+          S.coolDroop[i] = 0.3;
+          // Louder the further it had to drop (the travel it had before it left) and the faster the car.
+          this.topOut(i, clamp((0.3 + f.speed / 60) * (0.5 + clamp((S.lastOn[i] + R.droop) / R.droop, 0, 1.5)), 0.25, 1));
+        }
+      }
+      // Into the bump stop.
+      if (S.ready && c && x > R.bump && (S.travel[i] <= R.bump || !was) && S.coolStop[i] <= 0) {
+        const speed = Math.max(rate, was ? 0 : Math.max(0, -S.lastVy));
+        const k = clamp(0.25 + speed / 3 + (x - R.bump) / Math.max(0.01, R.max - R.bump), 0.2, 1);
+        S.coolStop[i] = 0.18;
+        this.bumpStop(i, k, !was);
+      }
+      // A quick compression (washboard, a stone, a rut): the damper knocks. Rising edge of the raw speed.
+      if (S.ready && c && was && rate > 0.9 && S.rate[i] <= 0.9 && S.coolKnock[i] <= 0 && spend()) {
+        S.coolKnock[i] = 0.09;
+        this.damperKnock(i, clamp((rate - 0.9) / 2.2, 0.08, 1));
+      }
+      // Whole strokes, on the smoothed speed (≈ 40 ms, so washboard ripples do not count as strokes).
+      S.rs[i] += (rate - S.rs[i]) * Math.min(1, dt * 25);
+      if (!c) {
+        S.dir[i] = -1;
+        S.from[i] = x;
+        S.peak[i] = 0;
+      } else if (S.dir[i] > 0) {
+        S.peak[i] = Math.max(S.peak[i], S.rs[i]);
+        if (S.rs[i] < -0.05) {
+          // A compression stroke ends: a long one that ends deep is the body coming down onto its springs at the
+          // bottom of a whoop, a slow, low "glug" (a landing has its own sound and its stroke does not count).
+          const amp = x - S.from[i];
+          const depth = clamp(x / R.bump, 0, 1);
+          if (S.ready && amp > 0.06 && depth > 0.3 && S.coolKnock[i] <= 0 && spend()) {
+            S.coolKnock[i] = 0.12;
+            this.damperKnock(i, clamp((amp / 0.2) * 0.75 + S.peak[i] / 2, 0.3, 0.9), depth);
+          }
+          S.dir[i] = -1;
+          S.from[i] = x;
+          S.peak[i] = 0;
+        }
+      } else {
+        S.peak[i] = Math.max(S.peak[i], -S.rs[i]);
+        if (S.rs[i] > 0.05) {
+          // An extension stroke ends near full droop: the bushes and the spring seat creak as the wheel turns round.
+          const amp = S.from[i] - x;
+          if (S.ready && amp > 0.06 && x < -0.45 * R.droop && S.coolCreak[i] <= 0) {
+            S.coolCreak[i] = 0.45;
+            if (Math.random() < 0.7 && spend()) this.creak(i, clamp(S.peak[i] / 0.8 + 0.2, 0.3, 1));
+          }
+          S.dir[i] = 1;
+          S.from[i] = x;
+          S.peak[i] = 0;
+        }
+      }
+      if (i % 2 === 0) actL += rate * rate;
+      else actR += rate * rate;
+      if (rate > 0) comp += rate;
+      S.rate[i] = rate;
+      S.travel[i] = x;
+      S.contact[i] = c;
+    }
+    // Landings, by axle: the first wheel of an axle back down after the axle was in the air.
+    for (let a = 0; a < 2; a++) {
+      const i0 = a * 2;
+      const off = !f.wheels[i0].contact && !f.wheels[i0 + 1].contact;
+      if (off) {
+        S.axleAir[a] += dt;
+        S.axleSink[a] = Math.max(S.axleSink[a], -vy);
+        continue;
+      }
+      const air = S.axleAir[a];
+      S.axleAir[a] = 0;
+      if (air < 0.07 || !S.ready || !(landed.includes(i0) || landed.includes(i0 + 1))) {
+        S.axleSink[a] = 0;
+        continue;
+      }
+      // How hard: the sink speed (falling back on the air time when there is no vertical speed in the frame).
+      const sink = f.vy === undefined ? air * 9.81 * 0.5 : Math.max(S.axleSink[a], -S.lastVy, 0);
+      S.axleSink[a] = 0;
+      const L = clamp((sink - 0.4) / 5.5, 0, 1) * (a === 1 ? 0.9 : 1);
+      if (L <= 0.01) continue;
+      const both = landed.includes(i0) && landed.includes(i0 + 1);
+      this.landing(L, both ? this.chPan[1] : this.chPan[landed.includes(i0) ? 0 : 2]);
+      this.onLand?.(L, a === 1);
+    }
+    // The dampers' continuous voice: follows the rms suspension speed of each side.
+    const shape = (v: number): number => clamp(Math.sqrt(v / 2) / 1.6, 0, 1) ** 1.1;
+    const d = this.damper;
+    d.lowL.gain.setTargetAtTime(1.0 * shape(actL), t, 0.012);
+    d.lowR.gain.setTargetAtTime(1.0 * shape(actR), t, 0.012);
+    d.mid.gain.setTargetAtTime(0.4 * clamp(comp / 3, 0, 1) ** 1.2, t, 0.015);
+    d.midF.frequency.setTargetAtTime(300 + 120 * clamp(comp / 3, 0, 1), t, 0.05);
+    // The skid plate meets the ground.
+    const b = f.bottoming ?? 0;
+    S.coolBottom -= dt;
+    if (S.ready && b > 0.15 && S.lastBottom < 0.08 && S.coolBottom <= 0) {
+      S.coolBottom = 0.25;
+      this.skidPlate(clamp(b, 0.3, 1));
+    }
+    S.lastBottom = b;
+    S.lastVy = vy;
+    S.ready = true;
+  }
+
+  /** A random factor around 1. */
+  private static j(spread = 0.15): number {
+    return 1 - spread + 2 * spread * Math.random();
+  }
+
+  /**
+   * The body coming back to earth, `L` 0..1: the low drop of the whole car (a fast downward sweep), the thud of the
+   * floor, the knock of the panels in the middle range, and on a big one the shell and the floor ringing and the
+   * loose things in the boot (spare wheel, jack, tools) rattling after it.
+   */
+  private landing(L: number, dest: AudioNode, at = 0): void {
+    // (Gains of filtered noise look large: white noise through a band keeps only √(bandwidth / 22 kHz) of its level,
+    // so a narrow panel ring needs ×10 what a wide thud does to be heard at all.)
+    const J = Sound.j;
+    this.mark('land', at, Math.round(L * 100) / 100);
+    const k = L ** 0.8;
+    // The body dropping onto its springs: a fast downward sweep under everything, and the floor's dull thud.
+    this.tone(78 * J(), 30, 0.3 * k, 0.15 + 0.13 * L, 'sine', at, dest);
+    this.burst(160 * J(), 0.9, 2.6 * k, 0.002, 0.09 + 0.15 * L, 'lowpass', 70, at, dest);
+    // The panels and the floor pan: a wide knock in the middle (what a phone speaker plays).
+    this.burst(470 * J(0.25), 1.3, 2.9 * k, 0.0015, 0.05 + 0.06 * L, 'bandpass', 0, at + 0.003, dest);
+    if (L > 0.2) {
+      // The shell: two panel resonances, narrow bands of noise that ring for a moment.
+      this.burst(320 + 260 * Math.random(), 14, 2.6 * L, 0.001, 0.1 + 0.18 * L, 'bandpass', 0, at + 0.004, dest);
+      this.burst(620 + 280 * Math.random(), 16, 1.9 * L, 0.001, 0.07 + 0.12 * L, 'bandpass', 0, at + 0.006, dest);
+    }
+    if (L > 0.45) {
+      // The skid plate's own bang on a hard one, a touch after the tyres take the first of it.
+      this.burst(900 * J(), 0.8, 0.9 * L, 0.001, 0.04, 'lowpass', 0, at + 0.012, dest);
+    }
+    // The loose things (spare wheel, jack, tools): a few clinks, scattered, quieter as they settle.
+    const n = Math.floor(L * 5 + Math.random() * 1.2);
+    let tt = at + 0.03 + 0.03 * Math.random();
+    for (let c = 0; c < n; c++) {
+      const lv = 0.55 * L * (1 - c / (n + 1)) * J(0.3);
+      this.burst(1700 + 2600 * Math.random(), 7, lv, 0.0008, 0.012 + 0.02 * Math.random(), 'bandpass', 0, tt, dest);
+      if (c === 0 && L > 0.5) {
+        const ring = 700 + 500 * Math.random();
+        this.tone(ring, ring * 0.97, 0.03 * L, 0.14, 'triangle', tt, dest);
+      }
+      tt += 0.03 + 0.07 * Math.random();
+    }
+  }
+
+  /** The bump stop: a hard rubber "thock" with the knock of the upright and a hint of metal. */
+  private bumpStop(i: number, k: number, landing: boolean): void {
+    const J = Sound.j;
+    const dest = this.chPan[i % 2 === 0 ? 0 : 2];
+    this.mark(landing ? 'stop-land' : 'stop', 0);
+    this.tone(150 * J(), 58, 0.26 * k, 0.09, 'sine', 0, dest);
+    this.burst(320 * J(), 0.9, 1.5 * k, 0.001, 0.055, 'lowpass', 0, 0, dest);
+    this.burst(760 * J(0.2), 7, 1.8 * k, 0.001, 0.07, 'bandpass', 0, 0.002, dest);
+    this.burst(2600 * J(), 3, 0.45 * k, 0.0006, 0.01, 'bandpass', 0, 0, dest);
+  }
+
+  /** Top-out: the damper reaching full extension as a wheel drops away, a short dry "clack". */
+  private topOut(i: number, k: number): void {
+    const J = Sound.j;
+    const dest = this.chPan[i % 2 === 0 ? 0 : 2];
+    this.mark('droop', 0);
+    this.burst(1800 * J(), 4, 0.32 * k, 0.0006, 0.012, 'bandpass', 0, 0, dest);
+    this.burst(420 * J(), 0.9, 0.5 * k, 0.001, 0.035, 'lowpass', 0, 0, dest);
+    this.tone(190 * J(), 120, 0.05 * k, 0.05, 'sine', 0, dest);
+  }
+
+  /**
+   * A compression stroke: oil forced through the valves, a dull "glug". `depth` (0..1, how far into its travel the
+   * wheel already is) makes it longer and lower: the body settling onto the springs at the bottom of a whoop.
+   */
+  private damperKnock(i: number, k: number, depth = 0): void {
+    const J = Sound.j;
+    const dest = this.chPan[i % 2 === 0 ? 0 : 2];
+    const len = 1 + 1.2 * depth;
+    this.mark('knock', 0);
+    this.tone((72 - 18 * depth) * J(), 40 - 8 * depth, 0.09 * k, 0.07 * len, 'sine', 0, dest);
+    this.burst((260 - 70 * depth) * J(), 1.1, (0.75 + 0.4 * depth) * k, 0.002 + 0.008 * depth, 0.05 * len, 'lowpass', 0, 0, dest);
+    // The middle "thock" (body mounts and the strut top), stronger on a deep stroke so a phone speaker carries it.
+    this.burst((430 - 60 * depth) * J(0.2), 1.6, (0.45 + 1.1 * depth) * k, 0.002, 0.035 * len, 'bandpass', 0, 0.004, dest);
+  }
+
+  /** A bush or spring seat creaking as a wheel turns round at the end of its travel. */
+  private creak(i: number, k: number): void {
+    const dest = this.chPan[i % 2 === 0 ? 0 : 2];
+    const f0 = 850 + 500 * Math.random();
+    this.mark('creak', 0);
+    this.burst(f0, 11, 0.4 * k, 0.03, 0.12 + 0.08 * Math.random(), 'bandpass', f0 * (Math.random() < 0.5 ? 1.35 : 0.75), 0, dest);
+  }
+
+  /** The skid plate slamming and scraping the ground. */
+  private skidPlate(k: number): void {
+    const dest = this.chPan[1];
+    this.mark('plate', 0);
+    this.tone(70, 36, 0.3 * k, 0.14, 'sine', 0, dest);
+    this.burst(650, 0.9, 1.5 * k, 0.001, 0.06, 'lowpass', 0, 0, dest);
+    this.burst(1400, 2, 0.6 * k, 0.004, 0.16, 'bandpass', 900, 0.01, dest);
+  }
+
 
   /**
    * One gear change, as a sequence on the audio clock: on a loaded upshift the ignition cut ("pa"), the lever out
@@ -1289,12 +1638,12 @@ export class Sound {
 
   /* ───────────────────────── one-shots ───────────────────────── */
 
-  private mark(kind: string, at: number): void {
-    if (this.log && this.ctx) this.log.push({ t: this.ctx.currentTime + at, kind });
+  private mark(kind: string, at: number, v?: number): void {
+    if (this.log && this.ctx) this.log.push({ t: this.ctx.currentTime + at, kind, v });
   }
 
   /** Filtered noise; `at` delays it on the audio clock (never a timer, so a pause or a restart can stop it). */
-  private burst(freq: number, q: number, gain: number, attack: number, decay: number, type: BiquadFilterType = 'bandpass', sweepTo = 0, at = 0, group: SoundGroup = 'fx'): void {
+  private burst(freq: number, q: number, gain: number, attack: number, decay: number, type: BiquadFilterType = 'bandpass', sweepTo = 0, at = 0, group: SoundGroup | AudioNode = 'fx'): void {
     const ctx = this.ctx;
     if (!ctx || !this.bus || !this.noise) return;
     const t = ctx.currentTime + at;
@@ -1312,7 +1661,7 @@ export class Sound {
     g.gain.exponentialRampToValueAtTime(0.0008, t + attack + decay);
     n.connect(f);
     f.connect(g);
-    g.connect(this.out(group));
+    g.connect(typeof group === 'string' ? this.out(group) : group);
     n.start(t, Math.random() * 2);
     n.stop(t + attack + decay + 0.05);
     this.shots.add(n);
@@ -1322,7 +1671,7 @@ export class Sound {
     };
   }
 
-  private tone(freq: number, to: number, gain: number, seconds: number, type: OscillatorType = 'sine', at = 0, group: SoundGroup = 'fx'): void {
+  private tone(freq: number, to: number, gain: number, seconds: number, type: OscillatorType = 'sine', at = 0, group: SoundGroup | AudioNode = 'fx'): void {
     const ctx = this.ctx;
     if (!ctx || !this.bus) return;
     const t = ctx.currentTime + at;
@@ -1335,7 +1684,7 @@ export class Sound {
     g.gain.linearRampToValueAtTime(gain, t + 0.006);
     g.gain.exponentialRampToValueAtTime(0.0008, t + seconds);
     o.connect(g);
-    g.connect(this.out(group));
+    g.connect(typeof group === 'string' ? this.out(group) : group);
     o.start(t);
     o.stop(t + seconds + 0.05);
     this.shots.add(o);
