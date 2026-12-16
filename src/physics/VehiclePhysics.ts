@@ -333,6 +333,8 @@ export class VehiclePhysics implements IVehiclePhysics {
     car.boostTimer = 0;
     car.boostLevel = 0;
     car.driftCharge = 0;
+    car.airT = 0;
+    car.landPend = false;
     car.arcSlide = 0;
     car.arcKicked = false;
     car.pilotEase = 0;

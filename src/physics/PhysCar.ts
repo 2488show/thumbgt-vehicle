@@ -121,6 +121,26 @@ export class PhysCar {
   brakePlan = 0;
   boostTimer = 0;
   boostLevel = 0;
+  /**
+   * 攒下的能量（格，0..STORE.max，可以是小数；1 格 = 一次满充能的漂移）。漂移结束时 driftCharge 转存进来，
+   * 车进加速带（track.boostAt）时一次放完。storeIdle：距上次存入多少秒（久不用才慢慢漏掉）。
+   */
+  boostStore = 0;
+  storeIdle = 0;
+  /** 还能放能的秒数：在加速带上时满，离开后倒数（STORE.grace）。 */
+  stripGrace = 0;
+  stripUsed = false;
+  /** 飞跃：四轮离地累计秒数；着地后正在评级（等另一根轴着地）、评级窗口里过了多久、前后轴着地时刻（-1 = 还没着地）、
+   * 第一下着地时的离地秒数、俯仰/侧倾（相对地面，rad）、车头与行进方向夹角（rad）。 */
+  airT = 0;
+  landPend = false;
+  landT = 0;
+  landF = -1;
+  landR = -1;
+  landAir = 0;
+  landPitch = 0;
+  landRoll = 0;
+  landYaw = 0;
   /** Seconds spent stuck / facing the wrong way (forward-only cars reset themselves). */
   stuckTimer = 0;
   /** Backing out of a barrier: seconds left, seconds pinned so far, and tries since last moving properly. */

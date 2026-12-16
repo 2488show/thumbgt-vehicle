@@ -3,6 +3,9 @@
  *   npx vite build --ssr src/sim/race.ts --outDir /tmp/race && node /tmp/race/race.js <circuitId> <laps> <player> [ai=7] [diff=0.8] [car=jifeng]
  *   player: pilot (scripted thumb on the feel model) | ai | none (time trial for the AI field only)
  *   extra: fd=<0..1> overrides the player's car front-drive share (same car, different driveline)
+ *          bz=auto  dev boost strips on long straights (only if the track has none); zones=s0:len,...  strips by hand
+ *          kick=cp:at:len:amp,...  extra kickers (amp < 0 = a crest of |amp|) to test landings; landlog=1 prints each grading
+ *          blip=hold,gap  let go mid-slide like the playtest video; react=s thumb reaction delay
  */
 import { PHYSICS_DT } from '../core/constants';
 import { events } from '../core/events';
@@ -17,11 +20,11 @@ import { VehiclePhysics } from '../physics/VehiclePhysics';
 import { StageDirector } from '../race/StageDirector';
 import { AI_ASSISTS, CONTROL_PRESETS } from '../core/controls';
 import { pilotBot } from './bots';
-import { ARC, FEEL_STATS, PILOT } from '../physics/Feel';
+import { ARC, FEEL_STATS, LAND_LOG, PILOT } from '../physics/Feel';
 import { FEEL_PRESETS } from '../physics/feelPresets';
 import { CAR_SPEC_BY_ID } from '../core/cars';
 import type { PhysCar } from '../physics/PhysCar';
-import { lineSpeed, meanGrip } from '../physics/Feel';
+import { bodySlip, fullAngle, lineSpeed, meanGrip } from '../physics/Feel';
 
 export const ALL_CIRCUITS: TrackDefinition[] = [...COURSES, ...CORE_CIRCUITS];
 
@@ -59,6 +62,14 @@ export interface RaceOptions {
   handsWall?: number;
   /** Time series of the player car every `series` seconds (speed, pedals, auto brake, room, next corner, gear). */
   series?: number;
+  /**
+   * Dev: boost strips (加速带) for testing the release logic before the track package's finder lands.
+   * 'auto' = one strip at the start of every long straight (see devBoostZones), only if the track has none of its own;
+   * a list = these strips (s0, len in m), added to whatever the track already has.
+   */
+  zones?: 'auto' | { s0: number; len: number }[];
+  /** Dev: extra kickers/humps on the road (cp, at, len, amp; kind kicker unless amp < 0 → hump of |amp|), to test landings. */
+  kicks?: { cp: number; at: number; len: number; amp: number }[];
 }
 
 export interface CarReport {
@@ -86,11 +97,61 @@ export interface CarReport {
   avgSpeed: number;
   minSpeed: number;
   status: string;
+  /**
+   * 第三轮统计（每圈）：加速带放能次数、平均放了几格；腾空（四轮离地 ≥ 0.25 s）次数和秒数；落地评级 完美/一般/歪；
+   * 推力开始（出弯、加速带、落地，任何一次 boostTimer 往上跳）后 3 s 内撞墙的次数和推力次数；其中加速带放能后 3 s 内撞墙。
+   */
+  zoneN: number;
+  zoneCells: number;
+  airN: number;
+  airT: number;
+  land: [number, number, number];
+  pushN: number;
+  pushWalls: number;
+  zoneWalls: number;
 }
+
+/**
+ * Dev boost strips: one 40 m strip 15 m into every straight at least 150 m long (the drivable line's corner speed
+ * above 180 km/h all the way) with no corner slower than 90 km/h within 250 m of the strip. Only for testing the
+ * physics; the real finder lives in TrackSpline (track package).
+ */
+export const devBoostZones = (spline: TrackSpline): { s0: number; len: number }[] => {
+  const L = spline.length;
+  // (Fixed grip, not the current preset's: the strips are a property of the road.)
+  const g = 2.1 * 0.84;
+  const n = Math.floor(L);
+  const straight = new Uint8Array(n);
+  for (let i = 0; i < n; i++) straight[i] = lineSpeed(spline, i, g) >= 50 ? 1 : 0;
+  // Start somewhere that is not straight so a run is never split by the wrap.
+  let start = 0;
+  while (start < n && straight[start]) start++;
+  if (start >= n) return [{ s0: 50, len: 40 }];
+  const out: { s0: number; len: number }[] = [];
+  let run = 0;
+  for (let j = 1; j <= n; j++) {
+    const i = (start + j) % n;
+    if (straight[i]) {
+      run++;
+      continue;
+    }
+    if (run >= 150) {
+      const s0 = (i - run + 15 + n) % n;
+      let slow = 100;
+      for (let d = 0; d < 250; d += 2) slow = Math.min(slow, lineSpeed(spline, s0 + d, g));
+      if (slow >= 25) out.push({ s0, len: 40 });
+    }
+    run = 0;
+  }
+  return out.sort((a, b) => a.s0 - b.s0);
+};
 
 
 export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number; trackLength: number; world: World } => {
-  const trackDef = ALL_CIRCUITS.find((c) => c.id === o.circuitId) ?? ALL_CIRCUITS[0];
+  const baseDef = ALL_CIRCUITS.find((c) => c.id === o.circuitId) ?? ALL_CIRCUITS[0];
+  const trackDef: TrackDefinition = o.kicks
+    ? { ...baseDef, relief: [...(baseDef.relief ?? []), ...o.kicks.map((k) => ({ cp: k.cp, kind: (k.amp < 0 ? 'hump' : 'kicker') as 'hump' | 'kicker', at: k.at, len: k.len, amp: Math.abs(k.amp) }))] }
+    : baseDef;
   const spline = new TrackSpline(trackDef);
   if (o.surface) {
     // Dev: the whole road as another surface (e.g. 'dirt' = compacted gravel), run-off and kerbs unchanged.
@@ -100,6 +161,12 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
       const x = orig(s, lat);
       return x === 'asphalt' ? to : x;
     };
+  }
+  if (o.zones) {
+    // ('auto' only when the track has no strips of its own: once the track package's finder is in, it is a no-op.)
+    const add = o.zones === 'auto' ? (spline.boostZones.length ? [] : devBoostZones(spline)) : o.zones.map((z) => ({ s0: spline.wrapS(z.s0), len: z.len }));
+    spline.boostZones = [...spline.boostZones, ...add].sort((a, b) => a.s0 - b.s0);
+    if (o.log) o.log(`boost zones: ${spline.boostZones.map((z) => `${z.s0.toFixed(0)}+${z.len}`).join(' ')}`);
   }
   const sessionType = o.sessionType ?? 'race';
   const player = DRIVER_BY_ID[o.playerDriverId] ?? DRIVERS[0];
@@ -133,12 +200,27 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
     cars.forEach((c, i) => physics.resetCar(c.id, spline.wrapS(-250 - gap * (n - 1 - i) * 0.6)));
   }
 
-  const stats = cars.map(() => ({ resets: 0, offtracks: 0, collisions: 0, maxSpeed: 0, maxLatErr: 0, maxLatErrS: 0, offTime: 0, spins: 0, spun: false, walls: 0, wallOff: 9, wallT: 0, maxRoll: 0, hardT: 0, liftT: 0, sumV: 0, nV: 0, minV: 1e9, went: false }));
+  const stats = cars.map(() => ({ resets: 0, offtracks: 0, collisions: 0, maxSpeed: 0, maxLatErr: 0, maxLatErrS: 0, offTime: 0, spins: 0, spun: false, walls: 0, wallOff: 9, wallT: 0, maxRoll: 0, hardT: 0, liftT: 0, sumV: 0, nV: 0, minV: 1e9, went: false, zoneN: 0, zoneCells: 0, airN: 0, airT: 0, airCur: 0, land: [0, 0, 0] as [number, number, number], pushN: 0, pushWalls: 0, zoneWalls: 0, pushAt: -99, zoneAt: -99, timerPrev: 0 }));
   const offs = [
     events.on('car:reset', ({ carId }) => stats[carId] && stats[carId].resets++),
     events.on('car:offtrack', ({ carId }) => stats[carId] && stats[carId].offtracks++),
     events.on('car:collision', ({ carId }) => stats[carId] && stats[carId].collisions++),
+    events.on('car:boost-zone', ({ carId, charge }) => {
+      const st = stats[carId];
+      if (!st) return;
+      st.zoneN++;
+      st.zoneCells += charge;
+      st.zoneAt = world.time;
+      if (o.log) o.log(`t=${world.time.toFixed(1)} car ${carId} BOOST-ZONE charge=${charge.toFixed(2)} s=${cars[carId].track.s.toFixed(0)} v=${(cars[carId].speedAbs * 3.6).toFixed(0)}`);
+    }),
+    events.on('car:landing', ({ carId, airtime, quality, boost }) => {
+      const st = stats[carId];
+      if (!st) return;
+      st.land[quality === 'perfect' ? 0 : quality === 'ok' ? 1 : 2]++;
+      if (o.log) o.log(`t=${world.time.toFixed(1)} car ${carId} LANDING ${quality} air=${airtime.toFixed(2)} boost=${boost ? 1 : 0} s=${cars[carId].track.s.toFixed(0)} v=${(cars[carId].speedAbs * 3.6).toFixed(0)}`);
+    }),
   ];
+  const pcars = (physics as unknown as { cars: PhysCar[] }).cars;
   const input: DriverInput = createDefaultInput();
   const botState = { steer: 0 };
   const steerHist: number[] = [];
@@ -147,7 +229,7 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
   let blipDone = false;
   let blips = 0;
   const _hs = spline.sample(0);
-  const pcar = (physics as unknown as { cars: PhysCar[] }).cars[0];
+  const pcar = pcars[0];
   let nextSeries = 0;
   const maxSteps = Math.round((o.maxSeconds ?? 1200) / PHYSICS_DT);
   let steps = 0;
@@ -215,7 +297,7 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
           break;
         }
       }
-      o.log(`T t=${world.time.toFixed(2)} s=${c.track.s.toFixed(0)} lat=${c.track.lateral.toFixed(1)} v=${(c.speedAbs * 3.6).toFixed(1)} fwd=${(c.track.forwardSpeed * 3.6).toFixed(1)} g=${c.engine.gear} rpm=${c.engine.rpm.toFixed(0)} thr=${c.engine.throttle.toFixed(2)} brk=${c.engine.brake.toFixed(2)} ab=${c.engine.autoBrake ? 1 : 0} room=${pcar.feelRoom.toFixed(2)} plan=${pcar.brakePlan.toFixed(2)} mu=${meanGrip(pcar).toFixed(2)} grade=${spline.sample(c.track.s, _hs).grade.toFixed(3)} contact=${c.wheels.map((w) => (w.contact ? 1 : 0)).join("")} short=${pcar.feelShort.toFixed(2)} boost=${pcar.boostTimer > 0 ? pcar.boostTimer.toFixed(2) : 0} lonG=${(c.localAccel.z / 9.81).toFixed(2)} latG=${(c.localAccel.x / 9.81).toFixed(2)} steer=${input.steer.toFixed(2)} corner=${dc}m@${(vc * 3.6).toFixed(0)} wall=${c.collision.active && c.collision.withCar < 0 ? 1 : 0} back=${pcar.backTimer > 0 ? 1 : 0} surf=${c.wheels.map((w) => w.surface[0]).join('')} off=${c.track.wheelsOff}`);
+      o.log(`T t=${world.time.toFixed(2)} s=${c.track.s.toFixed(0)} lat=${c.track.lateral.toFixed(1)} v=${(c.speedAbs * 3.6).toFixed(1)} fwd=${(c.track.forwardSpeed * 3.6).toFixed(1)} g=${c.engine.gear} rpm=${c.engine.rpm.toFixed(0)} thr=${c.engine.throttle.toFixed(2)} brk=${c.engine.brake.toFixed(2)} ab=${c.engine.autoBrake ? 1 : 0} room=${pcar.feelRoom.toFixed(2)} plan=${pcar.brakePlan.toFixed(2)} mu=${meanGrip(pcar).toFixed(2)} grade=${spline.sample(c.track.s, _hs).grade.toFixed(3)} contact=${c.wheels.map((w) => (w.contact ? 1 : 0)).join("")} short=${pcar.feelShort.toFixed(2)} boost=${pcar.boostTimer > 0 ? pcar.boostTimer.toFixed(2) : 0} store=${(pcar.boostStore ?? 0).toFixed(2)} fz=${(Math.abs(bodySlip(pcar)) / fullAngle(pcar)).toFixed(2)} strip=${spline.boostAt(c.track.s) ? 1 : 0} charge=${pcar.driftCharge.toFixed(2)} lonG=${(c.localAccel.z / 9.81).toFixed(2)} latG=${(c.localAccel.x / 9.81).toFixed(2)} steer=${input.steer.toFixed(2)} corner=${dc}m@${(vc * 3.6).toFixed(0)} wall=${c.collision.active && c.collision.withCar < 0 ? 1 : 0} back=${pcar.backTimer > 0 ? 1 : 0} surf=${c.wheels.map((w) => w.surface[0]).join('')} off=${c.track.wheelsOff}`);
     }
     for (const c of cars) {
       if (c.speed > stats[c.id].maxSpeed) stats[c.id].maxSpeed = c.speed;
@@ -234,6 +316,10 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
           if (st.wallOff > 0.3) {
             st.walls++;
             if (o.log) o.log(`t=${world.time.toFixed(1)} car ${c.id} WALL at s=${c.track.s.toFixed(0)} lat=${c.track.lateral.toFixed(1)} v=${(c.speedAbs * 3.6).toFixed(0)} impulse=${c.collision.impulse.toFixed(0)}`);
+          }
+          if (st.wallOff > 0.3) {
+            if (world.time - st.pushAt <= 3) st.pushWalls++;
+            if (world.time - st.zoneAt <= 3) st.zoneWalls++;
           }
           st.wallOff = 0;
           st.wallT += PHYSICS_DT;
@@ -255,6 +341,22 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
         if (Math.abs(c.localAccel.x) > 0.8 * 9.81) {
           st.hardT += PHYSICS_DT;
           if (c.wheels.some((w) => !w.contact)) st.liftT += PHYSICS_DT;
+        }
+        // A push starts whenever the push timer jumps up (exit push before this round; strip release or landing now).
+        const pc = pcars[c.id];
+        if (pc.boostTimer > st.timerPrev + 0.05) {
+          st.pushN++;
+          st.pushAt = world.time;
+        }
+        st.timerPrev = pc.boostTimer;
+        // Airtime: all four wheels off the ground; a hop of 0.25 s or more counts.
+        if (c.wheels.every((w) => !w.contact)) st.airCur += PHYSICS_DT;
+        else {
+          if (st.airCur >= 0.25) {
+            st.airN++;
+            st.airT += st.airCur;
+          }
+          st.airCur = 0;
         }
         st.sumV += c.speedAbs;
         st.nV++;
@@ -305,6 +407,14 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
       avgSpeed: st.nV ? st.sumV / st.nV : 0,
       minSpeed: st.minV < 1e8 ? st.minV : 0,
       status: e ? e.status : c.status,
+      zoneN: st.zoneN,
+      zoneCells: st.zoneCells,
+      airN: st.airN,
+      airT: st.airT,
+      land: st.land,
+      pushN: st.pushN,
+      pushWalls: st.pushWalls,
+      zoneWalls: st.zoneWalls,
     };
   });
   reports.sort((a, b) => a.position - b.position);
@@ -349,13 +459,16 @@ if (proc && proc.argv[1] && proc.argv[1].includes('race')) {
     if (k.startsWith('pilot.') && k.slice(6) in PILOT) (PILOT as Record<string, number>)[k.slice(6)] = Number(v);
   }
 
+  if (kv.landlog) LAND_LOG.on = true;
   if (kv.stat) FEEL_STATS.on = stat as unknown as Record<string, number>;
-  const res = runRace({ circuitId: pos[0] || 'kingsmere', laps: Number(pos[1] || 3), player, playerDriverId: driver.id, aiCount: Number(kv.ai ?? 7), difficulty: Number(kv.diff ?? 0.8), sessionType: (kv.session as 'race' | 'practice') || 'race', maxSeconds: Number(kv.max ?? 1500), eager: kv.eager ? Number(kv.eager) : undefined, lineShare: kv.bline ? Number(kv.bline) : undefined, surface: kv.surf, lag: kv.lag ? Number(kv.lag) : undefined, react: kv.react ? Number(kv.react) : undefined, blip: kv.blip ? (kv.blip.split(',').map(Number) as [number, number]) : undefined, handsWall: kv.wall ? Number(kv.wall) : undefined, series: kv.series ? Number(kv.series) : undefined, assists: { ...(kv.heat ? { entryHeat: Number(kv.heat) } : {}), ...(kv.edge ? { edgeHelp: Number(kv.edge) } : {}), ...(kv.boost ? { exitBoost: Number(kv.boost) } : {}) }, log: kv.log || kv.trace || kv.series ? (m) => console.log(m) : undefined, trace: kv.trace ? { carId: Number(kv.trace.split(',')[0]), from: Number(kv.trace.split(',')[1]), to: Number(kv.trace.split(',')[2]) } : undefined });
+  const res = runRace({ circuitId: pos[0] || 'kingsmere', laps: Number(pos[1] || 3), player, playerDriverId: driver.id, aiCount: Number(kv.ai ?? 7), difficulty: Number(kv.diff ?? 0.8), sessionType: (kv.session as 'race' | 'practice') || 'race', maxSeconds: Number(kv.max ?? 1500), eager: kv.eager ? Number(kv.eager) : undefined, lineShare: kv.bline ? Number(kv.bline) : undefined, surface: kv.surf, lag: kv.lag ? Number(kv.lag) : undefined, react: kv.react ? Number(kv.react) : undefined, blip: kv.blip ? (kv.blip.split(',').map(Number) as [number, number]) : undefined, handsWall: kv.wall ? Number(kv.wall) : undefined, series: kv.series ? Number(kv.series) : undefined, kicks: kv.kick ? kv.kick.split(',').map((x) => { const [cp, at, len, amp] = x.split(':').map(Number); return { cp, at, len, amp }; }) : undefined, zones: kv.bz === 'auto' ? 'auto' : kv.zones ? kv.zones.split(',').map((x) => ({ s0: Number(x.split(':')[0]), len: Number(x.split(':')[1] ?? 40) })) : undefined, assists: { ...(kv.heat ? { entryHeat: Number(kv.heat) } : {}), ...(kv.edge ? { edgeHelp: Number(kv.edge) } : {}), ...(kv.boost ? { exitBoost: Number(kv.boost) } : {}) }, log: kv.log || kv.trace || kv.series ? (m) => console.log(m) : undefined, trace: kv.trace ? { carId: Number(kv.trace.split(',')[0]), from: Number(kv.trace.split(',')[1]), to: Number(kv.trace.split(',')[2]) } : undefined });
   const fmt = (t: number): string => (t > 0 && t < 1e6 ? `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}` : '--');
   console.log(`${pos[0] || 'kingsmere'} ${(res.trackLength / 1000).toFixed(2)} km · ${res.seconds.toFixed(0)} s simulated in ${((Date.now() - t0) / 1000).toFixed(1)} s · player=${player} (${carId})`);
   if (kv.stat) {
     const x = stat as unknown as Record<string, number>;
     console.log(`feel: side force delivered ${((stat.got / Math.max(1, stat.ask)) * 100).toFixed(1)}% of asked over ${(stat.n / 240).toFixed(1)} s of cornering; front short ${((x.kf / stat.n) * 100).toFixed(0)}% rear short ${((x.kr / stat.n) * 100).toFixed(0)}% wheel up ${((x.air / stat.n) * 100).toFixed(0)}% yaw/side ${(x.tau / stat.n).toFixed(2)} rear long use ${(x.circ / stat.n).toFixed(2)}`);
   }
-  for (const r of res.reports) console.log(`P${r.position} ${r.driver} ${r.car.padEnd(7)}${r.carId === 0 && player !== 'ai' ? '*' : ' '} laps ${r.laps} best ${fmt(r.best)} [${r.lapTimes.map(fmt).join(' ')}] vmax ${(r.maxSpeed * 3.6).toFixed(0)} resets ${r.resets} off ${r.offtracks}/${r.offTime.toFixed(1)}s hits ${r.collisions} walls ${r.walls}/${r.wallT.toFixed(1)}s spins ${r.spins} roll ${r.maxRoll.toFixed(0)} lift ${(r.liftShare * 100).toFixed(0)}% avg ${(r.avgSpeed * 3.6).toFixed(0)} min ${(r.minSpeed * 3.6).toFixed(0)} latErr ${r.maxLatErr.toFixed(1)}@${r.maxLatErrS.toFixed(0)} ${r.status}`);
+  const per = (r: CarReport, x: number, d = 1): string => (x / Math.max(1, r.laps)).toFixed(d);
+  const extra = (r: CarReport): string => `zone ${per(r, r.zoneN)}x${r.zoneN ? (r.zoneCells / r.zoneN).toFixed(2) : '0'} air ${per(r, r.airN)}/${per(r, r.airT)}s land ${r.land.join('/')} pushWall ${r.pushWalls}/${r.pushN} zoneWall ${r.zoneWalls}`;
+  for (const r of res.reports) console.log(`P${r.position} ${r.driver} ${r.car.padEnd(7)}${r.carId === 0 && player !== 'ai' ? '*' : ' '} laps ${r.laps} best ${fmt(r.best)} [${r.lapTimes.map(fmt).join(' ')}] vmax ${(r.maxSpeed * 3.6).toFixed(0)} resets ${r.resets} off ${r.offtracks}/${r.offTime.toFixed(1)}s hits ${r.collisions} walls ${r.walls}/${r.wallT.toFixed(1)}s spins ${r.spins} roll ${r.maxRoll.toFixed(0)} lift ${(r.liftShare * 100).toFixed(0)}% avg ${(r.avgSpeed * 3.6).toFixed(0)} min ${(r.minSpeed * 3.6).toFixed(0)} ${extra(r)} latErr ${r.maxLatErr.toFixed(1)}@${r.maxLatErrS.toFixed(0)} ${r.status}`);
 }

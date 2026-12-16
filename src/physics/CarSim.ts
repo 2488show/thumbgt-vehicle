@@ -25,7 +25,7 @@ import {
   wearFactor,
 } from './Tyres';
 import { MISC, type CarTune } from './tuning';
-import { PILOT, bodySlip, feelApply, feelBlend, feelFoot, feelPedals, feelPrepare, feelSteer } from './Feel';
+import { PILOT, STORE, bodySlip, feelApply, feelBlend, feelFoot, feelLanding, feelPedals, feelPrepare, feelSteer } from './Feel';
 
 const _pedals = { throttle: 0, brake: 0, auto: false, hard: false };
 /** 拇指模式自动踏板的脚速（每秒踏板行程）：渐进刹车时踩下、松开刹车和收油的最快速度。兜底满刹时用 9、12 和 14。 */
@@ -305,10 +305,15 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
   car.feelLat = 0;
   car.feelTau = 0;
   if (car.boostTimer > 0) car.boostTimer -= dt;
+  // 攒着的能量：STORE.hold 秒没有新存入以后慢慢漏。
+  if (car.boostStore > 0) {
+    car.storeIdle += dt;
+    if (car.storeIdle > STORE.hold) car.boostStore = Math.max(0, car.boostStore - STORE.leak * dt);
+  }
   eng.driftCharge = car.driftCharge / PILOT.boostCharge;
   eng.exitBoost = car.boostTimer > 0 ? car.boostLevel * Math.min(1, car.boostTimer / 0.3) : 0;
   if (arcade && car.arcBlend > 0) {
-    feelPrepare(car, track.sample(st.track.s, _sample), dt);
+    feelPrepare(car, track.sample(st.track.s, _sample), dt, track.boostAt(st.track.s));
   } else {
     car.arcSlide = 0;
     car.betaSPrev = bodySlip(car);
@@ -1122,6 +1127,8 @@ export function finishCar(car: PhysCar, ctx: SimContext, dt: number): void {
   st.tyres.gripFactor = data.grip * tempFSum * 0.25 * wearFSum * 0.25;
 
   /* ── chassis flags & edge events ── */
+  feelLanding(car, dt);
+  (eng as { boostStore?: number }).boostStore = car.boostStore;
   const ch = st.chassis;
   const airborne = !car.anyContact;
   if (airborne !== car.airbornePrev) {

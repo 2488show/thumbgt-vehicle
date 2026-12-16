@@ -19,6 +19,7 @@
  */
 import * as THREE from 'three';
 import { GRAVITY, surfaceFriction } from '../core/constants';
+import { events } from '../core/events';
 import { clamp, clamp01, smoothstep, wrapAngle } from '../core/math';
 import type { TrackSample, TrackSpline } from '../core/track/TrackSpline';
 import type { Assists } from '../core/types';
@@ -98,6 +99,56 @@ export const PILOT = {
   boostAcc: 7,
 };
 
+/**
+ * 攒能量、到加速带才放（第三轮）。漂移照旧充 driftCharge；漂移结束时不再立刻放，而是转存进 car.boostStore（格）。
+ * 车开进加速带时一次放完：1 格 ≈ 原来一次满充能的出弯推力（强度 1、1.6 s），之后每多 1 格强度 +0.1、时长 +0.35 s，
+ * 3 格封顶（强度 1.2、2.3 s）。推力照旧乘 feelRoom，前面有弯就推不出去。
+ */
+export const STORE = {
+  /** 最多存几格。 */
+  max: 3,
+  /** 不到这么多（格）的一下漂移不存（小摆动不算），存着的不到这么多也不放。 */
+  min: 0.2,
+  /** 多久没有新存入（s）以后开始漏，每秒漏多少格。 */
+  hold: 20,
+  leak: 0.1,
+  /** 放能：强度 = min(1, n) × (1 + levelPerCell × (n − 1))，时长 = timeBase + timeCell × min(1, n) + timeExtra × (n − 1)。 */
+  levelPerCell: 0.1,
+  timeBase: 0.7,
+  timeCell: 0.9,
+  timeExtra: 0.35,
+  /** 车尾还甩着（超过满角度的这个比例）就先不放；离开加速带以后还等多久（s）。出弯带着一点角度冲上加速带的车也能放出来。 */
+  slide: 0.6,
+  grace: 0.8,
+};
+
+/**
+ * 飞跃落地。四轮全部离地 ≥ minAir 秒、再着地才算一次。评级看三样：前后轴着地时间差、着地那一下车身相对地面的俯仰和侧倾、
+ * 车头和行进方向的夹角。都在 perfect 线以内 = 完美（给一次短推力）；任一项超过 rough 线 = 歪着落地（掉一点速度）；其余 = 一般。
+ */
+export const LAND = {
+  minAir: 0.25,
+  /** 第一下着地后最多等另一根轴多久（s）；等不到按 window 算时间差。 */
+  window: 0.3,
+  /** 完美：前后轴着地相差 ≤ 0.12 s、俯仰 ≤ 8°、侧倾 ≤ 6°、车头偏离行进方向 ≤ 8°（直着飞、直着落）。俯仰和时间差放得宽：
+   * 车在空中拇指管不了俯仰，普通跳台落地本来就略微低头。 */
+  perfectGap: 0.12,
+  perfectPitch: 0.14,
+  perfectRoll: 0.1,
+  perfectYaw: 0.14,
+  /** 歪：相差 > 0.25 s（一根轴先砸）、俯仰 > 18°（车头/车尾先砸）、侧倾 > 15°（侧着落）、车头偏 > 25°（横着落）。 */
+  roughGap: 0.25,
+  roughPitch: 0.31,
+  roughRoll: 0.26,
+  roughYaw: 0.44,
+  /** 完美落地的推力：强度（× 出弯助推设置）和时长（s）。 */
+  boostLevel: 0.9,
+  boostTime: 0.75,
+  /** 歪着落地损失的水平速度比例：最少 lossMin，越歪越多，最多 lossMax。 */
+  lossMin: 0.03,
+  lossMax: 0.07,
+};
+
 const _sm: TrackSample = {
   s: 0,
   position: new THREE.Vector3(),
@@ -170,8 +221,8 @@ export const meanGrip = (car: PhysCar): number => {
   return l > 1 ? lw / l / ARC.muRef : 0;
 };
 
-/** 手感模型每步的计算（见文件头）。只在 arcade 接管时调用。 */
-export function feelPrepare(car: PhysCar, track: TrackSample | null, dt: number): void {
+/** 手感模型每步的计算（见文件头）。只在 arcade 接管时调用。onStrip：车此刻在加速带上（track.boostAt）。 */
+export function feelPrepare(car: PhysCar, track: TrackSample | null, dt: number, onStrip = false): void {
   const st = car.state;
   const v = st.velocity;
   const speed = st.speedAbs;
@@ -219,16 +270,32 @@ export function feelPrepare(car: PhysCar, track: TrackSample | null, dt: number)
   if (fz >= ARC.sweetLo && fz <= ARC.sweetHi && contact) comp += GRAVITY * ARC.sweetPush * blend * Math.min(1, mu) * car.feelRoom;
   car.latAccFilt += (Math.abs(aLat) - car.latAccFilt) * Math.min(1, dt * 10);
 
-  // 4. 出弯助推：甜区里充能快；甩尾结束时一次放出。
+  // 4. 漂移充能 → 攒能量 → 加速带放能（STORE）。甜区里充能快；漂移结束时转存进 boostStore，不在弯里放。
   const push = assists.exitBoost ?? 0;
   if (push > 0 && speed > 8) {
     if (fz > 0.3 && contact) car.driftCharge = Math.min(PILOT.boostCharge, car.driftCharge + dt * (fz >= ARC.sweetLo && fz <= ARC.sweetHi ? 1.5 : 0.45));
-    // 放出要等前方有余量：两段连着的弯中间、或者发卡弯里松一下手，不在这时把车推出去；攒着到真正出弯再放。
-    else if (car.driftCharge > 0.2 && fz < 0.3 && contact && car.feelRoom > 0.6) {
-      car.boostLevel = Math.min(1.4, clamp01(car.driftCharge / PILOT.boostCharge) * push + (car.boostTimer > 0 ? 0.35 * car.boostLevel : 0));
-      car.boostTimer = 0.7 + 0.9 * Math.min(1, car.boostLevel);
+    else if (car.driftCharge > STORE.min * PILOT.boostCharge && fz < 0.3 && contact) {
+      car.boostStore = Math.min(STORE.max, car.boostStore + car.driftCharge / PILOT.boostCharge);
+      car.storeIdle = 0;
       car.driftCharge = 0;
-    } else if (fz <= 0.3) car.driftCharge = Math.max(0, car.driftCharge - dt * (car.feelRoom > 0.6 ? 0.6 : 0.25));
+    } else if (fz <= 0.3) car.driftCharge = Math.max(0, car.driftCharge - dt * 0.6);
+    // 加速带上（或刚离开 STORE.grace 秒内）、车尾已经收得差不多、轮子着地：连同手上这一下没存完的一次放完。
+    // （每过一次加速带只放一次：stripUsed 到离开加速带、grace 也过完才清掉。）
+    if (onStrip) car.stripGrace = STORE.grace;
+    else if (car.stripGrace > 0) car.stripGrace -= dt;
+    else car.stripUsed = false;
+    if (car.stripGrace > 0 && !car.stripUsed && fz < STORE.slide && contact && car.boostStore + car.driftCharge / PILOT.boostCharge >= STORE.min) {
+      if (car.driftCharge > STORE.min * PILOT.boostCharge) car.boostStore = Math.min(STORE.max, car.boostStore + car.driftCharge / PILOT.boostCharge);
+      car.driftCharge = 0;
+      car.stripUsed = true;
+      const n = car.boostStore;
+      const level = push * Math.min(1, n) * (1 + STORE.levelPerCell * Math.max(0, n - 1));
+      const time = STORE.timeBase + STORE.timeCell * Math.min(1, n) + STORE.timeExtra * Math.max(0, n - 1);
+      car.boostLevel = car.boostTimer > 0 ? Math.max(car.boostLevel, level) : level;
+      car.boostTimer = Math.max(car.boostTimer, time);
+      car.boostStore = 0;
+      events.emit('car:boost-zone', { carId: car.state.id, charge: n });
+    }
     if (car.boostTimer > 0 && contact) comp += PILOT.boostAcc * car.boostLevel * Math.min(1, car.boostTimer / 0.3) * Math.min(1, mu) * car.feelRoom;
   }
   car.compAccel += comp;
@@ -251,6 +318,90 @@ export function feelPrepare(car: PhysCar, track: TrackSample | null, dt: number)
       car.helpAz += a * track.left.z;
     }
   }
+}
+
+const _n = new THREE.Vector3();
+/** 开发用（race.js landlog=1）：每次落地打印评级用到的四个量。 */
+export const LAND_LOG = { on: false };
+
+/**
+ * 飞跃和落地（每步末尾、轮子着地状态更新以后调用，所有车都走）。四轮离地累计 airT；离地 ≥ LAND.minAir 后第一下着地时记下
+ * 车身相对地面的俯仰、侧倾和车头与行进方向的夹角，等另一根轴也着地（或 LAND.window 到）再评级，发 'car:landing'。
+ * 拇指模式（出弯助推开着）完美落地给一次短推力，歪着落地掉一点水平速度。
+ */
+export function feelLanding(car: PhysCar, dt: number): void {
+  const W = car.state.wheels;
+  const f = W[0].contact || W[1].contact;
+  const r = W[2].contact || W[3].contact;
+  if (car.frozen) {
+    car.airT = 0;
+    car.landPend = false;
+    return;
+  }
+  if (!f && !r) {
+    car.airT += dt;
+    car.landPend = false;
+    return;
+  }
+  if (car.airT >= LAND.minAir) {
+    // 第一下着地：着地轮下面的地面法线平均。
+    _n.set(0, 0, 0);
+    for (let i = 0; i < 4; i++) if (W[i].contact) _n.add(car.groundNormal[i]);
+    if (_n.lengthSq() < 1e-6) _n.set(0, 1, 0);
+    _n.normalize();
+    car.landPend = true;
+    car.landAir = car.airT;
+    car.landT = 0;
+    car.landF = f ? 0 : -1;
+    car.landR = r ? 0 : -1;
+    car.landPitch = Math.asin(clamp(car.fwd.dot(_n), -1, 1));
+    car.landRoll = Math.asin(clamp(car.left.dot(_n), -1, 1));
+    // 车头与行进方向：都投到地面上再比。
+    const v = car.state.velocity;
+    const vn = v.dot(_n);
+    const vx = v.x - _n.x * vn;
+    const vy = v.y - _n.y * vn;
+    const vz = v.z - _n.z * vn;
+    const along = vx * car.fwd.x + vy * car.fwd.y + vz * car.fwd.z;
+    const side = vx * car.left.x + vy * car.left.y + vz * car.left.z;
+    car.landYaw = Math.hypot(along, side) > 2 ? Math.abs(Math.atan2(side, along)) : 0;
+  }
+  car.airT = 0;
+  if (!car.landPend) return;
+  car.landT += dt;
+  if (car.landF < 0 && f) car.landF = car.landT;
+  if (car.landR < 0 && r) car.landR = car.landT;
+  if (!(car.landF >= 0 && car.landR >= 0) && car.landT < LAND.window) return;
+  car.landPend = false;
+  const gap = car.landF >= 0 && car.landR >= 0 ? Math.abs(car.landF - car.landR) : LAND.window;
+  const p = Math.abs(car.landPitch);
+  const rl = Math.abs(car.landRoll);
+  const y = car.landYaw;
+  // 每一项按“perfect 线 → rough 线”归一到 0..1，取最差的一项。
+  const sev = Math.max(
+    (gap - LAND.perfectGap) / (LAND.roughGap - LAND.perfectGap),
+    (p - LAND.perfectPitch) / (LAND.roughPitch - LAND.perfectPitch),
+    (rl - LAND.perfectRoll) / (LAND.roughRoll - LAND.perfectRoll),
+    (y - LAND.perfectYaw) / (LAND.roughYaw - LAND.perfectYaw),
+  );
+  const quality: 'perfect' | 'ok' | 'rough' = sev <= 0 ? 'perfect' : sev < 1 ? 'ok' : 'rough';
+  if (LAND_LOG.on) console.log(`land gap=${gap.toFixed(3)} pitch=${(car.landPitch * 57.3).toFixed(1)} roll=${(car.landRoll * 57.3).toFixed(1)} yaw=${(y * 57.3).toFixed(1)} sev=${sev.toFixed(2)}`);
+  const push = car.assists.arcade ? (car.assists.exitBoost ?? 0) : 0;
+  let boost = false;
+  if (push > 0) {
+    if (quality === 'perfect') {
+      const level = LAND.boostLevel * push;
+      car.boostLevel = car.boostTimer > 0 ? Math.max(car.boostLevel, level) : level;
+      car.boostTimer = Math.max(car.boostTimer, LAND.boostTime);
+      boost = true;
+    } else if (quality === 'rough') {
+      // 冲击损失：只拿掉水平速度的一小部分（竖直方向已经由悬架和轮胎处理）。
+      const k = 1 - clamp(LAND.lossMin + (LAND.lossMax - LAND.lossMin) * (sev - 1), LAND.lossMin, LAND.lossMax);
+      car.state.velocity.x *= k;
+      car.state.velocity.z *= k;
+    }
+  }
+  events.emit('car:landing', { carId: car.state.id, airtime: car.landAir, quality, boost });
 }
 
 /**
