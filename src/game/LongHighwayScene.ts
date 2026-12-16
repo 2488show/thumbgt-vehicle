@@ -12,6 +12,13 @@ import { getChaletWindowTex, getPassSignTex, getRallyTapeTex, getRoadTextures } 
 import { INK, PAL, Soup, lin, noise2, rng } from './toon';
 import { setLookBiome, type LookId } from './vis/look'; // [光]
 import { buildStageFeatures, stageFeatureSignature, tickStageFeatures, type StageFeatures } from './TrackScene';
+import { PROPS_V2 } from './vis/props';
+import { visDensity } from './vis/quality';
+import { Scatter } from './vis/scene/scatter';
+import { K as VK, buildKit, pick } from './vis/scene/kit';
+import { fbm, vnoise } from './vis/scene/geo';
+import { tickSceneTime } from './vis/scene/material';
+import { hazeUniform, mountainLayers, mountainMaterial, mountainRingGeometry } from './vis/scene/mountains';
 
 const STEP = 2.5;
 const CHUNK_LEN = 620;
@@ -270,11 +277,40 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     return targetY;
   };
 
+  /* ── [景] 环形地形的剖面（路肩 → 内坡 → 山坡 → 外缘），地面高度、植被、物品包都按它算 ── */
+  const ringOffsets = [0, 2.2, 8.5, 19, 34];
+  const safeOut = (idx: number, sign: 1 | -1, wantOut: number): number => {
+    const turnIn = sign * K[idx];
+    if (turnIn > 0.008) return Math.min(wantOut, 0.62 / turnIn);
+    return wantOut;
+  };
+  /** 第 i 段、sign 一侧、离中心线 out 米处的地面高度（在两圈之间线性插值，和网格一致）。 */
+  const ringGround = (i: number, sign: 1 | -1, out: number): number => {
+    const B = sign > 0 ? BL[i] : BR[i];
+    const bi = BIOME[i];
+    const tag = sign > 0 ? sideL[i] : sideR[i];
+    if (out <= HW[i]) return Y[i];
+    if (out <= B) return Y[i] + (bi === 3 ? 0.22 : 0.05) * ((out - HW[i]) / Math.max(0.01, B - HW[i]));
+    let prevOut = B;
+    let prevY = Y[i] + (bi === 3 ? 0.22 : 0.05);
+    for (let r = 1; r < ringOffsets.length; r++) {
+      const o = safeOut(i, sign, B + ringOffsets[r]);
+      const y = terrainHeightAt(X[i] + LX[i] * sign * o, Z[i] + LZ[i] * sign * o, i, sign, o, tag, bi);
+      if (out <= o || r === ringOffsets.length - 1) {
+        const f = Math.min(1, Math.max(0, (out - prevOut) / Math.max(0.01, o - prevOut)));
+        return prevY + (y - prevY) * f;
+      }
+      prevOut = o;
+      prevY = y;
+    }
+    return prevY;
+  };
   const heightAt = (x: number, z: number): number => {
     const near = nearestAny(x, z);
     if (!near) return -8 + noise2(x / 90, z / 90) * 14;
     const i = near.i;
-    return Y[i] + noise2(x / 40, z / 40) * Math.min(8, near.d * 0.12);
+    const lat = (x - X[i]) * LX[i] + (z - Z[i]) * LZ[i];
+    return ringGround(i, lat >= 0 ? 1 : -1, Math.abs(lat));
   };
 
   /* ── Sun & Shared Materials ── */
@@ -296,14 +332,9 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
   const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.02 });
   const propVColMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02 });
   const tapeMat = new THREE.MeshStandardMaterial({ map: getRallyTapeTex(), side: THREE.DoubleSide, roughness: 0.48 });
-  const rockGeo = new THREE.DodecahedronGeometry(0.85, 0);
-  const rockMat = new THREE.MeshStandardMaterial({ color: 0x878177, roughness: 0.92 });
-  const snowBankMat = new THREE.MeshStandardMaterial({ color: 0xdce6f3, roughness: 0.92 });
-
-  const cTrunk = lin(0x422e20);
-  const pineGreen = buildPineAssets(false, cTrunk);
-  const pineSnow = buildPineAssets(true, cTrunk);
-  const treeMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02 });
+  // [景] 树、草、石头用 vis/scene 的共用套件（秋林配色给森林 / 草甸 / 悬崖，雪林配色给雪区）
+  const kitAut = buildKit('autumn');
+  const kitSnow = buildKit('snow');
 
   // Alpine Chalet & Lamp shared assets (for Meadow + Snow towns/passes)
   const { map: chMap, emissiveMap: chEm } = getChaletWindowTex();
@@ -359,16 +390,8 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     terrainMat,
     propVColMat,
     tapeMat,
-    rockGeo,
-    rockMat,
-    snowBankMat,
-    pineGreen.spruce,
-    pineGreen.med,
-    pineGreen.aut,
-    pineSnow.spruce,
-    pineSnow.med,
-    pineSnow.aut,
-    treeMat,
+    kitAut,
+    kitSnow,
     chaletWallGeo,
     chaletMat,
     roofGeoSnow,
@@ -382,11 +405,12 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
   );
 
   // Palettes per biome [grass, grassDark, earth, rock, rockDark]
+  // [景] 和秋林 / 雪林同一套配色：森林橄榄黄绿、悬崖灰白石灰岩、草甸偏绿、雪区白和蓝影
   const PALETTES: [RGB, RGB, RGB, RGB, RGB][] = [
-    [lin(0x6c7336), lin(0x4f5a2a), lin(0x826543), lin(0x6d6459), lin(0x524a42)], // 0 forest
-    [lin(0x5c7138), lin(0x44582a), lin(0x8c8276), lin(0xbcb5a8), lin(0x8e867b)], // 1 cliff (Dolomites pale limestone!)
-    [lin(0x7c903a), lin(0x5e742f), lin(0x856a47), lin(0x8b847a), lin(0x686259)], // 2 meadow
-    [lin(0xdce5f2), lin(0xc0cee2), lin(0xcad6e9), lin(0x768294), lin(0x566275)], // 3 snow
+    [lin(0x8f8044), lin(0x7b6f3c), lin(0x8b6a4a), lin(0x8a8278), lin(0x6e675e)], // 0 forest
+    [lin(0x7d8040), lin(0x6a6e36), lin(0x9a9184), lin(0xc4beb2), lin(0x9d968a)], // 1 cliff (Dolomites pale limestone!)
+    [lin(0x86933e), lin(0x6f8034), lin(0x8b6a4a), lin(0x9a948a), lin(0x787268)], // 2 meadow
+    [lin(0xe3e9f2), lin(0xccd8ea), lin(0xd3deec), lin(0x7d8796), lin(0x606b7c)], // 3 snow
   ];
   const cRail = lin(PAL.rail);
   const cRailDark = lin(PAL.railDark);
@@ -415,6 +439,118 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
   const rand = rng(9021);
   const propQ = new THREE.Quaternion();
   const up = new THREE.Vector3(0, 1, 0);
+
+  /* ── [景] 全图共用的两套实例化散布（格子 200 米，1.4 公里外不画），每段路往里加东西 ── */
+  const scAut = new Scatter(kitAut.kinds, 200, VIS_ARC);
+  const scSnow = new Scatter(kitSnow.kinds, 200, VIS_ARC);
+  const Dn = visDensity();
+  const R = rng(7713);
+  const TAU = Math.PI * 2;
+  const meadowGrass = [new THREE.Color(0x86933e), new THREE.Color(0x96a246), new THREE.Color(0x748634), new THREE.Color(0xa09a48)];
+  const limestone = [new THREE.Color(0xc4beb2), new THREE.Color(0xb5ad9f), new THREE.Color(0xd0cabd), new THREE.Color(0xa9a194)];
+  const poisson = (mean: number): number => {
+    let n = Math.floor(mean);
+    if (R() < mean - n) n++;
+    return n;
+  };
+  const populateSection = (i: number, chalets: { i: number; sign: 1 | -1 }[]): void => {
+    const bi = BIOME[i];
+    const snow = bi === 3;
+    const sc = snow ? scSnow : scAut;
+    const C = (snow ? kitSnow : kitAut).colors;
+    const j = W(i + 1);
+    for (const sign of [1, -1] as const) {
+      const tag = sign > 0 ? sideL[i] : sideR[i];
+      const B = sign > 0 ? BL[i] : BR[i];
+      const hw = HW[i];
+      if (!PROPS_V2 && chalets.some((ch) => ch.sign === sign && Math.abs(ch.i - i) < 7)) continue;
+      const pt = (out: number, f: number): [number, number] => [
+        X[i] + (X[j] - X[i]) * f + LX[i] * sign * out,
+        Z[i] + (Z[j] - Z[i]) * f + LZ[i] * sign * out,
+      ];
+      const clear = (x: number, z: number, margin: number): boolean => {
+        const o = nearestAny(x, z, -1, 0);
+        return !o || o.d > B + margin;
+      };
+      const maxOut = safeOut(i, sign, B + 34);
+      // 草
+      const nG = poisson((snow ? 1 : bi === 1 ? 2 : 3.6) * Dn);
+      for (let k = 0; k < nG; k++) {
+        const out = Math.min(maxOut, hw - 0.3 + Math.pow(R(), 2) * (B + 9 - hw));
+        const [x, z] = pt(out, R());
+        if (out > B && !clear(x, z, 0.2)) continue;
+        const dry = snow || bi === 1 || (bi === 0 && fbm(x / 24, z / 24, 3) > 0.1);
+        const tall = out > B - 0.6 && R() < (snow ? 0.6 : 0.4);
+        const s0 = 0.85 + R() * 0.6;
+        sc.add(tall ? VK.tallGrass : VK.grass, x, ringGround(i, sign, out) - 0.03, z, R() * TAU, s0, s0 * (0.8 + R() * 0.5), s0, pick(dry ? C.dryGrass : bi === 2 ? meadowGrass : C.grass, R(), 0.12, R()));
+      }
+      if (bi === 0 && R() < 0.6 * Dn) {
+        const out = hw + 0.2 + R() * (B + 7 - hw);
+        const [x, z] = pt(out, R());
+        const s0 = 0.8 + R() * 0.8;
+        sc.add(VK.litter, x, ringGround(i, sign, out), z, R() * TAU, s0, 1, s0, pick(C.litter, R(), 0.15, R()));
+      }
+      if (tag !== 'cliff' && R() < (snow ? 0.12 : 0.3) * Dn) {
+        const out = Math.min(maxOut, B + 0.8 + R() * 12);
+        const [x, z] = pt(out, R());
+        if (clear(x, z, 0.5)) {
+          const s0 = 0.7 + R() * 0.9;
+          sc.add(VK.bush, x, ringGround(i, sign, out) - 0.1, z, R() * TAU, s0, s0 * (0.8 + R() * 0.4), s0, pick(C.bush, R(), 0.1, R()));
+        }
+      }
+      if (snow && R() < 0.4 * Dn) {
+        const out = Math.min(maxOut, B + 0.4 + R() * 6);
+        const [x, z] = pt(out, R());
+        if (clear(x, z, 0.2)) {
+          const s0 = 1.4 + R() * 2.2;
+          sc.add(VK.mound, x, ringGround(i, sign, out) - 0.15, z, R() * TAU, s0, 0.5 + R() * 0.9, s0 * (0.7 + R() * 0.6), null);
+        }
+      }
+      // 石头和岩石露头（悬崖段是灰白的石灰岩墙）
+      const cliffy = tag === 'cliff';
+      if (R() < (cliffy ? 0.55 : 0.2) * Dn) {
+        const out = Math.min(maxOut, hw + 0.5 + R() * (B + 9 - hw));
+        const [x, z] = pt(out, R());
+        if (out < B || clear(x, z, 0)) {
+          const big = out > B + 1.5 ? 0.6 + R() * 1.1 : 0.18 + R() * 0.3;
+          sc.add(VK.rock, x, ringGround(i, sign, out) - big * 0.12, z, R() * TAU, big, big * (0.7 + R() * 0.5), big * (0.8 + R() * 0.5), pick(bi === 1 ? limestone : C.rock, R(), 0.1, R()));
+        }
+      }
+      if ((cliffy && R() < 0.75) || (tag === 'trees' && vnoise(S[i] / 32, sign * 3.1, 9) > 0.4 && R() < 0.3)) {
+        const out = Math.min(maxOut, B + (cliffy ? 1 + R() * 8 : 2 + R() * 8));
+        const [x, z] = pt(out, R());
+        if (clear(x, z, cliffy ? 0.3 : 1)) {
+          const w = cliffy ? 2 + R() * 2.5 : 0.9 + R() * 1.3;
+          const h = cliffy ? 3 + R() * 5 : 0.8 + R() * 1.6;
+          sc.add(VK.slab, x, ringGround(i, sign, out) - h * 0.25, z, Math.atan2(LX[i], LZ[i]) + (R() - 0.5) * 0.9, w, h, w * (0.7 + R() * 0.5), pick(bi === 1 || cliffy ? limestone : C.rock, R(), 0.12, R()), (R() - 0.5) * 0.25, (R() - 0.5) * 0.25);
+        }
+      }
+      // 树：森林、雪区密，草甸、悬崖稀
+      if (i % 2 === 0 && !cliffy) {
+        const dens = bi === 0 ? 0.95 : snow ? 0.8 : bi === 2 ? 0.35 : 0.3;
+        const tries = Math.max(1, Math.round(3 * Math.max(0.55, Dn)));
+        for (let k = 0; k < tries; k++) {
+          if (R() > dens) continue;
+          const out = Math.min(maxOut - 1, k === 0 ? B + 1.6 + R() * 5 : B + 6 + R() * 26);
+          const [x, z] = pt(out, R() * 2);
+          if (!clear(x, z, 1.0)) continue;
+          const y = ringGround(i, sign, out) - 0.35;
+          const r = R();
+          const s0 = (0.85 + R() * 0.55) * (0.9 + R() * 0.3);
+          const sy = s0 * (0.88 + R() * 0.35);
+          const yaw = R() * TAU;
+          if (snow) {
+            sc.add(r < 0.55 ? VK.pineA : r < 0.88 ? VK.pineB : VK.larch, x, y, z, yaw, s0, sy, s0, pick(r < 0.88 ? C.pine : C.larch, R(), 0.1, R()));
+          } else {
+            const aut = bi === 2 ? 0.35 : 0.22;
+            if (r < 1 - aut) sc.add(R() < 0.55 ? VK.pineA : VK.pineB, x, y, z, yaw, s0, sy, s0, pick(C.pine, R(), 0.1, R()));
+            else if (R() < 0.6) sc.add(VK.larch, x, y, z, yaw, s0, sy, s0, pick(C.larch, R(), 0.12, R()));
+            else sc.add(VK.broad, x, y, z, yaw, s0, sy, s0, pick(C.broad, R(), 0.12, R()));
+          }
+        }
+      }
+    }
+  };
 
   for (let i0 = 0; i0 < N; i0 += chunkSecs) {
     const i1 = Math.min(N, i0 + chunkSecs);
@@ -480,12 +616,6 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     let uTapeL = 0;
     let uTapeR = 0;
 
-    const ringOffsets = [0, 2.2, 8.5, 19, 34];
-    const safeOut = (idx: number, sign: 1 | -1, wantOut: number): number => {
-      const turnIn = sign * K[idx];
-      if (turnIn > 0.008) return Math.min(wantOut, 0.62 / turnIn);
-      return wantOut;
-    };
     const buildTerrainRingSide = (sign: 1 | -1): void => {
       for (let i = i0; i < i1; i++) {
         const j = W(i + 1);
@@ -544,7 +674,10 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
         else terrSoup.quad(prev0, sk0, sk1, prev1, pal[1]);
 
         // Roadside barriers: alpine steel guardrails on cliff/rail drops, snow fences on snow, rally tape in forest bends
-        if (tag === 'rail' || (bi === 1 && Math.abs(K[i]) > 1 / 120 && (K[i] > 0 ? sign < 0 : sign > 0))) {
+        // [景] 路边物品归物品包：PROPS_V2 打开后不再画
+        if (PROPS_V2) {
+          // 物品包负责
+        } else if (tag === 'rail' || (bi === 1 && Math.abs(K[i]) > 1 / 120 && (K[i] > 0 ? sign < 0 : sign > 0))) {
           const inset = -sign * 0.25;
           const r0 = P(i, sign * B0 + inset, 0.42);
           const r1 = P(j, sign * B1 + inset, 0.42);
@@ -589,7 +722,7 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
         }
 
         // Corner chevron boards on outside of tight turns (|K| > 1/65)
-        if (i % 4 === 0 && Math.abs(K[i]) > 1 / 65) {
+        if (!PROPS_V2 && i % 4 === 0 && Math.abs(K[i]) > 1 / 65) {
           const outside = K[i] > 0 ? sign < 0 : sign > 0;
           if (outside) {
             const a = P(W(i - 1), sign * (B0 - 0.35), 0.95);
@@ -644,13 +777,6 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     }
 
     // 3. Instanced Biome Props per Chunk (Trees, Rocks, Chalets, Streetlamps, Pass Signposts)
-    const spG: THREE.Matrix4[] = [];
-    const mdG: THREE.Matrix4[] = [];
-    const auG: THREE.Matrix4[] = [];
-    const spS: THREE.Matrix4[] = [];
-    const mdS: THREE.Matrix4[] = [];
-    const auS: THREE.Matrix4[] = [];
-    const rocks: THREE.Matrix4[] = [];
     const chaletWalls: THREE.Matrix4[] = [];
     const chaletRoofsSnow: THREE.Matrix4[] = [];
     const chaletRoofsWood: THREE.Matrix4[] = [];
@@ -660,8 +786,8 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     const chunkChalets: { i: number; sign: 1 | -1 }[] = [];
     for (let i = i0; i < i1; i++) {
       const bi = BIOME[i];
-      // Chalets in Meadow (every ~55m on open/trees side) & Snow (every ~75m)
-      if ((bi === 2 && i % 22 === 6) || (bi === 3 && i % 30 === 10)) {
+      // Chalets in Meadow (every ~55m on open/trees side) & Snow (every ~75m)（[景] 归物品包）
+      if (!PROPS_V2 && ((bi === 2 && i % 22 === 6) || (bi === 3 && i % 30 === 10))) {
         const sign = (i % 2 === 0 ? 1 : -1) as 1 | -1;
         const tag = sign > 0 ? sideL[i] : sideR[i];
         if (tag !== 'rail' && tag !== 'cliff') {
@@ -678,8 +804,8 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
         }
       }
 
-      // Warm amber streetlamps in Snow & Meadow villages
-      if ((bi === 3 && i % 14 === 2) || (bi === 2 && i % 22 === 6)) {
+      // Warm amber streetlamps in Snow & Meadow villages（[景] 归物品包）
+      if (!PROPS_V2 && ((bi === 3 && i % 14 === 2) || (bi === 2 && i % 22 === 6))) {
         const sign = (i % 2 === 0 ? 1 : -1) as 1 | -1;
         const p = P(i, sign * (HW[i] + 1.55), 0);
         lampPosts.push(new THREE.Matrix4().makeTranslation(p.x, p.y, p.z));
@@ -687,7 +813,7 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
       }
 
       // Landmark mountain pass overhead/roadside signpost
-      const lm = lmBySection.get(i);
+      const lm = PROPS_V2 ? undefined : lmBySection.get(i);
       if (lm) {
         const signPos = P(i, HW[i] + 2.4, 2.3);
         const yaw = Math.atan2(LX[i], LZ[i]) + Math.PI / 2;
@@ -703,50 +829,8 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
         disposables.push(sMat, sGeo, postM.geometry);
       }
 
-      // Rocks & Trees along roadsides and outer slopes
-      if (i % 2 === 0) {
-        for (const sign of [1, -1] as const) {
-          const tag = sign > 0 ? sideL[i] : sideR[i];
-          const B = sign > 0 ? BL[i] : BR[i];
-          const nearCh = chunkChalets.some((ch) => ch.sign === sign && Math.abs(ch.i - i) < 7);
-          if (nearCh) continue;
-
-          // Trees (dense in forest & snow, sparser in meadow/cliff)
-          const treeDens = bi === 0 ? 0.72 : bi === 3 ? 0.56 : bi === 2 ? 0.36 : 0.22;
-          if (tag !== 'cliff' && rand() < treeDens) {
-            const out = B + 1.6 + rand() * (bi === 2 ? 22 : 14);
-            const tx = X[i] + LX[i] * sign * out;
-            const tz = Z[i] + LZ[i] * sign * out;
-            const other = nearestAny(tx, tz, -1, 0);
-            if (!other || other.d > B + 1.0) {
-              const ty = terrainHeightAt(tx, tz, i, sign, out, tag, bi) - 0.35;
-              propQ.setFromAxisAngle(up, rand() * Math.PI * 2);
-              const sc = 0.85 + rand() * 0.85;
-              const mat4 = new THREE.Matrix4().compose(new THREE.Vector3(tx, ty, tz), propQ, new THREE.Vector3(sc, sc * (0.9 + rand() * 0.4), sc));
-              const kind = rand();
-              if (bi === 3) {
-                if (kind < 0.55) spS.push(mat4);
-                else if (kind < 0.82) mdS.push(mat4);
-                else auS.push(mat4);
-              } else {
-                if (kind < 0.58) spG.push(mat4);
-                else if (kind < 0.84) mdG.push(mat4);
-                else auG.push(mat4);
-              }
-            }
-          }
-
-          // Rocks / scree boulders (heavy on Dolomite cliffs!)
-          if (rand() < (bi === 1 ? 0.58 : 0.28)) {
-            const out = B + 0.8 + rand() * 7.0;
-            const rx = X[i] + LX[i] * sign * out;
-            const rz = Z[i] + LZ[i] * sign * out;
-            const ry = terrainHeightAt(rx, rz, i, sign, out, tag, bi) - 0.15;
-            propQ.setFromAxisAngle(up, rand() * Math.PI * 2);
-            rocks.push(new THREE.Matrix4().compose(new THREE.Vector3(rx, ry, rz), propQ, new THREE.Vector3(0.7 + rand() * 1.4, 0.45 + rand() * 0.8, 0.7 + rand() * 1.4)));
-          }
-        }
-      }
+      // [景] 树、草、灌木、石头、雪堆：放进全图共用的实例化散布（按格子分级），每块路不再各自建一套
+      populateSection(i, chunkChalets);
     }
 
     const addInst = (g: THREE.BufferGeometry, m: THREE.Material, list: THREE.Matrix4[], shadow = false): void => {
@@ -759,13 +843,6 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
       im.frustumCulled = false;
       cgGroup.add(im);
     };
-    addInst(pineGreen.spruce, treeMat, spG, true);
-    addInst(pineGreen.med, treeMat, mdG, false);
-    addInst(pineGreen.aut, treeMat, auG, false);
-    addInst(pineSnow.spruce, treeMat, spS, true);
-    addInst(pineSnow.med, treeMat, mdS, false);
-    addInst(pineSnow.aut, treeMat, auS, false);
-    addInst(rockGeo, BIOME[midIdx] === 3 ? snowBankMat : rockMat, rocks, false);
     addInst(chaletWallGeo, chaletMat, chaletWalls, true);
     addInst(roofGeoSnow, propVColMat, chaletRoofsSnow, true);
     addInst(roofGeoWood, propVColMat, chaletRoofsWood, true);
@@ -783,6 +860,11 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     cgGroup.visible = false;
     group.add(cgGroup);
     chunks.push({ group: cgGroup, sMid, cx, cz });
+  }
+
+  for (const sc of [scAut, scSnow]) {
+    group.add(sc.build());
+    totalTriangles += sc.trianglesNear * 0.15;
   }
 
   /* ── Moving Horizon Group (Sky Dome + Two-Tier Jagged Dolomites Ridges) ── */
@@ -858,8 +940,15 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     horizonGroup.add(mesh);
     disposables.push(geo, mat);
   };
-  ridge(1480, 120, 290, 0x99a9b9, 2.2);
-  ridge(1220, 70, 190, 0x738189, 9.4);
+  // [景] 三层白云岩远山（有坡面、雪顶，越远越淡越蓝），跟着车走
+  for (const L of mountainLayers('dolomites')) {
+    const g = mountainRingGeometry(L, sunDir, 0, 0);
+    const m = new THREE.Mesh(g, mountainMaterial());
+    m.frustumCulled = false;
+    m.renderOrder = -9;
+    horizonGroup.add(m);
+    disposables.push(g);
+  }
   group.add(horizonGroup);
 
   let lastChunkPassS = -99999;
@@ -874,6 +963,11 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     hemi?: THREE.HemisphereLight,
   ): void => {
     horizonGroup.position.set(carPos.x, carPos.y * 0.15, carPos.z);
+    // [景] 风吹草动、植被远近分级、远山雾色
+    tickSceneTime();
+    scAut.update(carPos);
+    scSnow.update(carPos);
+    if (scene && scene.fog && 'color' in scene.fog) hazeUniform.value.copy((scene.fog as THREE.Fog).color);
 
     // [视] Scroll the boost chevrons; rebuild the features if the track data changed.
     const now = performance.now();
@@ -921,6 +1015,8 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     update,
     dispose(): void {
       for (const d of disposables) d.dispose();
+      scAut.dispose();
+      scSnow.dispose();
       for (const fc of featChunks) fc.feats.dispose();
     },
   };
