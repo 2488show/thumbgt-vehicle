@@ -802,7 +802,7 @@ export class Fx {
         if (ground === 'tarmac') {
           if (slipping) rate = Math.min(14, 5 + slide * 18) * (rear ? 1 : 0.45);
         } else if (v > 4) {
-          const base = ground === 'ice' ? 0.12 : ground === 'grass' ? 0.12 : ground === 'snow' ? 0.3 : 0.26;
+          const base = ground === 'ice' ? 0.14 : ground === 'grass' ? 0.12 : ground === 'snow' ? 0.4 : 0.38;
           rate = Math.min(16, v * base * (rear ? 1 : 0.35) * (1 + Math.min(1.5, slide * 2)));
         }
         if (rate > 0) {
@@ -822,10 +822,10 @@ export class Fx {
               0.25 + Math.random() * 0.5,
               car.velocity.z * 0.22 + (Math.random() - 0.5) * 1.6,
               0.5,
-              big * (1.6 + Math.random() * 0.9),
-              (snowy ? 1.7 : 1.5) + Math.random() * 1.1,
+              big * (2.0 + Math.random() * 1.2),
+              (snowy ? 2.2 : 2.0) + Math.random() * 1.2,
               tint,
-              ground === 'tarmac' ? 0.45 : snowy ? 0.6 : 0.55,
+              ground === 'tarmac' ? 0.5 : snowy ? 0.7 : 0.66,
               MODE_PUFF,
               0.12,
               (Math.random() - 0.5) * 0.6,
