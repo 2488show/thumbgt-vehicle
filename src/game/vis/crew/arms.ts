@@ -121,9 +121,9 @@ function makeArmTex(teal: number, coral: number): THREE.CanvasTexture {
  */
 export function buildGloveGeo(thumb: number, teal: RGB, coral: RGB, detail = 1): THREE.BufferGeometry {
   const acc = new Acc();
-  const black: RGB = lin(0x17191e);
-  const suede: RGB = lin(0x2a2e36);
-  const white: RGB = lin(0xe8ecf0);
+  const black /* 手套主体：按参考帧改成白色（变量名沿用） */: RGB = lin(0xe6e9ee);
+  const suede: RGB = lin(0x3a3f49);
+  const white: RGB = lin(0x1d2026);
   const pad: RGB = lin(0x3a3f49);
   const fs = Math.max(5, Math.round(8 * detail));
   // 掌和手背：一块圆角的体，从腕到指节。

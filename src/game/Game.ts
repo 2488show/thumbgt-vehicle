@@ -972,6 +972,7 @@ export class Game {
     }
     this.look.update(dt, this.camera, this.sunFocus); // [光]
     this.post.sunGlow = this.computeSunBloom();
+    this.cockpitRig?.renderMirrors(this.renderer, this.scene);
     this.post.render(this.scene, this.camera);
   }
 
@@ -1116,6 +1117,7 @@ export class Game {
             steerAngle: idx < 2 ? steerRad : 0,
             spinAngle: 0,
             suspensionTravel: -droopOffset,
+            contact: true,
           };
         }),
         engine: {
@@ -1128,6 +1130,7 @@ export class Game {
           exitBoost: 0,
         },
         aero: { slipstream: 0 },
+        chassis: { airborne: false, airTime: 0, pitch: 0, roll: 0 },
       } as unknown as CarState;
       carView.update(mockState, 0.016, 0);
       if (isCockpitShot && this.garageCockpit) {
@@ -1197,6 +1200,7 @@ export class Game {
     }
     this.look.update(0, this.camera, this.sunFocus); // [光]
     this.post.sunGlow = this.computeSunBloom();
+    this.garageCockpit?.renderMirrors(this.renderer, this.scene);
     this.post.render(this.scene, this.camera);
   }
 
