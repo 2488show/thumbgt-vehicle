@@ -94,10 +94,10 @@ vec3 rAlb;
   vec2 rB = rRut(x - wob2, 2.35, 0.32);
   float rut = clamp(rA.x + rB.x * 0.55, 0.0, 1.0);
   slopeX = -(rA.y * 0.03 + rB.y * 0.016);
-  vec3 dirtA = rLin(vec3(0.690, 0.463, 0.314));  // #b07650
-  vec3 dirtB = rLin(vec3(0.604, 0.392, 0.267));  // #9a6444
+  vec3 dirtA = rLin(vec3(0.710, 0.450, 0.280));  // ≈#b57347
+  vec3 dirtB = rLin(vec3(0.615, 0.380, 0.240));  // ≈#9d613d
   vec3 dirtL = rLin(vec3(0.745, 0.560, 0.400));  // 干的浅色浮土
-  vec3 rutC  = rLin(vec3(0.520, 0.290, 0.190));  // 车辙：更深更红
+  vec3 rutC  = rLin(vec3(0.500, 0.265, 0.165));  // 车辙：更深更红
   rAlb = mix(dirtB, dirtA, smoothstep(0.25, 0.75, m1));
   rAlb = mix(rAlb, dirtL, smoothstep(0.55, 0.85, m2) * 0.35 * (1.0 - rut));
   rAlb *= 0.92 + 0.16 * (d1.b - 0.5) * 2.0 * 0.5 + 0.08 * (rNoise(wp * 2.3) - 0.5);
@@ -109,11 +109,11 @@ vec3 rAlb;
   float berm = smoothstep(0.2, 0.9, e) * (1.0 - smoothstep(0.9, 2.1, e));
   rAlb = mix(rAlb, dirtL * 1.02, berm * 0.45);
   // 碎石：路中间和路边多，车辙里少（被压实）。
-  float dens = clamp(0.18 + 0.4 * (1.0 - rut) + berm * 0.4, 0.0, 1.0) * (0.25 + 0.8 * rNoise(wp * 0.45 + 9.0));
+  float dens = clamp(0.08 + 0.22 * (1.0 - rut) + berm * 0.35, 0.0, 1.0) * (0.2 + 0.8 * rNoise(wp * 0.45 + 9.0)) * (1.0 - smoothstep(18.0, 60.0, dist));
   // 每块石头的 A 值是它自己的随机数：A > 1 - 密度 的才露出来（整块出现或消失）。
   float st = smoothstep(1.0 - dens, 1.03 - dens, stone) * step(0.01, stone);
-  vec3 stoneC = rLin(mix(vec3(0.46, 0.40, 0.35), vec3(0.68, 0.62, 0.55), fract(stone * 7.3)));
-  rAlb = mix(rAlb, stoneC, st * 0.8);
+  vec3 stoneC = rLin(mix(vec3(0.27, 0.22, 0.19), vec3(0.52, 0.47, 0.42), step(0.8, fract(stone * 7.3))));
+  rAlb = mix(rAlb, stoneC, st * 0.75);
   rRough = mix(rRough, 0.78, st);
   nk += st * 0.6;
   float grass = 1.0 - smoothstep(0.05, 0.45, e);
