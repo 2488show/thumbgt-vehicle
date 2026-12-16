@@ -4,7 +4,7 @@
  *
  * The script: full throttle up through three gears, brake and two downshifts into a corner, a slide that sits in
  * the sweet zone, goes past it, comes back and takes a gear at the limiter, the exit with the push, then a stretch
- * sideways on gravel.
+ * sideways on gravel, on packed snow and on ice, and a lift at high revs (anti-lag).
  */
 import { CAR_SPECS, peakPower, specOf, type CarSpec } from '../../src/core/cars';
 import { Sound, type SoundFrame, type SoundGroup } from '../../src/game/Sound';
@@ -44,7 +44,7 @@ const script = (spec: CarSpec): { frames: SoundFrame[]; marks: Mark[] } => {
     if (shift > 0) rpm += (need - rpm) * Math.min(1, dt * 22);
     else rpm = Math.min(E.limiter, need);
     const limiter = rpm >= E.limiter - 5 && thr > 0.5;
-    const wheel = (i: number) => ({ contact: true, surface: i >= 2 ? surface : surface === 'gravel' ? 'gravel' : 'asphalt', slip: 0.6 + slide, slipAngle: front, locked: false }) as SoundFrame['wheels'][number];
+    const wheel = (i: number) => ({ contact: true, surface: i >= 2 || surface !== 'asphalt' ? surface : 'asphalt', slip: 0.6 + slide, slipAngle: front, locked: false }) as SoundFrame['wheels'][number];
     frames.push({ rpm, throttle: thr, boost: E.turbo ? Math.min(1, thr * rpm / E.limiter) : 0, limiter, gear, speed: v, slide, wheels: [wheel(0), wheel(1), wheel(2), wheel(3)], exitBoost: push, driftCharge: 0, slipstream: 0 });
     t += dt;
   };
@@ -113,8 +113,18 @@ const script = (spec: CarSpec): { frames: SoundFrame[]; marks: Mark[] } => {
     slide = Math.min(0.4, slide + 0.02);
     step(0.8, 0.5, 0.07);
   }
+  // Packed snow, then a patch of ice, still sideways; then a lift at high revs (anti-lag bangs on a turbo car).
+  mark('snow');
+  surface = 'snow';
+  for (let i = 0; i < 90; i++) step(0.8, 0.4, 0.07);
+  mark('ice');
+  surface = 'ice';
+  for (let i = 0; i < 45; i++) step(0.8, 0.2, 0.07);
   surface = 'asphalt';
   slide = 0;
+  for (let i = 0; i < 50; i++) step(1, accel());
+  mark('lift');
+  for (let i = 0; i < 30; i++) step(0, -2);
   mark('end');
   for (let i = 0; i < 20; i++) step(0.5, 0, 0.03);
   return { frames, marks };

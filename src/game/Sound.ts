@@ -434,6 +434,31 @@ const crunchBuffer = (ctx: BaseAudioContext, seconds: number): AudioBuffer => {
   return buf;
 };
 
+/**
+ * Packed snow under a tyre: soft, dull grains (each a short squeak of low-passed noise) packed close together.
+ * Looped and sped up with the car it is the "crump crump" of compacting snow.
+ */
+const snowBuffer = (ctx: BaseAudioContext, seconds: number): AudioBuffer => {
+  const sr = ctx.sampleRate;
+  const buf = ctx.createBuffer(1, Math.floor(sr * seconds), sr);
+  const d = buf.getChannelData(0);
+  let env = 0;
+  let amp = 0;
+  let decay = 0;
+  let lp = 0;
+  for (let i = 0; i < d.length; i++) {
+    if (Math.random() < 140 / sr) {
+      amp = 0.35 + 0.65 * Math.random();
+      env = 1;
+      decay = Math.exp(-1 / (sr * (0.008 + Math.random() * 0.02)));
+    }
+    env *= decay;
+    lp += 0.18 * ((Math.random() * 2 - 1) - lp);
+    d[i] = lp * env * amp * 2.2;
+  }
+  return buf;
+};
+
 /** A one-shot event, logged when `log` is on (the offline check measures around these times). */
 export interface SoundEvent {
   t: number;
@@ -460,6 +485,7 @@ export class Sound {
   private groups: Partial<Record<SoundGroup, GainNode>> = {};
   private noise: AudioBuffer | null = null;
   private crunch: AudioBuffer | null = null;
+  private snowBuf: AudioBuffer | null = null;
   private player: EngineVoice | null = null;
   private playerSpec: CarSpec | null = null;
   private rivals = new Map<number, Rival>();
@@ -475,6 +501,12 @@ export class Sound {
   private harsh: { f: BiquadFilterNode; g: GainNode; lfo: OscillatorNode } | null = null;
   private rumbleGain: GainNode | null = null;
   private gravel: { src: AudioBufferSourceNode; f: BiquadFilterNode; g: GainNode; body: GainNode } | null = null;
+  /** Snow: the crunch of packing snow, and the hush of a tyre sliding across it (thin and high on ice). */
+  private snow: { src: AudioBufferSourceNode; g: GainNode; slideF: BiquadFilterNode; slideG: GainNode } | null = null;
+  /** Stones flung at the floor pan: time to the next one. */
+  private stoneTimer = 0;
+  /** Anti-lag bangs on a lift (rally turbo cars): time until another burst may fire. */
+  private alsTimer = 0;
   private push: { f: BiquadFilterNode; g: GainNode; whine: OscillatorNode; wg: GainNode } | null = null;
   private layerNodes: AudioNode[] = [];
   private layerSources: AudioScheduledSourceNode[] = [];
@@ -544,6 +576,7 @@ export class Sound {
     this.master.connect(ctx.destination);
     this.noise = noiseBuffer(ctx, 2.5);
     this.crunch = crunchBuffer(ctx, 1.7);
+    this.snowBuf = snowBuffer(ctx, 1.3);
   }
 
   private out(g: SoundGroup): GainNode {
@@ -874,6 +907,28 @@ export class Sound {
       body.connect(tyre);
       this.gravel = { src, f, g, body };
     }
+    if (this.snowBuf) {
+      const src = loop(1, this.snowBuf);
+      const lp = keep(ctx.createBiquadFilter());
+      lp.type = 'lowpass';
+      lp.frequency.value = 1500;
+      const g = keep(ctx.createGain());
+      g.gain.value = 0;
+      src.connect(lp);
+      lp.connect(g);
+      g.connect(tyre);
+      const n = loop(0.8);
+      const slideF = keep(ctx.createBiquadFilter());
+      slideF.type = 'bandpass';
+      slideF.frequency.value = 600;
+      slideF.Q.value = 0.9;
+      const slideG = keep(ctx.createGain());
+      slideG.gain.value = 0;
+      n.connect(slideF);
+      slideF.connect(slideG);
+      slideG.connect(tyre);
+      this.snow = { src, g, slideF, slideG };
+    }
     // The exit push: a rush of air rising with it and a thin whine on top.
     {
       const n = loop(1.2);
@@ -930,6 +985,7 @@ export class Sound {
     this.harsh = null;
     this.rumbleGain = null;
     this.gravel = null;
+    this.snow = null;
     this.push = null;
     this.shiftAge = 9;
   }
@@ -1042,12 +1098,18 @@ export class Sound {
     const w = f.wheels;
     let pavedRear = 0;
     let looseAll = 0;
+    let snowy = 0;
+    let icy = 0;
     let contact = 0;
     for (let i = 0; i < 4; i++) {
       if (!w[i].contact) continue;
       contact++;
-      if (paved(w[i].surface)) {
+      const su = w[i].surface;
+      if (paved(su)) {
         if (i >= 2) pavedRear += 0.5;
+      } else if (su === 'snow' || su === 'ice') {
+        snowy += 0.25;
+        if (su === 'ice') icy += 0.25;
       } else looseAll += 0.25;
     }
     const moving = smooth(2.5, 11, f.speed);
@@ -1062,7 +1124,7 @@ export class Sound {
     const scrubF = Math.max(0, Math.min(1.6, Math.max(w[0].slip, w[1].slip) - 0.92)) * (paved(w[0].surface) ? 1 : 0);
     if (this.hiss) {
       // Gripping: a soft hiss that grows as the tyres work, and gives way to the screech.
-      const g = 0.05 * moving * Math.max(0.6 * work, smooth(0.05, 0.35, a)) * (1 - 0.7 * sliding) * (contact > 0 ? 1 - looseAll : 0);
+      const g = 0.05 * moving * Math.max(0.6 * work, smooth(0.05, 0.35, a)) * (1 - 0.7 * sliding) * (contact > 0 ? 1 - looseAll - snowy : 0);
       this.hiss.g.gain.setTargetAtTime(g, t, 0.06);
       this.hiss.f.frequency.setTargetAtTime(2200 + 1400 * work + f.speed * 8, t, 0.1);
     }
@@ -1092,6 +1154,30 @@ export class Sound {
       this.gravel.g.gain.setTargetAtTime(Math.min(0.7, 0.55 * looseAll * moving * bite), t, 0.05);
       this.gravel.f.frequency.setTargetAtTime(1300 + f.speed * 14, t, 0.1);
       this.gravel.body.gain.setTargetAtTime(Math.min(0.14, 0.12 * looseAll * moving), t, 0.06);
+    }
+    if (this.snow) {
+      // Snow: packing crunch with the speed (none on ice), and a hush across it when the car slides.
+      const pack = snowy - icy;
+      this.snow.src.playbackRate.setTargetAtTime(0.5 + f.speed / 30, t, 0.1);
+      this.snow.g.gain.setTargetAtTime(Math.min(0.3, 0.22 * pack * moving * (0.5 + 0.5 * Math.max(work, sliding))), t, 0.06);
+      const sl = Math.max(sliding, 0.6 * work) * moving;
+      this.snow.slideG.gain.setTargetAtTime(Math.min(0.2, (0.15 * pack + 0.1 * icy) * sl), t, 0.05);
+      this.snow.slideF.frequency.setTargetAtTime((icy > pack ? 2600 : 520) + f.speed * 6 + 300 * a, t, 0.1);
+    }
+    // Stones off the tyres striking the floor pan: sparse sharp ticks with a short metal ring, faster with speed
+    // and with the car sideways on loose ground.
+    this.stoneTimer -= dt;
+    if (looseAll > 0 && f.speed > 4 && this.stoneTimer <= 0) {
+      const rate = clamp((f.speed * 0.32 + 9 * a) * looseAll, 0.5, 22);
+      this.stoneTimer = (-Math.log(1 - Math.random() * 0.999) / rate);
+      const lvl = (0.04 + 0.1 * Math.random() ** 2) * Math.min(1, 0.4 + f.speed / 30);
+      this.stone(lvl);
+    }
+    // Anti-lag: a lift off full throttle at high revs on a turbo car fires a string of bangs from the exhaust.
+    this.alsTimer -= dt;
+    if (E.turbo && s.blowOff && this.lastThrottle > 0.75 && f.throttle < 0.2 && f.rpm > E.limiter * 0.6 && this.alsTimer <= 0) {
+      this.alsTimer = 0.7;
+      this.als(0.6 + 0.4 * Math.min(1, f.rpm / E.limiter));
     }
     let kerb = 0;
     for (let i = 0; i < 4; i++) if (w[i].contact && w[i].surface === 'kerb') kerb++;
@@ -1299,6 +1385,27 @@ export class Sound {
   pop(level: number, at = 0): void {
     this.burst(700 + Math.random() * 500, 0.7, 0.5 * level, 0.002, 0.07 + Math.random() * 0.05, 'lowpass', 0, at);
     this.tone(150, 60, 0.3 * level, 0.09, 'sine', at);
+  }
+
+  /** One stone hitting the floor: a tick and a short ring of the panel. */
+  stone(level: number, at = 0): void {
+    this.burst(2400 + Math.random() * 3200, 5, level, 0.0008, 0.018 + Math.random() * 0.02, 'bandpass', 0, at, 'tyre');
+    const ring = 850 + Math.random() * 900;
+    this.tone(ring, ring * 0.96, level * 0.22, 0.05 + Math.random() * 0.05, 'triangle', at, 'tyre');
+  }
+
+  /** Anti-lag: three to five uneven bangs, the first the biggest. */
+  als(level: number): void {
+    this.mark('als', 0);
+    const n = 3 + Math.floor(Math.random() * 3);
+    let at = 0.02;
+    for (let k = 0; k < n; k++) {
+      const l = level * (k === 0 ? 1 : 0.45 + 0.5 * Math.random());
+      this.burst(380 + Math.random() * 380, 0.8, 0.75 * l, 0.0015, 0.09 + Math.random() * 0.06, 'lowpass', 0, at);
+      this.tone(110 + Math.random() * 40, 48, 0.45 * l, 0.12, 'sine', at);
+      at += 0.05 + Math.random() * 0.07;
+    }
+    this.onPop?.(true);
   }
 
   blowOff(level: number): void {
