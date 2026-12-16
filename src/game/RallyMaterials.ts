@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 
-export type RallyTheme = 'dirt' | 'snow';
+export type RallyTheme = 'dirt' | 'snow' | 'alpine';
 
 const texCache = new Map<string, THREE.CanvasTexture>();
 const envCache = new Map<string, THREE.Texture>();
@@ -378,7 +378,7 @@ export function getRoadTextures(theme: RallyTheme): RoadTextureSet {
   const nImg = nCtx.createImageData(W, H);
   const rImg = rCtx.createImageData(W, H);
 
-  const rand = lcg(theme === 'snow' ? 4242 : 1337);
+  const rand = lcg(theme === 'snow' ? 4242 : theme === 'alpine' ? 7777 : 1337);
   // Precompute tileable height field for realistic surface normal & pebbles
   const hField = new Float32Array(W * H);
   for (let y = 0; y < H; y++) {
@@ -393,13 +393,14 @@ export function getRoadTextures(theme: RallyTheme): RoadTextureSet {
       const edge = Math.pow(Math.max(0, Math.abs(u - 0.5) - 0.36) / 0.14, 1.8);
       const grain = (rand() - 0.5) * 0.55;
       const coarse = Math.sin(u * Math.PI * 10 + Math.sin(v * Math.PI * 4) * 0.6) * 0.12 + Math.sin(v * Math.PI * 12) * 0.08;
-      hField[y * W + x] = grain * (theme === 'snow' ? 0.35 : 0.7) + coarse - rut * 0.75 + edge * 0.8;
+      hField[y * W + x] = grain * (theme === 'snow' ? 0.35 : theme === 'alpine' ? 0.42 : 0.7) + coarse - rut * (theme === 'alpine' ? 0.35 : 0.75) + edge * 0.8;
     }
   }
 
   for (let y = 0; y < H; y++) {
     const ym = (y - 1 + H) % H;
     const yp = (y + 1) % H;
+    const v = y / H;
     for (let x = 0; x < W; x++) {
       const xm = (x - 1 + W) % W;
       const xp = (x + 1) % W;
@@ -422,6 +423,30 @@ export function getRoadTextures(theme: RallyTheme): RoadTextureSet {
         g = baseG - rut * 34 + shoulder * 14;
         b = baseB - rut * 10 + shoulder * 6;
         rough = 0.84 - rut * 0.3;
+      } else if (theme === 'alpine') {
+        // Weathered Dolomites pass tarmac: cool charcoal aggregate, darker wheel polish, white edge lines & dashed yellow/white center
+        const peb = (rand() - 0.5) * 14;
+        const baseR = 76 + h * 12 + peb - rut * 10;
+        const baseG = 78 + h * 12 + peb - rut * 10;
+        const baseB = 84 + h * 12 + peb - rut * 9;
+        r = baseR * (1 - shoulder * 0.45) + 122 * shoulder * 0.45;
+        g = baseG * (1 - shoulder * 0.45) + 114 * shoulder * 0.45;
+        b = baseB * (1 - shoulder * 0.45) + 102 * shoulder * 0.45;
+        rough = 0.78 - rut * 0.14 + shoulder * 0.18;
+        // Edge white strips
+        if (Math.abs(Math.abs(u - 0.5) - 0.415) < 0.011) {
+          r = 228;
+          g = 226;
+          b = 220;
+          rough = 0.65;
+        }
+        // Dashed center stripe
+        if (Math.abs(u - 0.5) < 0.012 && (v * 4) % 1 < 0.52) {
+          r = 236;
+          g = 216;
+          b = 148;
+          rough = 0.62;
+        }
       } else {
         // Warm ochre forest dirt road with darker compacted twin ruts & lighter dusty edges
         const peb = rand() > 0.985 ? -28 : 0;
@@ -550,4 +575,32 @@ export function getChaletWindowTex(): { map: THREE.CanvasTexture; emissiveMap: T
   texCache.set(`${key}:map`, map);
   texCache.set(`${key}:em`, emissiveMap);
   return { map, emissiveMap };
+}
+
+/** Crisp mountain-pass signpost texture (used at Sella Ronda real-world pass elevations). */
+export function getPassSignTex(title: string, elevM?: number): THREE.CanvasTexture {
+  const key = `passSign:${title}:${elevM ?? 0}`;
+  const ex = texCache.get(key);
+  if (ex) return ex;
+  const [cv, g] = makeCanvas(512, 160);
+  g.fillStyle = '#182430';
+  g.fillRect(0, 0, 512, 160);
+  g.strokeStyle = '#f4ecd8';
+  g.lineWidth = 8;
+  g.strokeRect(8, 8, 496, 144);
+  g.fillStyle = '#ffc65a';
+  g.fillRect(16, 16, 480, 14);
+  g.fillStyle = '#f4ecd8';
+  g.font = '900 34px "PingFang SC","Microsoft YaHei",sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(title, 256, 74);
+  if (elevM) {
+    g.fillStyle = '#7ff0da';
+    g.font = 'italic 900 28px "DIN Condensed","Arial Narrow",sans-serif';
+    g.fillText(`ALT. ${elevM} m · DOLOMITI`, 256, 122);
+  }
+  const tex = finalizeTex(cv, true);
+  texCache.set(key, tex);
+  return tex;
 }

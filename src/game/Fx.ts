@@ -515,15 +515,17 @@ export class Fx {
         if (rate <= 0) continue;
         const scale = this.quality * (car.isPlayer ? 1 : 0.55);
         this.emitAcc[key] += rate * dt * scale;
-        const isSnowStage = world.trackDef.environment.theme === 'snow' || w.surface === 'snow' || w.surface === 'ice';
-        const tint = isSnowStage ? 0xeaf4ff : w.surface === 'grass' ? 0xc4d79a : 0xffffff;
+        const isSnowStage = w.surface === 'snow' || w.surface === 'ice' || (world.trackDef.environment.theme === 'snow' && !world.trackDef.longRoad);
+        const tint = isSnowStage ? 0xdeeeff : w.surface === 'grass' ? 0xc4d79a : 0xffffff;
         const gy = w.worldPos.y - radius;
         while (this.emitAcc[key] >= 1) {
           this.emitAcc[key] -= 1;
           const dust = cell === SPRITE.dust;
           const big = dust ? (isSnowStage ? 0.92 : 0.75) + Math.min(0.65, car.speedAbs * 0.014) : 0.5;
+          // Snow uses crisp near-white smoke sprites instead of tan mud dust so tint stays icy white
+          const spriteCell = isSnowStage ? (Math.random() < 0.5 ? SPRITE.smokeA : SPRITE.smokeB) : dust ? SPRITE.dust : Math.random() < 0.5 ? SPRITE.smokeA : SPRITE.smokeB;
           this.spawn(
-            dust ? SPRITE.dust : Math.random() < 0.5 ? SPRITE.smokeA : SPRITE.smokeB,
+            spriteCell,
             w.worldPos.x + (Math.random() - 0.5) * 0.3,
             dust ? gy + 0.16 : w.worldPos.y - 0.1,
             w.worldPos.z + (Math.random() - 0.5) * 0.3,
@@ -537,7 +539,7 @@ export class Fx {
             isSnowStage ? 0.25 : 0.3,
             (Math.random() - 0.5) * 2,
           );
-          if (dust && w.surface !== 'grass' && Math.random() < 0.7) {
+          if (dust && !isSnowStage && w.surface !== 'grass' && Math.random() < 0.7) {
             const vn = Math.max(1, car.speedAbs);
             for (let k = 0; k < 2; k++) {
               const side = (Math.random() - 0.5) * 3;

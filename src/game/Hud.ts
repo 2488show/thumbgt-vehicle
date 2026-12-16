@@ -135,6 +135,7 @@ export class Hud {
 
   private readonly posP: HTMLElement;
   private readonly posOf: HTMLElement;
+  private readonly lapLabel: HTMLElement;
   private readonly lapN: HTMLElement;
   private readonly timeNow: HTMLElement;
   private readonly timeBest: HTMLElement;
@@ -170,6 +171,10 @@ export class Hud {
   private gaugeKey = '';
   // Personal best of this car on this course, before and during this race (s; 0 = none yet).
   private pb = 0;
+  private endless = false;
+  private bestKm = 0;
+  private longRoad = false;
+  private shownEndless = '';
   // Drift readout: what is written now (so text is only touched on a change) and the "banked" display.
   private driftShown = '';
   private bankTimer = 0;
@@ -195,6 +200,7 @@ export class Hud {
     this.posP = el('span', 'num p', pos, 'P1');
     this.posOf = el('span', 'num of', pos, '/6');
     const lap = el('div', 'lap', this.root, '<span>圈</span>');
+    this.lapLabel = lap.firstElementChild as HTMLElement;
     this.lapN = el('span', 'num', lap, '1/3');
     const time = el('div', 'panel time', this.root);
     this.timeNow = el('div', 'num now', time, '0:00.00');
@@ -273,8 +279,13 @@ export class Hud {
   }
 
   /** A new race: the personal best of this car on this course (0 = never run), and a clean slate. */
-  begin(pb: number, solo: boolean): void {
+  begin(pb: number, solo: boolean, endless = false, bestKm = 0, longRoad = false): void {
     this.pb = pb > 0 ? pb : 0;
+    this.endless = endless;
+    this.bestKm = bestKm > 0 ? bestKm : 0;
+    this.longRoad = longRoad;
+    this.shownEndless = '';
+    this.lapLabel.textContent = endless ? '里程' : '圈';
     this.last = { pos: -1, of: -1, lap: -1, laps: -1, pb: -2, lastLap: -1 };
     this.lastGear = -1;
     this.bankTimer = 0;
@@ -454,7 +465,7 @@ export class Hud {
     this.driftShown = '';
   }
 
-  update(world: World, car: CarState, dt: number, view: ControlsView, driftScore: number, driftLive: number): void {
+  update(world: World, car: CarState, dt: number, view: ControlsView, driftScore: number, driftLive: number, endlessDistM = 0): void {
     this.frame++;
     if (this.noteTimer > 0 && (this.noteTimer -= dt) <= 0) this.note.classList.remove('on');
     if (this.hintTimer > 0 && (this.hintTimer -= dt) <= 0) this.hint.classList.remove('on');
@@ -469,26 +480,38 @@ export class Hud {
         L.pos = e.position;
         L.of = n;
       }
-      const lap = Math.min(race.totalLaps, Math.max(1, e.lapsCompleted + 1));
-      if (lap !== L.lap || race.totalLaps !== L.laps) {
-        this.lapN.textContent = `${lap}/${race.totalLaps}`;
-        L.lap = lap;
-        L.laps = race.totalLaps;
-      }
-      if (this.frame % 3 === 0) this.timeNow.textContent = fmt(race.phase === 'racing' || race.phase === 'green' || race.phase === 'finished' ? e.currentLapTime : 0);
-      if (e.lastLap !== L.lastLap) {
-        // A lap is done: how it compares with the best before it, then the best moves on.
-        if (e.lastLap > 0) {
-          const d = this.pb > 0 ? e.lastLap - this.pb : 0;
-          this.timeLast.innerHTML = this.pb > 0 ? `<span>上圈</span><span class="num ${d < 0 ? 'dn' : 'up'}">${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}</span>` : `<span>上圈</span><span class="num">${fmt(e.lastLap)}</span>`;
-          this.timeLast.classList.add('on');
-          if (!(this.pb > 0) || e.lastLap < this.pb) this.pb = e.lastLap;
+      if (this.endless) {
+        const kmStr = `${(endlessDistM / 1000).toFixed(1)}km`;
+        const bestStr = (Math.max(this.bestKm, endlessDistM / 1000)).toFixed(1);
+        const keyE = `${kmStr}|${bestStr}`;
+        if (keyE !== this.shownEndless) {
+          this.shownEndless = keyE;
+          this.lapN.textContent = kmStr;
+          this.timeBest.innerHTML = `<span>最远</span><span class="num">${bestStr}km</span>`;
         }
-        L.lastLap = e.lastLap;
-      }
-      if (this.pb !== L.pb) {
-        this.timeBest.innerHTML = `<span>最好</span><span class="num">${this.pb > 0 ? fmt(this.pb) : '首次'}</span>`;
-        L.pb = this.pb;
+        if (this.frame % 3 === 0) this.timeNow.textContent = fmt(race.phase === 'racing' || race.phase === 'green' ? race.time : 0);
+      } else {
+        const lap = Math.min(race.totalLaps, Math.max(1, e.lapsCompleted + 1));
+        if (lap !== L.lap || race.totalLaps !== L.laps) {
+          this.lapN.textContent = `${lap}/${race.totalLaps}`;
+          L.lap = lap;
+          L.laps = race.totalLaps;
+        }
+        if (this.frame % 3 === 0) this.timeNow.textContent = fmt(race.phase === 'racing' || race.phase === 'green' || race.phase === 'finished' ? e.currentLapTime : 0);
+        if (e.lastLap !== L.lastLap) {
+          // A lap is done: how it compares with the best before it, then the best moves on.
+          if (e.lastLap > 0) {
+            const d = this.pb > 0 ? e.lastLap - this.pb : 0;
+            this.timeLast.innerHTML = this.pb > 0 ? `<span>上圈</span><span class="num ${d < 0 ? 'dn' : 'up'}">${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}</span>` : `<span>上圈</span><span class="num">${fmt(e.lastLap)}</span>`;
+            this.timeLast.classList.add('on');
+            if (!(this.pb > 0) || e.lastLap < this.pb) this.pb = e.lastLap;
+          }
+          L.lastLap = e.lastLap;
+        }
+        if (this.pb !== L.pb) {
+          this.timeBest.innerHTML = `<span>最好</span><span class="num">${this.pb > 0 ? fmt(this.pb) : '首次'}</span>`;
+          L.pb = this.pb;
+        }
       }
     }
     // Slipstream.
@@ -886,6 +909,78 @@ export class Hud {
     const g = this.map.getContext('2d');
     if (!g || this.mapPts.length < 4) return;
     const size = this.map.width;
+    if (this.longRoad || world.trackDef.longRoad) {
+      // Heading-up centered GPS radar (±480m window) so upcoming hairpins on 19km stages are crystal clear!
+      const half = size * 0.5;
+      const r = size * 0.44;
+      const radRange = 480;
+      const scale = r / radRange;
+      const track = world.track;
+      const L = track.length;
+      const carS = player.track.s;
+      const q = player.quaternion;
+      const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
+      // Car forward (+Z rotated by yaw) -> screen UP (-Y), car RIGHT (-left) -> screen RIGHT (+X)
+      const fwdX = Math.sin(yaw);
+      const fwdZ = Math.cos(yaw);
+      const rgtX = -fwdZ;
+      const rgtZ = fwdX;
+      const toRadar = (wx: number, wz: number): [number, number] => {
+        const dx = wx - player.position.x;
+        const dz = wz - player.position.z;
+        return [half + (dx * rgtX + dz * rgtZ) * scale, half - (dx * fwdX + dz * fwdZ) * scale];
+      };
+      g.clearRect(0, 0, size, size);
+      g.save();
+      g.beginPath();
+      g.arc(half, half, r, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(20,16,30,.58)';
+      g.fill();
+      g.lineWidth = size * 0.032;
+      g.strokeStyle = '#1a1420';
+      g.stroke();
+      g.clip();
+      const stepM = 18;
+      // Background road ribbon (-220m .. +620m along route)
+      const drawArc = (sFrom: number, sTo: number, col: string, lw: number): void => {
+        g.beginPath();
+        for (let d = sFrom; d <= sTo; d += stepM) {
+          const p = track.sample(((carS + d) % L + L) % L).position;
+          const [rx, ry] = toRadar(p.x, p.z);
+          if (d === sFrom) g.moveTo(rx, ry);
+          else g.lineTo(rx, ry);
+        }
+        g.lineCap = 'round';
+        g.lineJoin = 'round';
+        g.strokeStyle = col;
+        g.lineWidth = lw;
+        g.stroke();
+      };
+      drawArc(-220, 620, '#1a1420', size * 0.095);
+      drawArc(-220, 620, '#f4ecd8', size * 0.052);
+      drawArc(0, 420, '#2bd3b3', size * 0.048);
+      for (const c of world.cars) {
+        if (c.id === player.id) continue;
+        const [rx, ry] = toRadar(c.position.x, c.position.z);
+        g.beginPath();
+        g.arc(rx, ry, size * 0.035, 0, Math.PI * 2);
+        g.fillStyle = world.teamById[c.teamId]?.primaryColor ?? '#888';
+        g.fill();
+      }
+      // Center player triangle pointing up
+      g.beginPath();
+      g.moveTo(half, half - size * 0.075);
+      g.lineTo(half - size * 0.055, half + size * 0.055);
+      g.lineTo(half + size * 0.055, half + size * 0.055);
+      g.closePath();
+      g.fillStyle = '#ffc65a';
+      g.fill();
+      g.lineWidth = size * 0.02;
+      g.strokeStyle = '#1a1420';
+      g.stroke();
+      g.restore();
+      return;
+    }
     if (!this.mapBase) {
       let x0 = 1e9;
       let x1 = -1e9;

@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { GRID_SIZE, TRACK } from '../constants';
 import { angleDelta, clamp, lerp, loopDelta, smoothstep, wrap } from '../math';
-import type { DrsZoneDef, LooseZone, ReliefFeature, SurfaceType, TrackControlPoint, TrackDefinition, TrackTheme } from '../types';
+import type { DrsZoneDef, HighwayBiome, LooseZone, ReliefFeature, SurfaceType, TrackControlPoint, TrackDefinition, TrackTheme } from '../types';
 
 /**
  * [戊] Surface type returned on loose (gravel) road. Physics has no 'dirt' type yet (its friction table lives in
@@ -156,6 +156,7 @@ export class TrackSpline {
   /** [戊] Bumps across the width and loose stretches, resolved to s. */
   private lateralRelief: Relief[] = [];
   private loose: Loose[] = [];
+  private surfaceZones: { s0: number; len: number; surface: SurfaceType }[] = [];
   /** True if any feature varies across the width (heightAt then depends on lateral). */
   readonly hasLateralRelief: boolean;
   /** [戊] Washboard stretches (for the scenery to draw their ripples). */
@@ -208,6 +209,7 @@ export class TrackSpline {
       else along.push(r);
     }
     for (const z of def.looseZones ?? []) this.loose.push({ s0: resolveS(z.cp, z.at), len: z.len, side: z.side });
+    for (const sz of def.surfaceZones ?? []) this.surfaceZones.push({ s0: resolveS(sz.cp, sz.at), len: sz.len, surface: sz.surface });
     this.hasLateralRelief = this.lateralRelief.length > 0;
     this.washboards = along.filter((r) => r.kind === 'washboard').map((r) => ({ s0: r.s0, len: r.len, wavelength: r.side || 2 }));
     if (along.length) {
@@ -695,7 +697,15 @@ export class TrackSpline {
       if (kerb && a <= hw + TRACK.kerbWidth) return 'kerb';
       return 'wall';
     }
-    if (a <= hw) return this.loose.length && this.looseAt(s, lateral) ? LOOSE_ROAD_SURFACE : 'asphalt';
+    if (a <= hw) {
+      if (this.surfaceZones.length) {
+        const sw = this.wrapS(s);
+        for (const sz of this.surfaceZones) {
+          if (wrap(sw - sz.s0, this.length) < sz.len) return sz.surface;
+        }
+      }
+      return this.loose.length && this.looseAt(s, lateral) ? LOOSE_ROAD_SURFACE : 'asphalt';
+    }
     const kerb = lateral > 0 ? sm.kerbL : sm.kerbR;
     if (kerb && a <= hw + TRACK.kerbWidth) return 'kerb';
     const barrier = lateral > 0 ? sm.barrierL : sm.barrierR;
@@ -814,6 +824,22 @@ export class TrackSpline {
   /** Left unit vector at s (XZ). */
   leftAt(s: number, out = _v2): THREE.Vector3 {
     return out.copy(this.sample(s, _scratchSample).left);
+  }
+
+  /** Biome at arc length s for multi-biome highway stages, or null on single-theme courses. */
+  biomeAt(s: number): HighwayBiome | null {
+    return this.def.controlPoints[this.sampleAt(s).cpIndex]?.biome ?? null;
+  }
+
+  /** Resolved highway landmarks / mountain passes with exact arc distance `s`. */
+  landmarksWithS(): { name: string; elevM?: number; biome?: HighwayBiome; s: number }[] {
+    const n = this.cpS.length;
+    return (this.def.landmarks ?? []).map((lm) => ({
+      name: lm.name,
+      elevM: lm.elevM,
+      biome: lm.biome,
+      s: this.cpS[clamp(lm.cp, 0, n - 1)],
+    }));
   }
 }
 

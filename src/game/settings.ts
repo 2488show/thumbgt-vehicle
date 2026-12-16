@@ -9,6 +9,7 @@ import { ARC, PILOT } from '../physics/CarSim';
 import { FEEL_PRESETS, type FeelPreset } from '../physics/feelPresets';
 
 export interface Settings {
+  mode: 'race' | 'endless';
   carId: string;
   trackId: string;
   laps: number;
@@ -37,11 +38,14 @@ export interface Settings {
   thumbGuide: boolean;
   /** Best drift total per course:car. */
   driftBest: Record<string, number>;
+  /** Best endless distance (km) and drift score per course:car. */
+  endlessBestKm: Record<string, number>;
+  endlessBestDrift: Record<string, number>;
 }
 
 const KEY = 'thumb-gt.v6';
 
-export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {} });
+export const defaultSettings = (): Settings => ({ mode: 'race', carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, endlessBestKm: {}, endlessBestDrift: {} });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();

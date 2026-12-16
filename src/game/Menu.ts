@@ -119,6 +119,7 @@ export interface MenuCallbacks {
   onResume(): void;
   onRestart(): void;
   onQuit(): void;
+  onEndEndless(): void;
   onTune(id: string, value: number): void;
   onUi(): void;
 }
@@ -144,6 +145,8 @@ export class Menu {
   private readonly toastEl: HTMLDivElement;
   private readonly busyEl: HTMLDivElement;
   private toastTimer = 0;
+  private lapsLabel!: HTMLElement;
+  private lapsOpt!: HTMLElement;
 
   /** Tell the player when the browser has not let the sound start. */
   setSoundState(state: string, muted: boolean): void {
@@ -206,7 +209,27 @@ export class Menu {
         this.optButtons.push({ key, value, b });
       }
     };
-    // Six courses do not fit on one line at 390 px: two rows of three (B1).
+    // Mode toggle: Lap Race vs Endless Real-World Highway
+    el('span', '', opts, '模式');
+    const modeOpt = el('div', 'opt', opts);
+    for (const [text, m] of [
+      ['绕圈赛', 'race'],
+      ['无限公路', 'endless'],
+    ] as const) {
+      const b = el('button', '', modeOpt, text);
+      b.addEventListener('click', () => {
+        const switchingToEndless = m === 'endless' && this.s.mode !== 'endless';
+        this.s.mode = m;
+        if (switchingToEndless) {
+          this.s.trackId = 'sella-ronda';
+        }
+        cb.onUi();
+        cb.onChange();
+        this.refresh();
+      });
+      this.optButtons.push({ key: 'mode', value: m, b });
+    }
+    // Nine courses fit cleanly into a 3x3 grid.
     option(
       '赛道',
       'trackId',
@@ -226,6 +249,8 @@ export class Menu {
       ],
       pair,
     );
+    this.lapsLabel = pair.children[0] as HTMLElement;
+    this.lapsOpt = pair.children[1] as HTMLElement;
     option(
       '对手',
       'rivals',
@@ -300,9 +325,17 @@ export class Menu {
     stat('推重', pw.kw / mass / best, `${(mass / (pw.kw * 1.36)).toFixed(1)}`);
     stat('抓地', (spec.tyre.mu - 0.95) / 0.26, `μ ${spec.tyre.mu.toFixed(2)}`);
     for (const o of this.optButtons) o.b.classList.toggle('sel', (this.s as unknown as Record<string, unknown>)[o.key] === o.value);
+    const endless = this.s.mode === 'endless';
+    this.lapsLabel.style.display = endless ? 'none' : '';
+    this.lapsOpt.style.display = endless ? 'none' : '';
     const course = COURSES.find((c) => c.id === this.s.trackId) ?? COURSES[0];
-    const pb = this.s.best[`${course.id}:${spec.id}`];
-    this.pbLine.innerHTML = pb > 0 ? `<span>最好单圈 · ${spec.name} @ ${course.name}</span><span class="num">${formatTime(pb)}</span>` : `<span>${spec.name} 还没在${course.name}跑过</span><span class="num">-:--.--</span>`;
+    if (endless) {
+      const kmBest = this.s.endlessBestKm?.[`${course.id}:${spec.id}`] ?? 0;
+      this.pbLine.innerHTML = kmBest > 0 ? `<span>最远里程 · ${spec.name} @ ${course.name}</span><span class="num">${kmBest.toFixed(1)} km</span>` : `<span>无限模式 · ${spec.name} @ ${course.name}</span><span class="num">0.0 km</span>`;
+    } else {
+      const pb = this.s.best[`${course.id}:${spec.id}`];
+      this.pbLine.innerHTML = pb > 0 ? `<span>最好单圈 · ${spec.name} @ ${course.name}</span><span class="num">${formatTime(pb)}</span>` : `<span>${spec.name} 还没在${course.name}跑过</span><span class="num">-:--.--</span>`;
+    }
     this.refreshHow();
   }
 
@@ -386,21 +419,46 @@ export class Menu {
     }
   }
 
-  showPause(): void {
+  showPause(endless = false): void {
     this.garage.style.display = 'none';
     const d = this.dialog();
-    el('h2', '', d, '暂停');
+    el('h2', '', d, endless ? '暂停 · 无限公路' : '暂停');
     this.audioLines(d);
     const o = el('div', 'opts', d);
     this.feelRow(o);
-    this.buttons(d, [
-      ['继续', () => this.cb.onResume(), true],
-      ['重新开始', () => this.cb.onRestart()],
-      ['回车库', () => this.cb.onQuit()],
-      ['设置', () => this.showSettings(true)],
-    ]);
+    const btns: [string, () => void, boolean?][] = [['继续', () => this.cb.onResume(), true]];
+    if (endless) btns.push(['结束并结算', () => this.cb.onEndEndless()]);
+    btns.push(['重新开始', () => this.cb.onRestart()], ['回车库', () => this.cb.onQuit()], ['设置', () => this.showSettings(true)]);
+    this.buttons(d, btns);
     const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
     if (!touch) el('div', 'small', d, '键盘：← → 或 A D 甩尾 · R 复位到路上 · C 拉远镜头 · Esc 暂停');
+  }
+
+  showEndlessResults(
+    distKm: number,
+    bestKmBefore: number,
+    elapsedSec: number,
+    avgSpeedKmh: number,
+    laps: number,
+    drift: number,
+    driftBest: number,
+    passesCrossed: number,
+  ): void {
+    this.garage.style.display = 'none';
+    const d = this.dialog();
+    const newRec = distKm > 0.05 && distKm > bestKmBefore;
+    el('h2', '', d, `<span>无限里程</span><em style="font-size:38px">${distKm.toFixed(2)} km</em>`);
+    el('div', 'line', d, `<span>行驶时间${newRec && bestKmBefore > 0 ? ' <b style="color:var(--hot)">最远新纪录!</b>' : ''}</span><span class="num">${formatTime(elapsedSec)}</span>`);
+    el('div', 'line', d, `<span>平均时速</span><span class="num">${Math.round(avgSpeedKmh)} km/h</span>`);
+    el('div', 'line', d, `<span>经过垭口 / 完成环线</span><span class="num">${passesCrossed} 座 / ${laps} 圈</span>`);
+    if (bestKmBefore > 0) {
+      el('div', 'line', d, `<span>此前最远记录</span><span class="num">${bestKmBefore.toFixed(2)} km</span>`);
+    }
+    el('div', 'line', d, `<span>漂移总分${driftBest > 0 && drift > driftBest ? ' <b style="color:var(--hot)">新高!</b>' : ''}</span><span class="num">${Math.round(drift)}${driftBest > 0 ? ` <small style="opacity:.6">/ 最高 ${Math.round(Math.max(drift, driftBest))}</small>` : ''}</span>`);
+    this.buttons(d, [
+      ['再跑一程', () => this.cb.onRestart(), true],
+      ['回车库', () => this.cb.onQuit()],
+    ]);
   }
 
   /**

@@ -4,8 +4,9 @@
  * this file only dresses it as a TrackDefinition.
  */
 import { buildCourse, type CourseSeg } from './course';
+import { SELLA_RONDA_DATA } from './sellaronda';
 import { TRACK_DATA, type TrackData } from './trackdata';
-import type { LooseZone, ReliefFeature, TrackControlPoint, TrackDefinition } from './types';
+import type { HighwayBiome, LooseZone, ReliefFeature, SurfaceType, TrackControlPoint, TrackDefinition } from './types';
 
 /** `narrow`: a mountain-road dressing of the same line: this wide, rails close in, trees right behind them. */
 const make = (d: TrackData, narrow = 0): TrackDefinition => {
@@ -196,5 +197,105 @@ const alpineSnow = (): TrackDefinition => {
   };
 };
 
+const BIOME_LIST: HighwayBiome[] = ['forest', 'cliff', 'meadow', 'snow'];
+const BIOME_SURFACE: Record<HighwayBiome, SurfaceType> = {
+  forest: 'dirt',
+  cliff: 'asphalt',
+  meadow: 'dirt',
+  snow: 'snow',
+};
+
+const sellaRonda = (): TrackDefinition => {
+  const width = 10.0;
+  const pts = SELLA_RONDA_DATA.points;
+  const n = pts.length;
+  const controlPoints: TrackControlPoint[] = pts.map(([x, y, z, sideL, sideR, biome]) => ({
+    x,
+    y,
+    z,
+    width,
+    barrierL: width / 2 + 1.5,
+    barrierR: width / 2 + 1.5,
+    kerbL: false,
+    kerbR: false,
+    runoffL: biome === 'snow' ? 'snow' : 'grass',
+    runoffR: biome === 'snow' ? 'snow' : 'grass',
+    sideL: sideL as TrackControlPoint['sideL'],
+    sideR: sideR as TrackControlPoint['sideR'],
+    biome,
+  }));
+
+  // Compute cumulative approximate CP arc lengths so contiguous biome surfaceZones align cleanly
+  const cum = new Float64Array(n + 1);
+  for (let i = 0; i < n; i++) {
+    const a = pts[i];
+    const b = pts[(i + 1) % n];
+    cum[i + 1] = cum[i] + Math.hypot(b[0] - a[0], b[1] - a[1], b[2] - a[2]);
+  }
+  const surfaceZones: { cp: number; at: number; len: number; surface: SurfaceType }[] = [];
+  let runStart = 0;
+  for (let i = 1; i <= n; i++) {
+    const prevB = pts[runStart][5];
+    const curB = i < n ? pts[i][5] : '__end__';
+    if (curB !== prevB) {
+      surfaceZones.push({
+        cp: runStart,
+        at: 0,
+        len: Math.max(20, cum[i] - cum[runStart] + 8),
+        surface: BIOME_SURFACE[prevB],
+      });
+      runStart = i;
+    }
+  }
+
+  const landmarks = SELLA_RONDA_DATA.landmarks.map((lm) => ({
+    cp: lm.cp,
+    name: lm.name,
+    elevM: lm.elevM,
+    biome: BIOME_LIST[lm.biome] ?? 'forest',
+  }));
+
+  // Gentle rally suspension features at pass crests, valley washboard, and sweeping hairpins
+  const relief: ReliefFeature[] = [
+    { cp: landmarks[1]?.cp ?? 64, kind: 'hump', at: -25, len: 55, amp: 0.24 },
+    { cp: landmarks[3]?.cp ?? 209, kind: 'washboard', at: -90, len: 110, amp: 0.032, side: 2.2 },
+    { cp: landmarks[5]?.cp ?? 300, kind: 'hump', at: -20, len: 55, amp: 0.28 },
+    { cp: landmarks[6]?.cp ?? 469, kind: 'hump', at: -20, len: 50, amp: 0.25 },
+  ];
+
+  const lenKm = (SELLA_RONDA_DATA.length / 1000).toFixed(1);
+  return {
+    id: 'sella-ronda',
+    name: '塞拉隆达',
+    grandPrixName: '多洛米蒂·塞拉隆达环线',
+    country: 'IT',
+    location: '意大利 · 多洛米蒂四垭口',
+    controlPoints,
+    defaultWidth: width,
+    sectorEndCps: SELLA_RONDA_DATA.sectors,
+    pitLane: { entryCp: n - 2, exitCp: 1, side: 1 },
+    drsZones: [],
+    corners: SELLA_RONDA_DATA.corners.map((cp, i) => ({ cp, name: `${i + 1} 号弯` })),
+    poleSide: 1,
+    defaultLaps: 1,
+    referenceLapTime: Math.round(SELLA_RONDA_DATA.length / 26),
+    environment: {
+      theme: 'touge',
+      timeOfDay: 16.8,
+      weather: 'dry',
+      vibe: 'real-world Dolomites 4-pass alpine highway loop: pine forest, limestone cliffs, sunlit chalet meadows, high snowline passes',
+    },
+    description: `实景多洛米蒂四垭口超长环线（${lenKm} 公里，海拔 ${SELLA_RONDA_DATA.minElevM}–${SELLA_RONDA_DATA.maxElevM}m）：林间砂石→白垩悬崖柏油→高山木屋草甸→雪线垭口无缝循环。`,
+    noPit: true,
+    flat: false,
+    longRoad: true,
+    landmarks,
+    surfaceZones,
+    relief,
+    credit: `真实路网取自 OpenStreetMap（SS242/SS243/SS244/SR48 塞拉隆达环线 ${SELLA_RONDA_DATA.realLengthKm} km），高程取自 Copernicus/SRTM DEM`,
+    sampleSpacing: 1.5,
+  };
+};
+
 const brands = TRACK_DATA.find((d) => d.id === 'brands');
-export const COURSES: TrackDefinition[] = [rallyTest(), alpineSnow(), ...(brands ? [make(brands, 10)] : []), ...TRACK_DATA.map((d) => make(d))];
+export const COURSES: TrackDefinition[] = [rallyTest(), alpineSnow(), sellaRonda(), ...(brands ? [make(brands, 10)] : []), ...TRACK_DATA.map((d) => make(d))];

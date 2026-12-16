@@ -45,6 +45,7 @@ export class RaceDirector implements IRaceDirector {
   private readonly unsubs: (() => void)[] = [];
   private stepCount = 0;
   private isRace = false;
+  private isEndless = false;
   private isTimeTrial = false;
   /** Street rules: no DRS, pit lane, flags, safety car, track-limit or contact penalties, radio. Just the race. */
   private street = false;
@@ -78,7 +79,8 @@ export class RaceDirector implements IRaceDirector {
     this.cars = cars;
     this.track = world.track;
     this.playerCarId = world.playerCarId;
-    this.isRace = cfg.sessionType === 'race';
+    this.isEndless = cfg.mode === 'endless';
+    this.isRace = cfg.sessionType === 'race' || this.isEndless;
     this.isTimeTrial = cfg.mode === 'time-trial';
     this.street = cfg.rules === 'street';
     this.rng = new Rng((hashString(cfg.circuitId + ':' + cfg.playerDriverId) ^ (Date.now() & 0x7fffffff)) >>> 0);
@@ -159,7 +161,7 @@ export class RaceDirector implements IRaceDirector {
       time: 0,
       timeRemaining,
       lightsOn: 0,
-      totalLaps: this.isRace ? Math.max(1, cfg.laps) : 0,
+      totalLaps: this.isEndless ? 0 : this.isRace ? Math.max(1, cfg.laps) : 0,
       leaderLap: this.isRace ? 1 : 0,
       entries,
       entryByCar,
@@ -450,7 +452,7 @@ export class RaceDirector implements IRaceDirector {
     const off4 = car.track.wheelsOff >= TIMING.trackLimitsWheelsOff && !car.track.inPitLane;
     if (off4 && !rec.wasOff4) this.onTrackLimits(rec, car, car.track.surface, now);
     rec.wasOff4 = off4;
-    e.lap = this.isRace ? Math.min(race.totalLaps, Math.max(1, lap)) : Math.max(0, lap);
+    e.lap = this.isEndless ? Math.max(1, lap) : this.isRace ? Math.min(race.totalLaps, Math.max(1, lap)) : Math.max(0, lap);
   }
 
   private onLineCrossing(rec: CarRecord, car: CarState, now: number): void {
@@ -556,6 +558,7 @@ export class RaceDirector implements IRaceDirector {
   private afterLap(rec: CarRecord, car: CarState, now: number): void {
     const race = this.state!;
     const e = rec.entry;
+    if (this.isEndless) return;
     if (this.isRace) {
       const running = race.phase === 'racing' || race.phase === 'vsc' || race.phase === 'safety-car';
       if (running && e.lapsCompleted >= race.totalLaps) {

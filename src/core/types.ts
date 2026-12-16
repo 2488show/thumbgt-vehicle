@@ -54,6 +54,7 @@ export interface DriverDef {
 }
 
 export type SurfaceType = 'asphalt' | 'kerb' | 'grass' | 'gravel' | 'runoff' | 'pit' | 'wall' | 'dirt' | 'mud' | 'snow' | 'ice';
+export type HighwayBiome = 'forest' | 'cliff' | 'meadow' | 'snow';
 export type TrackTheme = 'permanent' | 'street' | 'desert' | 'forest' | 'coastal' | 'touge' | 'snow';
 export type WeatherPreset = 'dry' | 'light-rain' | 'heavy-rain' | 'dynamic';
 
@@ -76,6 +77,8 @@ export interface TrackControlPoint {
   /** What stands beyond the verge on each side for the segment starting here (scenery only; physics ignores it). */
   sideL?: 'cliff' | 'rail' | 'trees' | 'open' | 'wall' | 'field';
   sideR?: 'cliff' | 'rail' | 'trees' | 'open' | 'wall' | 'field';
+  /** Scenic/road biome for multi-biome long highway stages. */
+  biome?: HighwayBiome;
 }
 
 export interface TrackCorner {
@@ -140,6 +143,10 @@ export interface TrackDefinition {
   relief?: ReliefFeature[];
   /** [戊] Stretches of loose road (gravel), whole width or one side only. */
   looseZones?: LooseZone[];
+  /** Multi-biome long highway flags: chunked streaming renderer & local GPS radar. */
+  longRoad?: boolean;
+  landmarks?: { cp: number; name: string; elevM?: number; biome?: HighwayBiome }[];
+  surfaceZones?: { cp: number; at: number; len: number; surface: SurfaceType }[];
 }
 
 /** [戊] A feature in the road surface, placed at control point `cp` plus `at` metres, `len` metres long. */
@@ -166,7 +173,7 @@ export interface LooseZone {
  * Session configuration & results
  * ──────────────────────────────────────────────────────────────────────────────────────────── */
 
-export type GameMode = 'quick-race' | 'grand-prix' | 'time-trial';
+export type GameMode = 'quick-race' | 'grand-prix' | 'time-trial' | 'endless';
 export type SessionType = 'practice' | 'qualifying' | 'race';
 export type GridOrderRule = 'performance' | 'random' | 'reverse' | 'qualifying';
 /** 'front': only ease off for spinning FRONT driven wheels (keeps the steering alive, leaves rear wheelspin to the driver). */
