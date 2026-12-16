@@ -1,6 +1,7 @@
 /**
- * The comic look: flat colour in three hard steps of light, and ink outlines drawn as an inverted hull (the mesh's
- * back faces, pushed out along smoothed normals and painted black).
+ * 原来的漫画风：三阶硬光 + 反壳描边。[光] 第 4 轮画面升级改成「低多边形造型 + 真实光照」：
+ * - 描边总开关 INK_OUTLINES 关掉：`inked` 只返回实体，`outlineMat` 返回不可见的材质（不产生绘制次数）；
+ * - `toonMat` 保留函数名，但返回 MeshStandardMaterial（粗糙度 0.9），其他文件不用改。
  */
 import * as THREE from 'three';
 import { mergeVertices } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
@@ -53,7 +54,12 @@ export const toonGradient = (): THREE.DataTexture => {
   return tex;
 };
 
-export const toonMat = (opts: THREE.MeshToonMaterialParameters = {}): THREE.MeshToonMaterial => new THREE.MeshToonMaterial({ gradientMap: toonGradient(), ...opts });
+/** [光] 描边总开关：参考视频没有描边，全部关掉。 */
+export const INK_OUTLINES = false;
+
+/** [光] 名字沿用，返回标准材质（粗糙、无金属），在新光照下和其他材质一致。 */
+export const toonMat = (opts: THREE.MeshStandardMaterialParameters = {}): THREE.MeshStandardMaterial =>
+  new THREE.MeshStandardMaterial({ roughness: 0.9, metalness: 0, ...opts });
 
 /** sRGB hex → linear rgb triple, for vertex colours. */
 const _c = new THREE.Color();
@@ -103,6 +109,8 @@ export const outlineMat = (thickness = 0.004): THREE.ShaderMaterial => {
       side: THREE.BackSide,
       fog: true,
     });
+    // [光] 描边关掉时材质不可见：three 会跳过它，不占绘制次数。
+    m.visible = INK_OUTLINES;
     outlineMats.set(key, m);
   }
   return m;
@@ -122,7 +130,7 @@ export const outlineGeometry = (src: THREE.BufferGeometry): THREE.BufferGeometry
 export const inked = (geometry: THREE.BufferGeometry, material: THREE.Material, thickness = 0.004): THREE.Group => {
   const group = new THREE.Group();
   group.add(new THREE.Mesh(geometry, material));
-  group.add(new THREE.Mesh(outlineGeometry(geometry), outlineMat(thickness)));
+  if (INK_OUTLINES) group.add(new THREE.Mesh(outlineGeometry(geometry), outlineMat(thickness)));
   return group;
 };
 

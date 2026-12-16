@@ -9,6 +9,7 @@ import type { TrackSpline, TrackSample } from '../core/track/TrackSpline';
 import type { HighwayBiome, TrackDefinition } from '../core/types';
 import { getChaletWindowTex, getPassSignTex, getRallyTapeTex, getRoadTextures } from './RallyMaterials';
 import { INK, PAL, Soup, lin, noise2, rng } from './toon';
+import { setLookBiome, type LookId } from './vis/look'; // [光]
 import { buildStageFeatures, stageFeatureSignature, tickStageFeatures, type StageFeatures } from './TrackScene';
 
 const STEP = 2.5;
@@ -36,58 +37,23 @@ export interface HighwayScene {
   dispose(): void;
 }
 
+/**
+ * [光] 各生态区的大气。光、天空、雾、调色的真正数值在 src/game/vis/look/presets.ts（LOOKS 表），
+ * 这里只记每个生态区用哪一套（look），以及旧天空球的颜色（旧天空球已经被 Look 的天空代替、隐藏，颜色只为不报错保留）。
+ */
 interface BiomeAtmos {
+  look: LookId;
   skyTop: THREE.Color;
   skyMid: THREE.Color;
   skyHorizon: THREE.Color;
   halo: THREE.Color;
-  fog: THREE.Color;
-  hemiSky: THREE.Color;
-  hemiGnd: THREE.Color;
-  hemiInt: number;
 }
 
 const ATMOS: Record<HighwayBiome, BiomeAtmos> = {
-  forest: {
-    skyTop: new THREE.Color(0x4a76a3),
-    skyMid: new THREE.Color(0x8bb0cc),
-    skyHorizon: new THREE.Color(0xe6d2b0),
-    halo: new THREE.Color(0xffd28e),
-    fog: new THREE.Color(0xdccbb0),
-    hemiSky: new THREE.Color(0xdce8f7),
-    hemiGnd: new THREE.Color(0x5b4f3b),
-    hemiInt: 1.08,
-  },
-  cliff: {
-    skyTop: new THREE.Color(0x3a679e),
-    skyMid: new THREE.Color(0x7ca6cf),
-    skyHorizon: new THREE.Color(0xd7e1ea),
-    halo: new THREE.Color(0xffe1b5),
-    fog: new THREE.Color(0xcfd9e2),
-    hemiSky: new THREE.Color(0xd9e9fa),
-    hemiGnd: new THREE.Color(0x69645c),
-    hemiInt: 1.15,
-  },
-  meadow: {
-    skyTop: new THREE.Color(0x4679ae),
-    skyMid: new THREE.Color(0x90badb),
-    skyHorizon: new THREE.Color(0xebd8b8),
-    halo: new THREE.Color(0xffd896),
-    fog: new THREE.Color(0xe0d1b8),
-    hemiSky: new THREE.Color(0xe6f0fa),
-    hemiGnd: new THREE.Color(0x5c6639),
-    hemiInt: 1.16,
-  },
-  snow: {
-    skyTop: new THREE.Color(0x4b74a2),
-    skyMid: new THREE.Color(0x8db2d6),
-    skyHorizon: new THREE.Color(0xd8e2ed),
-    halo: new THREE.Color(0xffdfb0),
-    fog: new THREE.Color(0xcbd9eb),
-    hemiSky: new THREE.Color(0xd2e4fa),
-    hemiGnd: new THREE.Color(0x6f84a6),
-    hemiInt: 1.25,
-  },
+  forest: { look: 'forest', skyTop: new THREE.Color(0x4f84c0), skyMid: new THREE.Color(0x93b8da), skyHorizon: new THREE.Color(0xdfe4e6), halo: new THREE.Color(0xffc982) },
+  cliff: { look: 'cliff', skyTop: new THREE.Color(0x3f76b6), skyMid: new THREE.Color(0x8ab3da), skyHorizon: new THREE.Color(0xdce6ee), halo: new THREE.Color(0xffc982) },
+  meadow: { look: 'meadow', skyTop: new THREE.Color(0x4a84c4), skyMid: new THREE.Color(0x9cc2e2), skyHorizon: new THREE.Color(0xdfe4e6), halo: new THREE.Color(0xffc982) },
+  snow: { look: 'alpine', skyTop: new THREE.Color(0x4d7db6), skyMid: new THREE.Color(0x9ec0e0), skyHorizon: new THREE.Color(0xe4ebf2), halo: new THREE.Color(0xffd4a0) },
 };
 
 const BIOME_ID: Record<HighwayBiome, number> = { forest: 0, cliff: 1, meadow: 2, snow: 3 };
@@ -896,10 +862,6 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
   ridge(1220, 70, 190, 0x738189, 9.4);
   group.add(horizonGroup);
 
-  const curFog = ATMOS.forest.fog.clone();
-  const curHemiSky = ATMOS.forest.hemiSky.clone();
-  const curHemiGnd = ATMOS.forest.hemiGnd.clone();
-  let curHemiInt = ATMOS.forest.hemiInt;
   let lastChunkPassS = -99999;
   let featSig = stageFeatureSignature(track);
   let featT = performance.now();
@@ -939,28 +901,9 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
       }
     }
 
-    // Smoothly blend sky & fog palette toward current road biome
+    // [光] 换生态区：Look 在几秒内把光、天空、雾、调色平滑过渡过去（雾、天光、清屏色都由 Look 写，这里不再直接改）。
     const b: HighwayBiome = track.biomeAt(carS) ?? 'forest';
-    const tgt = ATMOS[b];
-    const k = 0.04;
-    skyUniforms.top.value.lerp(tgt.skyTop, k);
-    skyUniforms.mid.value.lerp(tgt.skyMid, k);
-    skyUniforms.horizon.value.lerp(tgt.skyHorizon, k);
-    skyUniforms.halo.value.lerp(tgt.halo, k);
-    curFog.lerp(tgt.fog, k);
-    curHemiSky.lerp(tgt.hemiSky, k);
-    curHemiGnd.lerp(tgt.hemiGnd, k);
-    curHemiInt += (tgt.hemiInt - curHemiInt) * k;
-
-    if (scene && scene.fog instanceof THREE.Fog) {
-      scene.fog.color.copy(curFog);
-    }
-    if (renderer) renderer.setClearColor(curFog);
-    if (hemi) {
-      hemi.color.copy(curHemiSky);
-      hemi.groundColor.copy(curHemiGnd);
-      hemi.intensity = curHemiInt;
-    }
+    setLookBiome(ATMOS[b].look);
   };
 
   // Seed initial chunk visibility around start line so garage render shows full world at frame 0
