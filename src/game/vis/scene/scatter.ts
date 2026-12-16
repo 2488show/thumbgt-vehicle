@@ -64,6 +64,8 @@ export class Scatter {
   constructor(
     private readonly kinds: ScatterKind[],
     private readonly cellSize = 128,
+    /** 超过这个距离什么都不画（长路分块用）。 */
+    private readonly maxRange = Infinity,
   ) {
     this.data = kinds.map(() => []);
     this.hasColor = kinds.map(() => false);
@@ -171,6 +173,8 @@ export class Scatter {
       }
       this.cells.push(cell);
     }
+    // 调试：每种的数量和单个三角形数（window.__game.trackScene.group 里能查到）
+    this.group.userData.stats = this.kinds.map((kd, k) => ({ n: this.count(k), tri: kd.near.geo.getAttribute('position').count / 3 }));
     return this.group;
   }
 
@@ -189,7 +193,7 @@ export class Scatter {
         const nearOn = d < kind.near.range * k;
         if (m.near) m.near.visible = nearOn;
       }
-      for (const f of c.fars) f.mesh.visible = d >= f.nearRange * k && d < f.range;
+      for (const f of c.fars) f.mesh.visible = d >= f.nearRange * k && d < Math.min(f.range, this.maxRange);
     }
   }
 

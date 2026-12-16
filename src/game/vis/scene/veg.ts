@@ -98,7 +98,7 @@ export const pineGeometry = (o: PineOpts): THREE.BufferGeometry => {
         // 下底面：从树干上一点到边缘，暗色
         const hub = V(0, yb + tierH * 0.28, 0);
         const dn = V(0, -1, 0);
-        b.tri(hub, p, q, dn, V(p.x, -0.6, p.z), V(q.x, -0.6, q.z), gray(0.28), gray(0.42 * lv), gray(0.42 * lv), 1, wA * 0.6, wp, wq);
+        b.tri(hub, p, q, dn, V(p.x, -0.3, p.z), V(q.x, -0.3, q.z), gray(0.42), gray(0.6 * lv), gray(0.6 * lv), 1, wA * 0.6, wp, wq);
       }
     }
     if (o.snow) {
@@ -141,9 +141,9 @@ export const broadleafGeometry = (seed: number, height: number, far = false, sno
     b.flatTri(p0, q1, p1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
     b.flatTri(p0, q0, q1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
   }
-  const ico = new THREE.IcosahedronGeometry(1, far ? 0 : 1);
+  const ico = new THREE.IcosahedronGeometry(1, 0);
   const pa = ico.getAttribute('position');
-  const blobs = far ? 2 : 5;
+  const blobs = far ? 2 : 7;
   const crownY = height * 0.62;
   const crownR = height * 0.27;
   for (let k = 0; k < blobs; k++) {
@@ -169,7 +169,9 @@ export const broadleafGeometry = (seed: number, height: number, far = false, sno
       const B = verts[ib];
       const C = verts[ic];
       const shade = (p: THREE.Vector3): RGB => gray(0.62 + 0.42 * Math.min(1, Math.max(0, (p.y - (crownY - crownR)) / (crownR * 2))));
-      const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x - c.x, (p.y - c.y) * 0.8 + s * 0.35, p.z - c.z);
+      // 一半软法线（从团中心往外）一半面法线：既有体积又看得出切面
+      const fn = new THREE.Vector3().subVectors(C, B).cross(new THREE.Vector3().subVectors(A, B)).normalize();
+      const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x - c.x, (p.y - c.y) * 0.8 + s * 0.25, p.z - c.z).normalize().add(fn);
       const w = (p: THREE.Vector3): number => 0.08 + 0.22 * Math.max(0, p.y / height);
       b.tri(A, B, C, nrm(A), nrm(B), nrm(C), shade(A), shade(B), shade(C), 1, w(A), w(B), w(C));
       if (snow && A.y > c.y && B.y > c.y && C.y > c.y) {

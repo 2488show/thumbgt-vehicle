@@ -52,7 +52,7 @@ export const buildKit = (theme: KitTheme): Kit => {
   const broad = G(broadleafGeometry(61, 7.5, false, snow));
   const broadFar = G(broadleafGeometry(67, 7.5, true, snow));
   const bush = G(bushGeometry(71, 1.1));
-  const grass = G(grassGeometry(81, { blades: q === 'low' ? 9 : 14, height: 0.5, spread: 0.32, width: 0.045, segs: q === 'low' ? 1 : 2 }));
+  const grass = G(grassGeometry(81, { blades: q === 'low' ? 7 : 11, height: 0.5, spread: 0.32, width: 0.045, segs: q === 'low' ? 1 : 2 }));
   const tallGrass = G(grassGeometry(83, { blades: q === 'low' ? 7 : 11, height: 1.05, spread: 0.28, width: 0.035, segs: q === 'low' ? 2 : 3 }));
   const litter = G(leafLitterGeometry(91, 1.0, q === 'low' ? 10 : 18));
   const rock = G(rockGeometry(5, 0, snow));
@@ -66,15 +66,15 @@ export const buildKit = (theme: KitTheme): Kit => {
   const flatMat = vegMaterial({ doubleSide: true });
   const rockMat = vegMaterial({ roughness: 0.95 });
 
-  const nearTree = q === 'high' ? 190 : q === 'mid' ? 150 : 110;
+  const nearTree = q === 'high' ? 150 : q === 'mid' ? 120 : 90;
   const kinds: ScatterKind[] = [];
   kinds[K.pineA] = { near: { geo: pineA, mat: treeMat, range: nearTree, castShadow: shadowsOn }, far: { geo: pineFar, mat: treeMat, range: 4000 } };
   kinds[K.pineB] = { near: { geo: pineB, mat: treeMat, range: nearTree, castShadow: shadowsOn }, far: { geo: pineFar, mat: treeMat, range: 4000 } };
   kinds[K.larch] = { near: { geo: larch, mat: treeMat, range: nearTree, castShadow: shadowsOn }, far: { geo: pineFar, mat: treeMat, range: 4000 } };
   kinds[K.broad] = { near: { geo: broad, mat: leafMat, range: nearTree, castShadow: shadowsOn }, far: { geo: broadFar, mat: leafMat, range: 4000 } };
   kinds[K.bush] = { near: { geo: bush, mat: leafMat, range: 150, castShadow: false } };
-  kinds[K.grass] = { near: { geo: grass, mat: grassMat, range: q === 'high' ? 100 : 80, castShadow: false } };
-  kinds[K.tallGrass] = { near: { geo: tallGrass, mat: grassMat, range: q === 'high' ? 120 : 90, castShadow: false } };
+  kinds[K.grass] = { near: { geo: grass, mat: grassMat, range: q === 'high' ? 80 : 65, castShadow: false } };
+  kinds[K.tallGrass] = { near: { geo: tallGrass, mat: grassMat, range: q === 'high' ? 95 : 75, castShadow: false } };
   kinds[K.litter] = { near: { geo: litter, mat: flatMat, range: 80, castShadow: false } };
   kinds[K.rock] = { near: { geo: rock, mat: rockMat, range: 170, castShadow: shadowsOn } };
   kinds[K.slab] = { near: { geo: slab, mat: rockMat, range: 900, castShadow: shadowsOn } };
@@ -94,7 +94,7 @@ export const buildKit = (theme: KitTheme): Kit => {
     : {
         pine: C(0x3d6656, 0x375f50, 0x315747, 0x436c5c, 0x3a6251, 0x2f5446),
         larch: C(0xd27a2c, 0xe2a843, 0xcf8a32, 0xdc9a3a, 0xc86a2a),
-        broad: C(0xe2a843, 0xd27a2c, 0xc8642a, 0xd8b04a, 0xe09a38),
+        broad: C(0xd98a32, 0xc8642a, 0xb8502a, 0xd0a040, 0xe09a38, 0xd27a2c),
         bush: C(0x8a8540, 0xa5904a, 0xb8762e, 0x7f7a3a, 0xc08a3a, 0x96803e),
         grass: C(0x8a8540, 0xa5904a, 0x98963f, 0x7d7c38, 0xb0984c),
         dryGrass: C(0xc9994a, 0xd3a656, 0xbc8c44, 0xb99a50),
