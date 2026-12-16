@@ -27,6 +27,9 @@ import { Fx, SPRITE } from './Fx';
 import { Hud, formatTime } from './Hud';
 import { Menu, type ResultRow } from './Menu';
 import { Sound } from './Sound';
+// [乙] 真机录制器
+import { Recorder } from './Recorder';
+// [乙] end
 import { buildTrackScene, type TrackScene } from './TrackScene';
 import { LEVELS, applyTunable, installTuning, loadSettings, saveSettings, type Settings, LOOK } from './settings';
 import { PAL } from './toon';
@@ -52,6 +55,9 @@ export class Game {
   private readonly host: HTMLElement;
   private readonly settings: Settings;
   private readonly sound = new Sound();
+  // [乙] 真机录制器（地址带 #rec 时生效，可与 #demo 同用）
+  private readonly rec = new Recorder();
+  // [乙] end
   private readonly controls: Controls;
   private readonly hud: Hud;
   private readonly menu: Menu;
@@ -355,6 +361,9 @@ export class Game {
   private teardown(): void {
     for (const off of this.offs) off();
     this.offs = [];
+    // [乙] 中途退出也把已录的交出来
+    this.rec.finish('quit');
+    // [乙] end
     this.sound.stopRace();
     for (const v of this.views) {
       this.sessionGroup.remove(v.root);
@@ -463,6 +472,9 @@ export class Game {
     this.menu.showLoading(false);
     this.sound.startRace(world);
     this.chase.cut(true); // [丙]
+    // [乙] 开始录制
+    this.rec.start(world, this.settings);
+    // [乙] end
     this.phase = 'grid';
     race.startProcedure();
     if (!this.settings.seenHelp) {
@@ -556,6 +568,9 @@ export class Game {
     const world = this.world;
     if (!world) return;
     this.phase = 'results';
+    // [乙] 比赛结束：打包录制并放出导出按钮
+    this.rec.finish('finish');
+    // [乙] end
     const race = world.race;
     const me = race.entryByCar[world.playerCarId];
     const leader = race.entries[0];
@@ -654,6 +669,9 @@ export class Game {
       }
       if (n === MAX_PHYSICS_STEPS_PER_FRAME) this.acc = 0;
       world.realTime += dt;
+      // [乙] 录制这一帧
+      this.rec.frame(world, this.controls.view, dt);
+      // [乙] end
     }
     if (world && this.resultsAt > 0 && this.clock >= this.resultsAt && this.phase === 'race') {
       this.resultsAt = -1;
