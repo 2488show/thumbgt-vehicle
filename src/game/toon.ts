@@ -34,6 +34,9 @@ export const PAL = {
   treeDark: 0x234d3d,
   trunk: 0x3b2a2a,
   lamp: 0xffe9a8,
+  gravel: 0x9c7c5c,
+  gravelDark: 0x84664c,
+  gravelLight: 0xb39472,
 } as const;
 
 let gradient: THREE.DataTexture | null = null;
@@ -123,18 +126,80 @@ export const inked = (geometry: THREE.BufferGeometry, material: THREE.Material, 
   return group;
 };
 
-/** Growable triangle soup with per-vertex colour; `build()` gives a flat-shaded geometry. */
+/**
+ * Growable triangle soup with per-vertex colour; `build()` gives a flat-shaded geometry. [戊] Stored in growable typed
+ * arrays with the face normal written as each triangle goes in: pushing into plain arrays and computing the normals
+ * afterwards was most of the time it took to build a course.
+ */
 export class Soup {
-  private pos: number[] = [];
-  private col: number[] = [];
+  private pos: Float32Array<ArrayBuffer>;
+  private col: Float32Array<ArrayBuffer>;
+  private nor: Float32Array<ArrayBuffer>;
+  private n = 0;
+
+  /** `triangles`: a first guess at the size, to save regrowing a big soup. */
+  constructor(triangles = 256) {
+    this.pos = new Float32Array(9 * triangles);
+    this.col = new Float32Array(9 * triangles);
+    this.nor = new Float32Array(9 * triangles);
+  }
 
   get triangles(): number {
-    return this.pos.length / 9;
+    return this.n / 9;
+  }
+
+  private grow(): void {
+    const size = this.pos.length * 2;
+    const g = (a: Float32Array<ArrayBuffer>): Float32Array<ArrayBuffer> => {
+      const b = new Float32Array(size);
+      b.set(a);
+      return b;
+    };
+    this.pos = g(this.pos);
+    this.col = g(this.col);
+    this.nor = g(this.nor);
   }
 
   tri(a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, rgb: [number, number, number]): void {
-    this.pos.push(a.x, a.y, a.z, b.x, b.y, b.z, c.x, c.y, c.z);
-    for (let i = 0; i < 3; i++) this.col.push(rgb[0], rgb[1], rgb[2]);
+    if (this.n + 9 > this.pos.length) this.grow();
+    const o = this.n;
+    const p = this.pos;
+    p[o] = a.x;
+    p[o + 1] = a.y;
+    p[o + 2] = a.z;
+    p[o + 3] = b.x;
+    p[o + 4] = b.y;
+    p[o + 5] = b.z;
+    p[o + 6] = c.x;
+    p[o + 7] = c.y;
+    p[o + 8] = c.z;
+    // Face normal (c − b) × (a − b), as BufferGeometry.computeVertexNormals would give a non-indexed triangle.
+    const ex = c.x - b.x;
+    const ey = c.y - b.y;
+    const ez = c.z - b.z;
+    const fx = a.x - b.x;
+    const fy = a.y - b.y;
+    const fz = a.z - b.z;
+    let nx = ey * fz - ez * fy;
+    let ny = ez * fx - ex * fz;
+    let nz = ex * fy - ey * fx;
+    const l = Math.sqrt(nx * nx + ny * ny + nz * nz);
+    if (l > 0) {
+      nx /= l;
+      ny /= l;
+      nz /= l;
+    }
+    const q = this.nor;
+    const k = this.col;
+    for (let i = 0; i < 9; i += 3) {
+      q[o + i] = nx;
+      q[o + i + 1] = ny;
+      q[o + i + 2] = nz;
+      k[o + i] = rgb[0];
+      k[o + i + 1] = rgb[1];
+      k[o + i + 2] = rgb[2];
+    }
+    this.n += 9;
   }
 
   /** Quad a-b-c-d (counter-clockwise seen from the visible side). */
@@ -159,14 +224,11 @@ export class Soup {
 
   build(): THREE.BufferGeometry {
     const g = new THREE.BufferGeometry();
-    if (this.pos.length === 0) {
-      // Nothing drawn: keep the geometry valid (a zero-size triangle) rather than empty.
-      this.pos.push(0, 0, 0, 0, 0, 0, 0, 0, 0);
-      this.col.push(0, 0, 0, 0, 0, 0, 0, 0, 0);
-    }
-    g.setAttribute('position', new THREE.Float32BufferAttribute(this.pos, 3));
-    g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
-    g.computeVertexNormals();
+    // Nothing drawn: keep the geometry valid (a zero-size triangle) rather than empty.
+    const n = Math.max(9, this.n);
+    g.setAttribute('position', new THREE.BufferAttribute(this.pos.slice(0, n), 3));
+    g.setAttribute('normal', new THREE.BufferAttribute(this.nor.slice(0, n), 3));
+    g.setAttribute('color', new THREE.BufferAttribute(this.col.slice(0, n), 3));
     g.computeBoundingSphere();
     return g;
   }

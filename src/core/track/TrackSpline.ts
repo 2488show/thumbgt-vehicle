@@ -9,7 +9,29 @@
 import * as THREE from 'three';
 import { GRID_SIZE, TRACK } from '../constants';
 import { angleDelta, clamp, lerp, loopDelta, smoothstep, wrap } from '../math';
-import type { DrsZoneDef, SurfaceType, TrackControlPoint, TrackDefinition, TrackTheme } from '../types';
+import type { DrsZoneDef, LooseZone, ReliefFeature, SurfaceType, TrackControlPoint, TrackDefinition, TrackTheme } from '../types';
+
+/**
+ * [戊] Surface type returned on loose (gravel) road. Physics has no 'dirt' type yet (its friction table lives in
+ * src/physics/Tyres.ts), so loose road reads as asphalt to the tyres until that table gains an entry; then change
+ * this one constant. Scenery, effects and sound can ask looseAt() today.
+ */
+export const LOOSE_ROAD_SURFACE: SurfaceType = 'dirt';
+
+/** A relief feature resolved to arc length. */
+interface Relief {
+  kind: ReliefFeature['kind'];
+  s0: number;
+  len: number;
+  amp: number;
+  side: number;
+}
+interface Loose {
+  s0: number;
+  len: number;
+  side: number;
+}
+const ease = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
 export interface TrackSample {
   s: number;
@@ -130,6 +152,13 @@ export class TrackSpline {
 
   private cellSize = 10;
   private grid = new Map<string, number[]>();
+  /** [戊] Bumps across the width and loose stretches, resolved to s. */
+  private lateralRelief: Relief[] = [];
+  private loose: Loose[] = [];
+  /** True if any feature varies across the width (heightAt then depends on lateral). */
+  readonly hasLateralRelief: boolean;
+  /** [戊] Washboard stretches (for the scenery to draw their ripples). */
+  readonly washboards: { s0: number; len: number; wavelength: number }[];
 
   constructor(def: TrackDefinition) {
     this.def = def;
@@ -155,7 +184,7 @@ export class TrackSpline {
     for (let i = 0; i < n; i++) this.cpS[i] = cum[i * perSeg];
 
     // Resample uniformly.
-    const count = Math.max(64, Math.round(this.length / TRACK.sampleSpacing));
+    const count = Math.max(64, Math.round(this.length / (def.sampleSpacing ?? TRACK.sampleSpacing)));
     this.spacing = this.length / count;
     const positions: THREE.Vector3[] = new Array(count);
     let fi = 0;
@@ -165,6 +194,24 @@ export class TrackSpline {
       const segLen = cum[fi + 1] - cum[fi];
       const u = segLen > 1e-9 ? (s - cum[fi]) / segLen : 0;
       positions[k] = new THREE.Vector3().lerpVectors(finePts[fi], finePts[fi + 1], u);
+    }
+
+    // [戊] Relief along the road (humps, kickers, washboard) goes into the samples themselves, so everything that
+    // reads sample heights and normals — the tyres included — drives over it. Relief across the width goes to
+    // groundAt().
+    const along: Relief[] = [];
+    const resolveS = (cp: number, at: number): number => wrap(this.cpS[((cp % n) + n) % n] + at, this.length);
+    for (const f of def.relief ?? []) {
+      const r: Relief = { kind: f.kind, s0: resolveS(f.cp, f.at), len: f.len, amp: f.amp, side: f.side ?? 0 };
+      if (f.kind === 'crossfall' || f.kind === 'sidebump') this.lateralRelief.push(r);
+      else along.push(r);
+    }
+    for (const z of def.looseZones ?? []) this.loose.push({ s0: resolveS(z.cp, z.at), len: z.len, side: z.side });
+    this.hasLateralRelief = this.lateralRelief.length > 0;
+    this.washboards = along.filter((r) => r.kind === 'washboard').map((r) => ({ s0: r.s0, len: r.len, wavelength: r.side || 2 }));
+    if (along.length) {
+      const sp = this.length / count;
+      for (let k = 0; k < count; k++) positions[k].y += reliefAlong(along, k * sp, this.length);
     }
 
     // Build samples with tangents / curvature from central differences.
@@ -362,9 +409,91 @@ export class TrackSpline {
     return out.copy(sm.position).addScaledVector(sm.left, lateral);
   }
 
-  /** Ground height at (s, lateral). Flat across the width (run-off is level with the track). */
-  heightAt(s: number, _lateral = 0): number {
-    return this.sample(s, _scratchSample).position.y;
+  /** Ground height at (s, lateral), including crossfall and one-sided bumps. Same interpolation the tyres use. */
+  heightAt(s: number, lateral = 0): number {
+    s = this.wrapS(s);
+    const count = this.samples.length;
+    const kf = s / this.spacing;
+    const k0 = Math.floor(kf);
+    const u = kf - k0;
+    const a = this.samples[k0 % count].position.y;
+    const b = this.samples[(k0 + 1) % count].position.y;
+    const y = a + (b - a) * u;
+    return this.hasLateralRelief ? y + this.reliefAcross(s, lateral) : y;
+  }
+
+  /**
+   * [戊] Ground height and unit normal under a tyre at (s, lateral): the sample height and normal plus whatever varies
+   * across the width. Physics should call this in place of reading samples by s alone (see docs/报告-戊.md).
+   */
+  groundAt(s: number, lateral: number, outNormal: THREE.Vector3): number {
+    s = this.wrapS(s);
+    const count = this.samples.length;
+    const kf = s / this.spacing;
+    const k0 = Math.floor(kf);
+    const u = kf - k0;
+    const a = this.samples[k0 % count];
+    const b = this.samples[(k0 + 1) % count];
+    let y = a.position.y + (b.position.y - a.position.y) * u;
+    let nx = a.normal.x + (b.normal.x - a.normal.x) * u;
+    let ny = a.normal.y + (b.normal.y - a.normal.y) * u;
+    let nz = a.normal.z + (b.normal.z - a.normal.z) * u;
+    if (this.hasLateralRelief) {
+      const h0 = this.reliefAcross(s, lateral);
+      y += h0;
+      // Slope across the width tilts the normal away from the side that is higher.
+      const g = (this.reliefAcross(s, lateral + 0.1) - h0) / 0.1;
+      if (g !== 0) {
+        nx -= a.left.x * g;
+        nz -= a.left.z * g;
+      }
+      // Slope along s from the lateral relief (one-sided bumps).
+      const gs = (this.reliefAcross(s + 0.1, lateral) - h0) / 0.1;
+      if (gs !== 0) {
+        nx -= a.tangent.x * gs;
+        ny -= a.tangent.y * gs;
+        nz -= a.tangent.z * gs;
+      }
+    }
+    const l = 1 / (Math.sqrt(nx * nx + ny * ny + nz * nz) || 1);
+    outNormal.set(nx * l, ny * l, nz * l);
+    return y;
+  }
+
+  /** [戊] Height added across the width at (s, lateral): crossfall and bumps on one half of the road. */
+  reliefAcross(s: number, lateral: number): number {
+    let h = 0;
+    for (const r of this.lateralRelief) {
+      const x = wrap(s - r.s0, this.length);
+      if (x >= r.len) continue;
+      if (r.kind === 'crossfall') {
+        const ramp = Math.min(15, r.len / 3);
+        const env = ease(x / ramp) * ease((r.len - x) / ramp);
+        h += r.amp * env * clamp(lateral, -8, 8);
+      } else {
+        // One-sided bumps: lumps of a few metres on one half, fading in from just off the centre line and out at the
+        // road edge.
+        const ramp = Math.min(6, r.len / 3);
+        const hw = this.sampleAt(s).width / 2;
+        const across = lateral * r.side;
+        const env = ease(x / ramp) * ease((r.len - x) / ramp) * ease((across - 0.3) / 1.2) * ease((hw + 0.6 - across) / 0.8);
+        if (env <= 0) continue;
+        const wave = 0.5 - 0.5 * Math.cos((x * TAU2) / 5.5) * (0.7 + 0.3 * Math.cos((x * TAU2) / 13));
+        h += r.amp * env * wave;
+      }
+    }
+    return h;
+  }
+
+  /** [戊] 1 on loose road (gravel), 0 on tarmac. Only the road itself; verges keep their own surface. */
+  looseAt(s: number, lateral: number): number {
+    if (!this.loose.length) return 0;
+    s = this.wrapS(s);
+    for (const z of this.loose) {
+      if (wrap(s - z.s0, this.length) >= z.len) continue;
+      if (z.side === 0 || lateral * z.side > 0) return 1;
+    }
+    return 0;
   }
 
   /**
@@ -565,7 +694,7 @@ export class TrackSpline {
       if (kerb && a <= hw + TRACK.kerbWidth) return 'kerb';
       return 'wall';
     }
-    if (a <= hw) return 'asphalt';
+    if (a <= hw) return this.loose.length && this.looseAt(s, lateral) ? LOOSE_ROAD_SURFACE : 'asphalt';
     const kerb = lateral > 0 ? sm.kerbL : sm.kerbR;
     if (kerb && a <= hw + TRACK.kerbWidth) return 'kerb';
     const barrier = lateral > 0 ? sm.barrierL : sm.barrierR;
@@ -685,6 +814,29 @@ export class TrackSpline {
   leftAt(s: number, out = _v2): THREE.Vector3 {
     return out.copy(this.sample(s, _scratchSample).left);
   }
+}
+
+const TAU2 = Math.PI * 2;
+
+/** Height added along the road at s by humps, kickers and washboard. */
+function reliefAlong(list: Relief[], s: number, length: number): number {
+  let h = 0;
+  for (const r of list) {
+    const x = wrap(s - r.s0, length);
+    if (x >= r.len) continue;
+    const u = x / r.len;
+    if (r.kind === 'hump') h += r.amp * (0.5 - 0.5 * Math.cos(u * TAU2));
+    else if (r.kind === 'kicker') {
+      // A ramp that steepens to the lip (the car leaves it rising), then a long smooth landing back to the road.
+      const lip = 0.4;
+      h += u < lip ? r.amp * (u / lip) * (u / lip) : r.amp * (1 - ease((u - lip) / (1 - lip)));
+    } else if (r.kind === 'washboard') {
+      const wl = r.side || 2;
+      const ramp = Math.min(5, r.len / 4);
+      h += r.amp * ease(x / ramp) * ease((r.len - x) / ramp) * (0.5 - 0.5 * Math.cos((x * TAU2) / wl));
+    }
+  }
+  return h;
 }
 
 const _scratchSample: TrackSample = {

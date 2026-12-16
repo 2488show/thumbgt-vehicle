@@ -39,9 +39,9 @@ export interface Settings {
   driftBest: Record<string, number>;
 }
 
-const KEY = 'thumb-gt.v5';
+const KEY = 'thumb-gt.v6';
 
-export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'brands-touge', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {} });
+export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {} });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();

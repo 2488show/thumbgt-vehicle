@@ -308,13 +308,14 @@ export class Game {
     return m;
   }
 
-  private placeShadow(shadow: THREE.Mesh, view: CarView, groundY: number): void {
+  private placeShadow(shadow: THREE.Mesh, view: CarView, groundY: number, normal?: THREE.Vector3): void {
     const p = view.root.position;
     const sd = this.trackScene.sunDir;
-    // Thrown away from the low sun.
+    // Thrown away from the low sun, lying on the ground: on a slope or crossfall it tilts with the road.
     shadow.position.set(p.x - sd.x * 0.55, groundY + 0.035, p.z - sd.z * 0.55);
     _e.setFromQuaternion(view.root.quaternion, 'YXZ');
-    shadow.rotation.set(0, _e.y, 0);
+    shadow.quaternion.setFromAxisAngle(_up, _e.y);
+    if (normal) shadow.quaternion.premultiply(_tilt.setFromUnitVectors(_up, normal));
   }
 
   private clearGarageCar(): void {
@@ -686,7 +687,7 @@ export class Game {
       for (let i = 0; i < world.cars.length; i++) {
         const c = world.cars[i];
         this.views[i].update(c, dt, c.chassis.held ? 0 : lead);
-        this.placeShadow(this.shadows[i], this.views[i], this.spline.heightAt(c.track.s));
+        this.placeShadow(this.shadows[i], this.views[i], this.spline.groundAt(c.track.s, c.track.lateral, _gn), _gn);
       }
       if (simulating) {
         this.updateDrift(me, dt);
@@ -831,3 +832,6 @@ const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _e = new THREE.Euler();
+const _up = new THREE.Vector3(0, 1, 0);
+const _gn = new THREE.Vector3(0, 1, 0);
+const _tilt = new THREE.Quaternion();

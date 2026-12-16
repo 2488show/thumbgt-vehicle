@@ -1,6 +1,12 @@
 /**
  * Cars drawn from their CarSpec: a lofted low-poly body (hood, cabin, deck) on the car's real wheelbase, track and
  * overhangs, flat colours, an ink hull around it. Six body styles; every shape here is our own.
+ *
+ * [戊] Rally dress, shared by all six: the shell sits on a raised floor, the arches are cut high and flared out over
+ * wheels pushed outboard on spacers, the rear valance is cut away and mud flaps hang behind the wheels, so from the
+ * chase camera the rear wheels and their coloured dampers are always in sight. The suspension is drawn on the chassis
+ * frame (the physics body), never on the shell that leans extra for show: both wishbones and the coil-over run from
+ * a fixed chassis point to the hub, the wheel takes camber as it compresses, and its travel is clamped to the arch.
  */
 import * as THREE from 'three';
 import { LOOK } from './settings';
@@ -35,6 +41,21 @@ interface Style {
   rim: number;
 }
 
+/** [戊] Rally dress: arch clearance over the tyre, how far the rear valance is cut up, wheel spacers, flare width. */
+const ARCH_GAP = 0.15;
+const REAR_CUT = 0.24;
+/** Wheel spacers (m): the rear wheels stand further out, so they show past the tail from the chase camera. */
+const SPACER_F = 0.05;
+const SPACER_R = 0.09;
+const FLARE = 0.06;
+/** Most the shell leans beyond the chassis for show (rad, rad, m): kept small so the arches stay over the wheels. */
+const LEAN_MAX = { roll: 0.05, pitch: 0.035, heave: 0.03 };
+/** Camber (rad, top of the wheel inwards) at rest, and its gain per metre of bump. */
+const CAMBER_STATIC = 0.026;
+const CAMBER_PER_M = 0.45;
+/** Coil springs: one bright colour on every car, the thing the eye should find (the damper body inside is the car's accent). */
+const DAMPER = 0xffc23a;
+
 const STYLES: Record<BodyStyle, Style> = {
   // Upright two-box hatch: short nose, long roof, near-vertical tail.
   hatch: { front: 0.56, noseH: 0.46, hoodH: 0.6, beltH: 0.62, deckH: 0.72, tailH: 0.66, cowl: 0.27, roofF: 0.4, roofR: 0.8, deck: 0.94, roofW: 0.8, noseTaper: 0.9, tailTaper: 0.94, cPillar: false, popups: false, wing: 'lip', scoop: false, intake: false, twoTone: false, rim: 0xf4efe4 },
@@ -52,7 +73,7 @@ const STYLES: Record<BodyStyle, Style> = {
 
 const GLASS = 0x2a2f52;
 const GLASS_LIGHT = 0x6f7fb5;
-const TYRE = 0x2a2531;
+const TYRE = 0x3a3344;
 const DARK = 0x231d2a;
 
 export interface CarView {
@@ -118,6 +139,11 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
   const ride = spec.rideHeight;
   const over = L - WB;
   const zFront = WB / 2 + over * st.front;
+  // The shell is lifted by however much the rally ride height exceeds a road car's, so the cabin keeps its shape.
+  const lift = Math.max(0, ride - 0.125);
+  // Arches: a circle round each wheel centre, cut high enough for the full bump travel.
+  const archR = R + ARCH_GAP;
+  const archTop = R + archR;
   const zOf = (t: number): number => zFront - t * L;
   const tOfZ = (z: number): number => (zFront - z) / L;
 
@@ -140,6 +166,10 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     { t: 0.975, top: st.tailH * H, belt: Math.min(belt, st.tailH * H - 0.03), w: hwBody * st.tailTaper, wTop: hwBody * st.tailTaper * 0.9 },
     { t: 1, top: st.tailH * H * 0.9, belt: st.tailH * H * 0.82, w: hwBody * st.tailTaper * 0.97, wTop: hwBody * st.tailTaper * 0.88 },
   ];
+  for (const k of keys) {
+    k.top += lift;
+    k.belt += lift;
+  }
   const SEG = ['nose', 'hood', 'screen', 'roof', 'rear', 'deck', 'tail'] as const;
   const evalKey = (t: number): Key & { seg: (typeof SEG)[number] } => {
     let k = 0;
@@ -150,17 +180,24 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     const m = (x: number, y: number): number => x + (y - x) * f;
     return { t, top: m(a.top, b.top), belt: m(a.belt, b.belt), w: m(a.w, b.w), wTop: m(a.wTop, b.wTop), seg: SEG[k] };
   };
-  // Wheel arches raise the bottom edge of the body side.
+  // Wheel arches raise the bottom edge of the body side; behind the rear axle the valance is cut away upwards.
+  const zRearCut = -WB / 2 - archR * 0.7;
+  const tailBot = Math.min(ride + REAR_CUT, archTop - 0.12);
+  // Behind the rear wheels the quarters are cut away up to here (a bumper stays in the middle), so the chase
+  // camera, which looks down on the tail, sees the rear tyres and dampers through the corners.
+  const cornerCut = Math.min(archTop - 0.08, 2 * R + 0.06);
   const arch = (z: number): number => {
-    let up = 0;
+    let bot = ride;
     for (const az of [WB / 2, -WB / 2]) {
-      const d = Math.abs(z - az) / R;
-      if (d < 1.22) up = Math.max(up, (2 * R + 0.05 - ride) * Math.min(1, (1.22 - d) / 0.5));
+      const dz = Math.abs(z - az);
+      if (dz < archR) bot = Math.max(bot, R + Math.sqrt(archR * archR - dz * dz));
     }
-    return ride + up;
+    if (z < zRearCut) bot = Math.max(bot, cornerCut);
+    return bot;
   };
   const ts = new Set<number>(keys.map((k) => k.t));
-  for (const az of [WB / 2, -WB / 2]) for (const m of [-1.22, -0.72, 0, 0.72, 1.22]) ts.add(Math.min(0.999, Math.max(0.001, tOfZ(az + m * R))));
+  for (const az of [WB / 2, -WB / 2]) for (let m = -1; m <= 1.001; m += 0.2) ts.add(Math.min(0.999, Math.max(0.001, tOfZ(az + m * archR * 0.999))));
+  ts.add(Math.min(0.999, tOfZ(zRearCut - 0.02)));
   const stations = [...ts].sort((a, b) => a - b).map((t) => ({ ...evalKey(t), z: zOf(t), bot: arch(zOf(t)) }));
 
   /* ── loft ── */
@@ -173,9 +210,24 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
   const cGlass = lin(GLASS);
   const cGlassLight = lin(GLASS_LIGHT);
   const cAccent = lin(accent);
+  // Over each wheel the wings bulge up past the top of the arch (the middle of the bonnet stays where it was).
+  const wingTop = (z: number): number => {
+    let h = 0;
+    for (const az of [WB / 2, -WB / 2]) {
+      const dz = Math.abs(z - az) / (archR * 1.7);
+      if (dz < 1) h = Math.max(h, archTop + 0.05 - 0.3 * dz * dz);
+    }
+    return h;
+  };
   const section = (sx: (typeof stations)[number], side: 1 | -1): THREE.Vector3[] => {
+    const wing = wingTop(sx.z);
+    // The middle of the bonnet rises part of the way with the wings, so the panel stays a gentle crown.
+    const centreTop = Math.max(sx.top, sx.top + (wing - sx.top) * 0.6);
+    if (wing > sx.top) sx = { ...sx, top: wing, belt: Math.max(sx.belt, wing - 0.07) };
+    else if (wing > sx.belt + 0.06) sx = { ...sx, belt: wing - 0.06 };
     const mid = Math.max(sx.bot + 0.02, ride + (sx.belt - ride) * 0.42);
-    return [V(side * sx.w * 0.97, sx.bot, sx.z), V(side * sx.w, mid, sx.z), V(side * sx.w, sx.belt, sx.z), V(side * sx.wTop, sx.top, sx.z), V(0, sx.top + 0.018, sx.z)];
+    if (sx.bot > sx.belt - 0.04) return [V(side * sx.w * 0.97, sx.belt - 0.04, sx.z), V(side * sx.w, sx.belt - 0.03, sx.z), V(side * sx.w, sx.belt, sx.z), V(side * sx.wTop, sx.top, sx.z), V(0, centreTop + 0.018, sx.z)];
+    return [V(side * sx.w * 0.97, sx.bot, sx.z), V(side * sx.w, mid, sx.z), V(side * sx.w, sx.belt, sx.z), V(side * sx.wTop, sx.top, sx.z), V(0, centreTop + 0.018, sx.z)];
   };
   for (let i = 0; i < stations.length - 1; i++) {
     const a = stations[i];
@@ -201,8 +253,10 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
       } else q(A[2], B[2], B[3], A[3], cBody);
       q(A[3], B[3], B[4], A[4], topGlass ? cGlass : cBody, topGlass ? glassSoup : soup);
     }
-    // Floor.
-    soup.quad(V(a.w * 0.97, ride, a.z), V(-a.w * 0.97, ride, a.z), V(-b.w * 0.97, ride, b.z), V(b.w * 0.97, ride, b.z), cDark);
+    // Floor (raised with the cut-away tail).
+    const fa = a.z < zRearCut ? cornerCut : ride;
+    const fb = b.z < zRearCut ? cornerCut : ride;
+    soup.quad(V(a.w * 0.97, fa, a.z), V(-a.w * 0.97, fa, a.z), V(-b.w * 0.97, fb, b.z), V(b.w * 0.97, fb, b.z), cDark);
   }
   // Nose and tail caps (bumper faces), lower third dark.
   const cap = (sx: (typeof stations)[number], front: boolean): void => {
@@ -317,9 +371,77 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
       else soup.quad(V(x, y0, z0), V(x, y1, z0), V(x, y1, z1), V(x, y0, z1), cAccent);
     }
   }
-  // Exhaust.
-  const exhaust = V(-tailS.w * 0.55, ride + 0.07, tailS.z - 0.05);
+  // Rear bumper: only the middle of the tail comes down low; the corners are open.
+  {
+    const zb0 = zRearCut + 0.02;
+    const zb1 = tailS.z + 0.02;
+    const hx = Math.min(0.46, tailS.w * 0.6);
+    soup.box(V(0, (tailBot + cornerCut) / 2, (zb0 + zb1) / 2), hx, (cornerCut - tailBot) / 2, (zb0 - zb1) / 2, 0, cLower);
+    soup.quad(V(hx, tailBot + 0.02, zb1 - 0.003), V(-hx, tailBot + 0.02, zb1 - 0.003), V(-hx, tailBot + 0.09, zb1 - 0.003), V(hx, tailBot + 0.09, zb1 - 0.003), cDark);
+  }
+  // Exhaust, under the bumper.
+  const exhaust = V(-tailS.w * 0.4, tailBot - 0.01, tailS.z - 0.05);
   soup.box(exhaust.clone().add(V(0, 0, 0.06)), 0.05, 0.04, 0.09, 0, cDark);
+
+  /* ── rally dress: flares, wheel wells, mud flaps, a skid plate ── */
+  const halfF = spec.frontTrackHalf + SPACER_F;
+  const halfR = spec.rearTrackHalf + SPACER_R;
+  for (const [az, half, tw] of [
+    [WB / 2, halfF, spec.frontTyreWidth],
+    [-WB / 2, halfR, spec.rearTyreWidth],
+  ] as const) {
+    // Front flares cover the tyre; at the back the tyre stands a few centimetres proud of the flare, so the chase
+    // camera, looking down on the tail, always sees a strip of both rear tyres.
+    const out = az > 0 ? Math.max(hwBody, half + tw / 2 + 0.025) + FLARE * 0.3 : Math.max(hwBody + 0.01, half + tw / 2 - 0.05);
+    for (const side of [1, -1] as const) {
+      // Flare: a ring segment round the top of the arch, from the body side out past the tyre; its dark underside
+      // carries on inwards as the roof of the wheel well.
+      const wellX = Math.max(0.2, half - tw / 2 - 0.1);
+      const seg = 9;
+      const inner = hwBody * 0.97;
+      const ring = (a: number, r: number, x: number): THREE.Vector3 => V(side * x, R + Math.sin(a) * r, az + Math.cos(a) * r);
+      for (let k = 0; k < seg; k++) {
+        const a0 = 0.12 + (k / seg) * (Math.PI - 0.24);
+        const a1 = 0.12 + ((k + 1) / seg) * (Math.PI - 0.24);
+        const r0 = archR;
+        const r1 = archR + 0.07;
+        const q = (p0: THREE.Vector3, p1: THREE.Vector3, p2: THREE.Vector3, p3: THREE.Vector3, col: RGB): void => {
+          if (side > 0) soup.quad(p0, p1, p2, p3, col);
+          else soup.quad(p0, p3, p2, p1, col);
+        };
+        // Outer face (towards the side), top face (radially out), and the lip underneath (radially in).
+        q(ring(a0, r0, out), ring(a1, r0, out), ring(a1, r1, out - 0.02), ring(a0, r1, out - 0.02), cBody);
+        q(ring(a0, r1, out - 0.02), ring(a1, r1, out - 0.02), ring(a1, r1, inner), ring(a0, r1, inner), cBody);
+        q(ring(a1, r0, out), ring(a0, r0, out), ring(a0, r0, wellX), ring(a1, r0, wellX), cDark);
+      }
+      // Wheel well: a dark wall inside the arch (under the arch line only), so the arch does not look into the
+      // empty shell.
+      for (let k = 0; k < 12; k++) {
+        const a0 = (k / 12) * Math.PI;
+        const a1 = ((k + 1) / 12) * Math.PI;
+        const p0 = ring(a0, archR, wellX);
+        const p1 = ring(a1, archR, wellX);
+        const b0 = V(p0.x, ride, p0.z);
+        const b1 = V(p1.x, ride, p1.z);
+        soup.quad(b0, b1, p1, p0, cDark);
+        soup.quad(b1, b0, p0, p1, cDark);
+      }
+      // Mud flap behind the wheel. The front ones hang full length; the rear ones are short and narrow, so the chase
+      // camera sees the tyre beside and under them.
+      const front = az > 0;
+      const fz = az - archR - 0.03;
+      const fy0 = front ? 0.07 : cornerCut - 0.2;
+      const fy1 = front ? Math.min(archTop - 0.1, R + 0.25) : cornerCut + 0.01;
+      const fx0 = side * (half - tw / 2 - 0.02);
+      // (The rear flaps cover only the inner half of the tyre: the outer half is what the chase camera sees.)
+      const fx1 = side * (front ? half + tw / 2 + 0.02 : half - 0.01);
+      const flap = lin(front ? DARK : accent);
+      soup.quad(V(fx1, fy0, fz), V(fx0, fy0, fz), V(fx0, fy1, fz), V(fx1, fy1, fz), flap);
+      soup.quad(V(fx0, fy0, fz), V(fx1, fy0, fz), V(fx1, fy1, fz), V(fx0, fy1, fz), flap);
+    }
+  }
+  // Skid plate under the nose.
+  soup.box(V(0, ride - 0.01, zFront - 0.45), hwBody * 0.55, 0.015, 0.4, 0, lin(0x8e8798));
 
   /* ── assemble ── */
   const root = new THREE.Group();
@@ -359,57 +481,138 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     const spin = new THREE.Group();
     spin.add(new THREE.Mesh(i < 2 ? wheelGeoF : wheelGeoR, wheelMat), new THREE.Mesh(i < 2 ? wheelHullF : wheelHullR, outlineMat(0.0034)));
     holder.add(spin);
-    const half = i < 2 ? spec.frontTrackHalf : spec.rearTrackHalf;
+    const half = i < 2 ? spec.frontTrackHalf + SPACER_F : spec.rearTrackHalf + SPACER_R;
     holder.position.set((i % 2 === 0 ? 1 : -1) * half, R, i < 2 ? WB / 2 : -WB / 2);
     root.add(holder);
     wheels.push(holder);
     spins.push(spin);
   }
 
-  // What holds the wheels on: a lower arm from the chassis to each hub, and a coil spring over a damper up into the
-  // arch. They stretch and squash with the wheel travel the physics computes, and can be seen through the arches.
-  const armGeo = new THREE.BoxGeometry(1, 0.035, 0.07);
-  armGeo.translate(0.5, 0, 0);
+  /*
+   * What holds the wheels on, drawn on the chassis frame (root), never on the shell: an upper and a lower wishbone
+   * and a coil-over, each from a fixed chassis point to the hub. Unit-length parts, placed each frame by end points.
+   */
+  const unitBox = (w: number, d: number): THREE.BufferGeometry => {
+    const g = new THREE.BoxGeometry(w, 1, d);
+    g.translate(0, 0.5, 0);
+    return g;
+  };
+  const armGeo = unitBox(0.045, 0.07);
+  const shaftGeo = unitBox(0.022, 0.022);
   const springSoup = new Soup();
   {
-    const turns = 5;
+    const turns = 6;
     const seg = 8;
-    const rad = 0.055;
-    const cSpring = lin(accent);
+    const rad = 0.062;
+    const cSpring = lin(DAMPER);
     for (let k = 0; k < turns; k++) {
-      const y0 = (k + 0.15) / turns;
-      const y1 = (k + 0.6) / turns;
+      const y0 = (k + 0.1) / turns;
+      const y1 = (k + 0.45) / turns;
       for (let j = 0; j < seg; j++) {
         const a0 = (j / seg) * Math.PI * 2;
         const a1 = ((j + 1) / seg) * Math.PI * 2;
-        const p0 = V(Math.cos(a0) * rad, y0, Math.sin(a0) * rad);
-        const p1 = V(Math.cos(a1) * rad, y0, Math.sin(a1) * rad);
-        const p2 = V(Math.cos(a1) * rad, y1, Math.sin(a1) * rad);
-        const p3 = V(Math.cos(a0) * rad, y1, Math.sin(a0) * rad);
+        // Each turn climbs as it goes round, so it reads as a coil rather than a stack of rings.
+        const c0 = y0 + (j / seg) * 0.45 / turns;
+        const c1 = y0 + ((j + 1) / seg) * 0.45 / turns;
+        const p0 = V(Math.cos(a0) * rad, c0, Math.sin(a0) * rad);
+        const p1 = V(Math.cos(a1) * rad, c1, Math.sin(a1) * rad);
+        const p2 = V(Math.cos(a1) * rad, c1 + (y1 - y0) * 0.55, Math.sin(a1) * rad);
+        const p3 = V(Math.cos(a0) * rad, c0 + (y1 - y0) * 0.55, Math.sin(a0) * rad);
         springSoup.quad(p0, p3, p2, p1, cSpring);
+        springSoup.quad(p0, p1, p2, p3, cSpring);
       }
     }
-    springSoup.box(V(0, 0.5, 0), 0.02, 0.5, 0.02, 0, lin(DARK));
   }
   const springGeo = springSoup.build();
+  // Damper body: a bright tube that rides with the hub, the shaft slides into it.
+  const damperGeo = new THREE.CylinderGeometry(0.04, 0.04, 1, 8);
+  damperGeo.translate(0, 0.5, 0);
   const linkMat = toonMat({ color: DARK });
   const springMat = toonMat({ vertexColors: true });
-  const arms: THREE.Mesh[] = [];
+  const damperMat = toonMat({ color: accent });
+  const shaftMat = toonMat({ color: 0xd9d4cc });
+  const partHull = outlineMat(0.003);
+  const damperHullGeo = outlineGeometry(damperGeo);
+  const lowerArms: THREE.Mesh[] = [];
+  const upperArms: THREE.Mesh[] = [];
   const springs: THREE.Mesh[] = [];
+  const dampers: THREE.Group[] = [];
+  const shafts: THREE.Mesh[] = [];
   for (let i = 0; i < 4; i++) {
-    const arm = new THREE.Mesh(armGeo, linkMat);
+    const lo = new THREE.Mesh(armGeo, linkMat);
+    const up = new THREE.Mesh(armGeo, linkMat);
     const spring = new THREE.Mesh(springGeo, springMat);
-    root.add(arm);
-    body.add(spring);
-    arms.push(arm);
+    const damper = new THREE.Group();
+    damper.add(new THREE.Mesh(damperGeo, damperMat), new THREE.Mesh(damperHullGeo, partHull));
+    const shaft = new THREE.Mesh(shaftGeo, shaftMat);
+    root.add(lo, up, spring, damper, shaft);
+    lowerArms.push(lo);
+    upperArms.push(up);
     springs.push(spring);
+    dampers.push(damper);
+    shafts.push(shaft);
   }
+  // Chassis points, per wheel (frame coordinates): inner wishbone pivots and the top of the coil-over, tucked under
+  // the wing so the shell covers it whatever it does.
+  const mounts = [0, 1, 2, 3].map((i) => {
+    const side = i % 2 === 0 ? 1 : -1;
+    const front = i < 2;
+    const az = front ? WB / 2 : -WB / 2;
+    const half = front ? spec.frontTrackHalf + SPACER_F : spec.rearTrackHalf + SPACER_R;
+    const tw = front ? spec.frontTyreWidth : spec.rearTyreWidth;
+    const topY = Math.min(archTop - 0.04, R * 2 + 0.12);
+    return {
+      side,
+      az,
+      half,
+      tw,
+      lower: V(side * 0.24, R * 0.62, az),
+      upper: V(side * 0.3, R * 1.55, az),
+      top: V(side * Math.max(0.3, half - tw / 2 - 0.16), topY, az + (front ? -0.06 : -0.16)),
+    };
+  });
+  const _q = new THREE.Quaternion();
+  const _d = new THREE.Vector3();
+  const _a = new THREE.Vector3();
+  const _b = new THREE.Vector3();
+  const _y = new THREE.Vector3(0, 1, 0);
+  /** Stretch a unit part (base at origin, along +Y) from a to b. */
+  const span = (m: THREE.Object3D, a: THREE.Vector3, b: THREE.Vector3, len?: number): void => {
+    _d.subVectors(b, a);
+    const l = _d.length();
+    m.position.copy(a);
+    if (l > 1e-6) m.quaternion.setFromUnitVectors(_y, _d.multiplyScalar(1 / l));
+    m.scale.set(1, len ?? l, 1);
+  };
+  /** Place wishbones and coil-over for wheel i, whose hub (frame coordinates) is at wheels[i].position. */
+  const layoutLinks = (i: number): void => {
+    const m = mounts[i];
+    const hub = wheels[i].position;
+    const inboard = m.tw / 2 + 0.05;
+    _a.set(hub.x - m.side * inboard, hub.y - R * 0.32, hub.z);
+    span(lowerArms[i], m.lower, _a);
+    _a.set(hub.x - m.side * inboard, hub.y + R * 0.36, hub.z);
+    span(upperArms[i], m.upper, _a);
+    // Coil-over: from a lug on the hub carrier up to the chassis. The spring and the shaft stretch end to end; the
+    // damper body is a fixed length on the hub end, so the shaft visibly slides in and out of it.
+    _b.set(hub.x - m.side * (inboard + 0.03), hub.y - R * 0.05, hub.z + (m.az < 0 ? -0.1 : 0));
+    span(springs[i], _b, m.top);
+    span(shafts[i], _b, m.top);
+    span(dampers[i], _b, m.top, Math.min(0.24, _b.distanceTo(m.top) * 0.62));
+  };
 
   const inv = new THREE.Quaternion();
   const tmp = new THREE.Vector3();
   const lean = { roll: 0, pitch: 0, heave: 0 };
   const spinQ = new THREE.Quaternion();
   let lit = true;
+  // Resting pose (the garage shows the car without ever updating it).
+  for (let i = 0; i < 4; i++) {
+    const m = mounts[i];
+    wheels[i].position.set(m.side * m.half, R, m.az);
+    wheels[i].rotation.set(0, 0, m.side * CAMBER_STATIC);
+    layoutLinks(i);
+  }
   return {
     root,
     exhaust,
@@ -425,42 +628,36 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
       if (wl > 1e-6) root.quaternion.premultiply(spinQ.setFromAxisAngle(tmp.copy(wv).normalize(), wl));
       inv.copy(car.quaternion).invert();
       // The body already rolls and pitches on its springs by the real amount. From a camera this high that is
-      // hard to see, so the shell (not the wheels, not the physics) leans further by the same pattern.
+      // hard to see, so the shell (not the wheels, not the links, not the physics) leans a little further by the
+      // same pattern — little enough that the wings stay over the wheels.
       const w4 = car.wheels;
       const extra = LOOK.bodyMotion - 1;
       const rollT = -((w4[0].suspensionTravel + w4[2].suspensionTravel - w4[1].suspensionTravel - w4[3].suspensionTravel) * 0.5) / (spec.frontTrackHalf + spec.rearTrackHalf);
       const pitchT = ((w4[0].suspensionTravel + w4[1].suspensionTravel - w4[2].suspensionTravel - w4[3].suspensionTravel) * 0.5) / WB;
       const heaveT = -(w4[0].suspensionTravel + w4[1].suspensionTravel + w4[2].suspensionTravel + w4[3].suspensionTravel) * 0.25;
       const k = Math.min(1, (dt || 0.016) * 14);
-      lean.roll += (Math.max(-0.11, Math.min(0.11, rollT * extra)) - lean.roll) * k;
-      lean.pitch += (Math.max(-0.07, Math.min(0.07, pitchT * extra)) - lean.pitch) * k;
-      lean.heave += (Math.max(-0.05, Math.min(0.05, heaveT * extra * 0.6)) - lean.heave) * k;
+      lean.roll += (Math.max(-LEAN_MAX.roll, Math.min(LEAN_MAX.roll, rollT * extra)) - lean.roll) * k;
+      lean.pitch += (Math.max(-LEAN_MAX.pitch, Math.min(LEAN_MAX.pitch, pitchT * extra)) - lean.pitch) * k;
+      lean.heave += (Math.max(-LEAN_MAX.heave, Math.min(LEAN_MAX.heave, heaveT * extra * 0.6)) - lean.heave) * k;
       body.rotation.set(lean.pitch, 0, lean.roll);
       body.position.y = lean.heave;
       for (let i = 0; i < 4; i++) {
         const w = car.wheels[i];
-        // Wheels stay where the physics has them; the body moves on its springs around them.
-        tmp.copy(w.worldPos).sub(car.position).applyQuaternion(inv);
-        if (Number.isFinite(tmp.x) && tmp.lengthSq() > 0.01) wheels[i].position.copy(tmp);
-        wheels[i].rotation.y = w.steerAngle;
-        spins[i].rotation.x = w.spinAngle;
-        // Lower arm: from a mount under the floor to the hub.
+        const m = mounts[i];
         const hub = wheels[i].position;
-        const side = i % 2 === 0 ? 1 : -1;
-        const mx = side * 0.2;
-        const my = R * 0.72;
-        const dx = hub.x - side * 0.12 - mx;
-        const dy = hub.y - R * 0.3 - my;
-        const arm = arms[i];
-        arm.position.set(mx, my, hub.z);
-        arm.scale.x = Math.hypot(dx, dy);
-        arm.rotation.z = Math.atan2(dy, dx);
-        // Spring: from the hub up to a fixed point in the arch (which leans with the shell).
-        const top = R * 2.05;
-        const sp = springs[i];
-        const sx = hub.x - side * 0.2;
-        sp.position.set(sx, hub.y - body.position.y, hub.z);
-        sp.scale.y = Math.max(0.12, top - hub.y);
+        // Wheels stay where the physics has them (pushed out on the spacers); the body moves on its springs around them.
+        tmp.copy(w.worldPos).sub(car.position).applyQuaternion(inv);
+        if (Number.isFinite(tmp.x) && tmp.lengthSq() > 0.01) hub.copy(tmp);
+        hub.x += m.side * (i < 2 ? SPACER_F : SPACER_R);
+        // Never up through the wing: the top of the tyre stays under the arch wherever the shell has leaned to.
+        const shellDy = lean.heave + Math.sin(lean.roll) * hub.x - Math.sin(lean.pitch) * hub.z;
+        const maxY = archTop + shellDy - 0.035 - R;
+        if (hub.y > maxY) hub.y = maxY;
+        // Camber: a little negative at rest, more as the wheel is pushed up into the arch.
+        const bump = Math.max(-0.1, Math.min(0.12, hub.y - R));
+        wheels[i].rotation.set(0, w.steerAngle, m.side * (CAMBER_STATIC + CAMBER_PER_M * bump), 'YXZ');
+        spins[i].rotation.x = w.spinAngle;
+        layoutLinks(i);
       }
       const braking = car.engine.brake > 0.05 || car.engine.autoBrake || car.engine.handbrake;
       brakeMat.color.setHex(braking ? 0xff4a3a : lit ? 0xa83030 : 0x6a2626);
@@ -470,8 +667,8 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
       lightMat.color.setScalar(on ? 1 : 0.45);
     },
     dispose(): void {
-      for (const g of [bodyGeo, lightGeo, brakeGeo, hullGeo, wheelGeoF, wheelGeoR, wheelHullF, wheelHullR, armGeo, springGeo]) g.dispose();
-      for (const m of [bodyMat, lightMat, brakeMat, wheelMat, linkMat, springMat]) m.dispose();
+      for (const g of [bodyGeo, lightGeo, brakeGeo, hullGeo, wheelGeoF, wheelGeoR, wheelHullF, wheelHullR, armGeo, shaftGeo, springGeo, damperGeo, damperHullGeo]) g.dispose();
+      for (const m of [bodyMat, lightMat, brakeMat, wheelMat, linkMat, springMat, damperMat, shaftMat]) m.dispose();
     },
   };
 };

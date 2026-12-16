@@ -41,7 +41,7 @@ import { LOOK, TUNABLES, type Settings } from './settings';
 import type { ControlsView } from './Controls';
 
 const HZ = 30;
-const SURFACES: SurfaceType[] = ['asphalt', 'kerb', 'grass', 'gravel', 'runoff', 'pit', 'wall'];
+const SURFACES: SurfaceType[] = ['asphalt', 'kerb', 'grass', 'gravel', 'runoff', 'pit', 'wall', 'dirt', 'mud', 'snow', 'ice'];
 
 /** Column name and scale. */
 const COLS: [string, number][] = [

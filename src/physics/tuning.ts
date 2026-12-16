@@ -165,7 +165,7 @@ export const buildTune = (spec: CarSpec): CarTune => {
   for (let g = 2; g <= n; g++) downRpm[g] = (0.84 * upRpm[g - 1] * ratios[g - 1]) / ratios[g - 2];
 
   const massRef = spec.mass + spec.fuel;
-  const travel = spec.susp as { maxDroop?: number; maxTravel?: number; bumpStopTravel?: number };
+  const travel = spec.susp;
   // First gear is for getting away. Where it can push harder than the driven tyres can hold (every rear-drive car
   // here), a driver takes hairpins in second: the automatic box does the same and only drops to first near walking pace.
   const drivenShare = spec.frontDrive >= 1 ? spec.frontWeight : spec.frontDrive <= 0 ? 1 - spec.frontWeight : 1;
