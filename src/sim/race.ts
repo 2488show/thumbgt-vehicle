@@ -168,6 +168,10 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
         st.spun = spun;
         const roll = Math.abs(Math.asin(Math.max(-1, Math.min(1, 2 * (q.w * q.z + q.x * q.y))))) * 57.2958;
         if (roll > st.maxRoll) st.maxRoll = roll;
+        if (o.log && roll > 25 && world.time - ((st as { rollT?: number }).rollT ?? -9) > 1) {
+          (st as { rollT?: number }).rollT = world.time;
+          o.log(`ROLL t=${world.time.toFixed(2)} car ${c.id} roll=${roll.toFixed(0)} v=${(c.speedAbs * 3.6).toFixed(0)} s=${c.track.s.toFixed(0)} lat=${c.track.lateral.toFixed(1)} contact=${c.wheels.map((w) => (w.contact ? 1 : 0)).join('')} travel=${c.wheels.map((w) => w.suspensionTravel.toFixed(2)).join('/')} load=${c.wheels.map((w) => (w.load / 1000).toFixed(1)).join('/')} y=${c.position.y.toFixed(2)} walls=${c.track.wheelsOff}`);
+        }
         if (Math.abs(c.localAccel.x) > 0.8 * 9.81) {
           st.hardT += PHYSICS_DT;
           if (c.wheels.some((w) => !w.contact)) st.liftT += PHYSICS_DT;

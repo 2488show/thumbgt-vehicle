@@ -310,7 +310,12 @@ export function feelApply(car: PhysCar): void {
     Fr *= kR;
     FxR *= kR;
     fyAch = Ff + Fr;
-    const hUp = ARC.rollCentre;
+    // When the inside wheels are off the ground (over a crest, on a kerb) nothing holds that side up any more; a lever
+    // arm there would keep rolling the car until it goes over. So the lever shrinks to nothing as they lift: the car
+    // still slides and turns on its outside wheels, but the model never rolls it over. (Part of the roll-centre discount.)
+    const sideOff = (j: number, k: number): number => (W[j].contact ? 0 : 0.5) + (W[k].contact ? 0 : 0.5);
+    const lifted = Math.max(sideOff(0, 2), sideOff(1, 3));
+    const hUp = ARC.rollCentre + (T.comHeight - ARC.rollCentre) * lifted;
     for (let i = 0; i < 4; i++) {
       if (cap[i] <= 0) continue;
       const front = i < 2;
