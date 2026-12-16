@@ -122,6 +122,12 @@ export class Game {
   private driftGap = 0;
   private lastHandbrake = false;
   private bestBefore = 0;
+  // Endless road: metres driven, where the car was last frame, passes passed, the last one announced.
+  private endlessM = 0;
+  private endlessLastS = 0;
+  private passes = 0;
+  private lastLandmark = -1;
+  private landmarks: { name: string; elevM?: number; s: number }[] = [];
   private portrait = false;
   private fps = 60;
   /** Demo / playtest: a scripted thumb does the steering (add #demo to the address). */
@@ -181,6 +187,7 @@ export class Game {
       onResume: () => this.togglePause(),
       onRestart: () => void this.startRace(),
       onQuit: () => this.toGarage(),
+      onEndEndless: () => this.finishEndless(),
       onTune: (id, v) => {
         applyTunable(id, v, this.tuningTargets);
         this.settings.tuning[id] = v;
@@ -510,7 +517,7 @@ export class Game {
     // A rally stage: the player alone against the clock, the medal times and their own best run (the ghost).
     const lineup = [playerDriver];
     const config: SessionConfig = {
-      mode: 'quick-race',
+      mode: s.mode === 'endless' ? 'endless' : 'quick-race',
       sessionType: 'race',
       circuitId: this.trackDef.id,
       laps: 1,
@@ -529,8 +536,10 @@ export class Game {
     const physics = new VehiclePhysics();
     const ai = new AIDrivers();
     const race = new StageDirector();
-    this.stageBest = loadBest(this.trackDef.id, s.carId, s.feel);
-    this.targets = stageTargets(this.trackDef, s.carId, s.feel);
+    const endless = s.mode === 'endless';
+    // The endless road has no ghost, no medals and no best run to race: just the distance.
+    this.stageBest = endless ? null : loadBest(this.trackDef.id, s.carId, s.feel);
+    this.targets = endless ? null : stageTargets(this.trackDef, s.carId, s.feel);
     if (this.notesFor !== this.trackDef.id) {
       this.notes = buildPacenotes(this.spline);
       this.notesFor = this.trackDef.id;
@@ -576,7 +585,7 @@ export class Game {
       const ghostView = buildCarMesh(spec, 0xffffff, 0xffffff, 0xffffff);
       ghostView.setInteriorView?.(true); // the ghost needs no crew or cabin
       this.ghost = new GhostCar(ghostView.root);
-      this.ghost.setRun(this.stageBest?.frames ?? null);
+      this.ghost.setRun(endless ? null : this.stageBest?.frames ?? null);
       this.sessionGroup.add(this.ghost.root);
     }
     this.wallCooldown = cars.map(() => 0);
@@ -587,7 +596,13 @@ export class Game {
     this.raceStartClock = this.clock;
     this.acc = 0;
     this.bestBefore = this.stageBest?.time ?? this.settings.best[`${this.trackDef.id}:${s.carId}`] ?? 0;
-    this.hud.begin(this.bestBefore, cars.length <= 1, { targets: this.targets, notes: this.notes, track: this.spline });
+    this.endlessM = 0;
+    this.endlessLastS = cars[0].track.s;
+    this.passes = 0;
+    this.lastLandmark = -1;
+    this.landmarks = this.spline.landmarksWithS();
+    const bestKm = this.settings.endlessBestKm?.[`${this.trackDef.id}:${s.carId}`] ?? 0;
+    this.hud.begin(this.bestBefore, cars.length <= 1, { targets: this.targets, notes: this.notes, track: this.spline, ...(endless ? { endless: { bestKm } } : {}) });
     this.applyView();
     this.subscribe(world);
 
@@ -621,6 +636,11 @@ export class Game {
       }),
       events.on('race:lap', ({ carId, lap, time, personalBest }) => {
         if (carId !== me) return;
+        if (this.settings.mode === 'endless') {
+          this.hud.say(`绕完第 ${lap} 圈环线 · 累计 ${(this.endlessM / 1000).toFixed(1)} km`, 3.5);
+          this.sound.chime();
+          return;
+        }
         const total = world.race.totalLaps;
         if (lap < total) {
           if (lap === total - 1) this.hud.shout('最后一圈', true, true);
@@ -634,7 +654,7 @@ export class Game {
         }
       }),
       events.on('race:split', ({ carId, index, time, delta }) => {
-        if (carId !== me) return;
+        if (carId !== me || this.settings.mode === 'endless') return;
         this.hud.split(index, world.race.splitCount, time, delta);
         if (Number.isFinite(delta) && delta < 0) this.sound.chime();
       }),
@@ -675,7 +695,7 @@ export class Game {
       this.phase = 'paused';
       this.controls.enabled = false;
       this.sound.setPaused(true);
-      this.menu.showPause();
+      this.menu.showPause(this.settings.mode === 'endless');
     } else if (this.phase === 'paused') {
       this.phase = this.pausedFrom;
       // (Not if the player has already crossed the line and is waiting for the results.)
@@ -725,6 +745,29 @@ export class Game {
   }
 
   /** The player crossed the finish: keep the run if it is the best of this car on this stage (time, splits, ghost). */
+  /** 无限公路：玩家在暂停菜单里结束这一程，结算里程、时间、经过的垭口和漂移分，记最远。 */
+  private finishEndless(): void {
+    const world = this.world;
+    if (!world) return;
+    this.phase = 'results';
+    this.rec.finish('finish');
+    this.controls.enabled = false;
+    this.sound.setPaused(true);
+    this.driftTotal += this.driftLive;
+    this.driftLive = 0;
+    const km = this.endlessM / 1000;
+    const key = `${this.trackDef.id}:${this.settings.carId}`;
+    const bestBefore = this.settings.endlessBestKm?.[key] ?? 0;
+    if (km > bestBefore) this.settings.endlessBestKm = { ...(this.settings.endlessBestKm ?? {}), [key]: Number(km.toFixed(3)) };
+    const driftBest = this.settings.endlessBestDrift?.[key] ?? 0;
+    if (this.driftTotal > driftBest) this.settings.endlessBestDrift = { ...(this.settings.endlessBestDrift ?? {}), [key]: Math.round(this.driftTotal) };
+    saveSettings(this.settings);
+    const seconds = Math.max(0.1, world.race.time);
+    const laps = world.race.entryByCar[world.playerCarId]?.lapsCompleted ?? 0;
+    this.hud.setVisible(false);
+    this.menu.showEndless({ km, bestBefore, seconds, avgKmh: (this.endlessM / seconds) * 3.6, laps, passes: this.passes, drift: this.driftTotal, driftBest });
+  }
+
   private finishStage(): void {
     const race = this.race;
     const world = this.world;
@@ -837,6 +880,26 @@ export class Game {
 
     if (world) {
       const me = world.cars[world.playerCarId];
+      if (simulating && this.phase === 'race' && this.settings.mode === 'endless') {
+        // Distance along the road (a reset that jumps back or forth more than 180 m is not counted).
+        const ds = this.spline.deltaS(this.endlessLastS, me.track.s);
+        if (ds > 0 && ds < 180) this.endlessM += ds;
+        this.endlessLastS = me.track.s;
+        this.hud.setEndlessKm(this.endlessM / 1000);
+        // A pass or a village coming up: its name and height, once.
+        for (let i = 0; i < this.landmarks.length; i++) {
+          const lm = this.landmarks[i];
+          if (i !== this.lastLandmark && Math.abs(this.spline.deltaS(lm.s, me.track.s)) < 25) {
+            this.lastLandmark = i;
+            this.passes++;
+            this.hud.say(`▲ ${lm.name}${lm.elevM ? ` · 海拔 ${lm.elevM} 米` : ''}`, 3.5);
+            this.sound.chime();
+            break;
+          }
+        }
+      }
+      // A long road streams its scenery around the car.
+      this.trackScene.update?.(me.position, me.track.s, this.scene, this.renderer, this.hemi, this.sunLight);
       const lead = simulating && this.phase !== 'grid' ? Math.min(this.acc, PHYSICS_DT) : 0;
       this.lead = lead;
       for (let i = 0; i < world.cars.length; i++) {
@@ -903,6 +966,7 @@ export class Game {
       }
       if (this.phase !== 'results' && this.phase !== 'paused') this.hud.update(world, me, dt, this.controls.view, this.driftTotal, this.driftLive);
     } else if (this.garageCar) {
+      this.trackScene.update?.(this.garageCar.root.position, 0, this.scene, this.renderer, this.hemi, this.sunLight);
       this.menu.setSoundState(this.sound.state, this.settings.muted || this.settings.volume < 0.02);
       if (!this.visualShot) {
         this.garageAngle += dt * 0.28;

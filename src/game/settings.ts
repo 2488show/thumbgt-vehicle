@@ -9,6 +9,8 @@ import { ARC, PILOT } from '../physics/CarSim';
 import { FEEL_PRESETS, type FeelPreset } from '../physics/feelPresets';
 
 export interface Settings {
+  /** 赛段（一条赛段计时、奖牌、影子车）或无限公路（不停地开，记里程）。 */
+  mode: 'stage' | 'endless';
   carId: string;
   trackId: string;
   /** Laps, rivals and their level belonged to circuit races; a stage is one run alone. Kept so old saves load. */
@@ -38,6 +40,9 @@ export interface Settings {
   thumbGuide: boolean;
   /** Best drift total per course:car. */
   driftBest: Record<string, number>;
+  /** Endless road: longest distance (km) and best drift total per course:car. */
+  endlessBestKm: Record<string, number>;
+  endlessBestDrift: Record<string, number>;
   /** Default view in a stage: behind the car, or the first-person cockpit (where the camera has one). */
   view: 'chase' | 'cockpit';
   /** [界] How the thumb drives on a touch screen: 'swipe' = hold anywhere and drag sideways; 'tap' = hold the ◀ ▶ pads. */
@@ -57,7 +62,7 @@ export const SCHEME_TIP: Record<TouchScheme, string> = {
 
 const KEY = 'thumb-gt.v6';
 
-export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: 'grippy', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'chase', control: 'swipe', taught: [] });
+export const defaultSettings = (): Settings => ({ mode: 'stage', endlessBestKm: {}, endlessBestDrift: {}, carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: 'grippy', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'chase', control: 'swipe', taught: [] });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();
@@ -69,6 +74,7 @@ export const loadSettings = (): Settings => {
   }
   // Only two feel presets are left (拟真, 次拟真): a save that points at one that was removed gets 次拟真.
   if (s.feel !== 'rally' && s.feel !== 'grippy') s.feel = 'grippy';
+  if (s.mode !== 'stage' && s.mode !== 'endless') s.mode = 'stage';
   // [界] Saves from before the two touch schemes: dragging, and its tip already seen if the old help was.
   if (s.control !== 'swipe' && s.control !== 'tap') s.control = 'swipe';
   if (!Array.isArray(s.taught)) s.taught = s.seenHelp ? ['swipe'] : [];

@@ -6,6 +6,7 @@
  * 和参考成绩（setReference，通常是这台车在这条赛段的最好成绩）在同一距离的用时比。
  *
  * 'practice'：不倒计时，车第一次过线开始计时，不收车（回归脚本用）。其余：倒计时后放车，跑满收车。
+ * 无限公路（config.mode === 'endless'）：倒计时后放车，过起点线只记一圈环线，永远不收车，由玩家在暂停菜单里结束。
  */
 import { events } from '../core/events';
 import type { TrackSpline } from '../core/track/TrackSpline';
@@ -51,6 +52,7 @@ export class StageDirector implements IRaceDirector {
   private track: TrackSpline | null = null;
   private recs: Rec[] = [];
   private timed = true;
+  private endless = false;
   private timer = 0;
   private readonly refs = new Map<number, StageRun>();
 
@@ -75,6 +77,7 @@ export class StageDirector implements IRaceDirector {
     this.cars = cars;
     this.track = world.track;
     this.timed = cfg.sessionType !== 'practice';
+    this.endless = cfg.mode === 'endless';
     const splitCount = (world.trackDef.sectorEndCps?.length ?? 0) + 1;
     const entries: RaceEntry[] = world.cars.map((c, i) => ({
       carId: c.id,
@@ -106,7 +109,7 @@ export class StageDirector implements IRaceDirector {
       phase: this.timed ? 'idle' : 'racing',
       time: 0,
       lightsOn: 0,
-      totalLaps: Math.max(1, cfg.laps),
+      totalLaps: this.endless ? 0 : Math.max(1, cfg.laps),
       leaderLap: this.timed ? 1 : 0,
       entries,
       entryByCar,
@@ -151,7 +154,7 @@ export class StageDirector implements IRaceDirector {
       if (rec && rec.entry.status === 'racing') this.timing(rec, car, now, running);
     }
     this.classify();
-    if (this.timed && race.entries.every((e) => e.status !== 'racing')) this.setPhase('complete');
+    if (this.timed && !this.endless && race.entries.every((e) => e.status !== 'racing')) this.setPhase('complete');
   }
 
   /* ───────────────────────── 倒计时 ───────────────────────── */
@@ -236,7 +239,7 @@ export class StageDirector implements IRaceDirector {
       while (rec.trace.length <= k && rec.trace.length < Math.ceil(len / TRACE_STEP) + 2) rec.trace.push(e.currentLapTime);
       e.liveDelta = deltaAt(rec.ref, d, e.currentLapTime);
     } else e.liveDelta = NaN;
-    e.lap = this.timed ? Math.min(race.totalLaps, Math.max(1, lap)) : Math.max(0, lap);
+    e.lap = this.endless ? Math.max(1, lap) : this.timed ? Math.min(race.totalLaps, Math.max(1, lap)) : Math.max(0, lap);
   }
 
   private split(rec: Rec, index: number, now: number): void {
@@ -292,7 +295,7 @@ export class StageDirector implements IRaceDirector {
       e.splits[i] = 0;
       e.splitDelta[i] = NaN;
     }
-    if (this.timed && e.lapsCompleted >= race.totalLaps) {
+    if (this.timed && !this.endless && e.lapsCompleted >= race.totalLaps) {
       e.status = 'finished';
       e.finishTime = e.lapTimes.reduce((a, b) => a + b, 0);
       e.currentLapTime = 0;

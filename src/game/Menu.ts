@@ -154,6 +154,8 @@ export interface MenuCallbacks {
   onResume(): void;
   onRestart(): void;
   onQuit(): void;
+  /** 无限公路：结束这一程并结算。 */
+  onEndEndless(): void;
   onTune(id: string, value: number): void;
   onUi(): void;
 }
@@ -176,6 +178,8 @@ export class Menu {
   private portrait = false;
   private soundNote!: HTMLElement;
   private readonly pbLine: HTMLElement;
+  /** The pause menu was opened in an endless run (its settings page returns to the same pause menu). */
+  private endlessPause = false;
   private readonly toastEl: HTMLDivElement;
   private readonly busyEl: HTMLDivElement;
   private toastTimer = 0;
@@ -241,7 +245,27 @@ export class Menu {
         this.optButtons.push({ key, value, b });
       }
     };
-    // Six courses do not fit on one line at 390 px: two rows of three (B1).
+    // 模式：赛段（计时、奖牌、影子车）或无限公路（不停地开，记里程）。选无限公路时没有在跑长路的话，换到塞拉隆达。
+    el('span', '', opts, '模式');
+    const modeOpt = el('div', 'opt', opts);
+    for (const [text, m] of [
+      ['赛段计时', 'stage'],
+      ['无限公路', 'endless'],
+    ] as const) {
+      const b = el('button', '', modeOpt, text);
+      b.addEventListener('click', () => {
+        if (m === 'endless' && this.s.mode !== 'endless' && !COURSES.find((c) => c.id === this.s.trackId)?.longRoad) {
+          const long = COURSES.find((c) => c.longRoad);
+          if (long) this.s.trackId = long.id;
+        }
+        this.s.mode = m;
+        cb.onUi();
+        cb.onChange();
+        this.refresh();
+      });
+      this.optButtons.push({ key: 'mode', value: m, b });
+    }
+    // Nine courses: three rows of three.
     option(
       '赛道',
       'trackId',
@@ -325,6 +349,13 @@ export class Menu {
     stat('抓地', (spec.tyre.mu - 0.95) / 0.26, `μ ${spec.tyre.mu.toFixed(2)}`);
     for (const o of this.optButtons) o.b.classList.toggle('sel', (this.s as unknown as Record<string, unknown>)[o.key] === o.value);
     const course = COURSES.find((c) => c.id === this.s.trackId) ?? COURSES[0];
+    if (this.s.mode === 'endless') {
+      // The endless road: the longest distance so far with this car here.
+      const km = this.s.endlessBestKm?.[`${course.id}:${spec.id}`] ?? 0;
+      this.pbLine.innerHTML = `<span class="tg">无限公路 · 一直开，暂停里可结束结算</span><span class="num">${km > 0 ? `最远 ${km.toFixed(1)} km` : `<small>${spec.name} 还没开过</small>`}</span>`;
+      this.refreshHow();
+      return;
+    }
     // The stage: the medal times for this car, and the best run so far (with its medal).
     const t = stageTargets(course, spec.id, this.s.feel);
     const run = loadBest(course.id, spec.id, this.s.feel);
@@ -448,10 +479,11 @@ export class Menu {
     }
   }
 
-  showPause(): void {
+  showPause(endless = false): void {
+    this.endlessPause = endless;
     this.garage.style.display = 'none';
     const d = this.dialog();
-    el('h2', '', d, '暂停');
+    el('h2', '', d, endless ? '暂停 · 无限公路' : '暂停');
     this.audioLines(d);
     const o = el('div', 'opts', d);
     this.feelRow(o);
@@ -461,6 +493,7 @@ export class Menu {
     this.refreshFeelHint();
     this.buttons(d, [
       ['继续', () => this.cb.onResume(), true],
+      ...(endless ? ([['结束并结算', () => this.cb.onEndEndless()]] as [string, () => void][]) : []),
       ['重新开始', () => this.cb.onRestart()],
       ['回车库', () => this.cb.onQuit()],
       ['设置', () => this.showSettings(true)],
@@ -535,6 +568,23 @@ export class Menu {
     this.buttons(d, [
       ['再跑一次', () => this.cb.onRestart(), true],
       ['换车', () => this.cb.onQuit()],
+    ]);
+  }
+
+  /** 无限公路结算：这一程的里程、时间、平均时速、经过的垭口、绕完的环线、漂移分。 */
+  showEndless(o: { km: number; bestBefore: number; seconds: number; avgKmh: number; laps: number; passes: number; drift: number; driftBest: number }): void {
+    this.garage.style.display = 'none';
+    const d = this.dialog();
+    const record = o.km > 0.05 && o.km > o.bestBefore;
+    el('h2', '', d, `<span>无限公路${record && o.bestBefore > 0 ? ' <b style="color:var(--hot)">最远新纪录!</b>' : ''}</span><em style="font-size:38px">${o.km.toFixed(2)} km</em>`);
+    el('div', 'line', d, `<span>行驶时间</span><span class="num">${formatTime(o.seconds)}</span>`);
+    el('div', 'line', d, `<span>平均时速</span><span class="num">${Math.round(o.avgKmh)} km/h</span>`);
+    el('div', 'line', d, `<span>经过垭口 / 绕完环线</span><span class="num">${o.passes} 处 / ${o.laps} 圈</span>`);
+    if (o.bestBefore > 0) el('div', 'line', d, `<span>之前最远</span><span class="num">${o.bestBefore.toFixed(2)} km</span>`);
+    el('div', 'line', d, `<span>漂移总分${o.driftBest > 0 && o.drift > o.driftBest ? ' <b style="color:var(--hot)">新高!</b>' : ''}</span><span class="num">${Math.round(o.drift)}${o.driftBest > 0 ? ` <small style="opacity:.6">/ 最高 ${Math.round(Math.max(o.drift, o.driftBest))}</small>` : ''}</span>`);
+    this.buttons(d, [
+      ['再开一程', () => this.cb.onRestart(), true],
+      ['回车库', () => this.cb.onQuit()],
     ]);
   }
 
@@ -689,7 +739,7 @@ export class Menu {
       [
         '好了',
         () => {
-          if (inRace) this.showPause();
+          if (inRace) this.showPause(this.endlessPause);
           else this.showGarage();
         },
         true,

@@ -54,6 +54,8 @@ export interface DriverDef {
 }
 
 export type SurfaceType = 'asphalt' | 'kerb' | 'grass' | 'gravel' | 'runoff' | 'pit' | 'wall' | 'dirt' | 'mud' | 'snow' | 'ice';
+/** Scenery biome of a stretch of a long multi-biome road (塞拉隆达). */
+export type HighwayBiome = 'forest' | 'cliff' | 'meadow' | 'snow';
 export type TrackTheme = 'permanent' | 'street' | 'desert' | 'forest' | 'coastal' | 'touge' | 'autumn-dirt' | 'snow';
 /** Loose road kinds a rally stage can lay over its centreline. */
 export type LooseSurface = 'dirt' | 'mud' | 'snow' | 'ice';
@@ -78,6 +80,8 @@ export interface TrackControlPoint {
   /** What stands beyond the verge on each side for the segment starting here (scenery only; physics ignores it). */
   sideL?: 'cliff' | 'rail' | 'trees' | 'open' | 'wall' | 'field';
   sideR?: 'cliff' | 'rail' | 'trees' | 'open' | 'wall' | 'field';
+  /** Scenic biome for multi-biome long roads (scenery only; the road surface comes from looseZones). */
+  biome?: HighwayBiome;
 }
 
 export interface TrackCorner {
@@ -142,6 +146,10 @@ export interface TrackDefinition {
   relief?: ReliefFeature[];
   /** [戊] Stretches of loose road (gravel), whole width or one side only. */
   looseZones?: LooseZone[];
+  /** A long road: streamed scenery in chunks, heading-up radar instead of the whole-course map. */
+  longRoad?: boolean;
+  /** Named places along the road (mountain passes, villages), at control points. */
+  landmarks?: { cp: number; name: string; elevM?: number; biome?: HighwayBiome }[];
 }
 
 /** [戊] A feature in the road surface, placed at control point `cp` plus `at` metres, `len` metres long. */
@@ -170,7 +178,7 @@ export interface LooseZone {
  * Session configuration & results
  * ──────────────────────────────────────────────────────────────────────────────────────────── */
 
-export type GameMode = 'quick-race' | 'grand-prix' | 'time-trial';
+export type GameMode = 'quick-race' | 'grand-prix' | 'time-trial' | 'endless';
 export type SessionType = 'practice' | 'qualifying' | 'race';
 export type GridOrderRule = 'performance' | 'random' | 'reverse' | 'qualifying';
 /** 'front': only ease off for spinning FRONT driven wheels (keeps the steering alive, leaves rear wheelspin to the driver). */

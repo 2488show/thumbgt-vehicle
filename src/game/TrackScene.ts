@@ -9,6 +9,7 @@ import type { TrackDefinition } from '../core/types';
 import { TRACK } from '../core/constants';
 import { INK, PAL, Soup, lin, noise2, outlineGeometry, outlineMat, rng, toonMat } from './toon';
 import { getChaletWindowTex, getRallyTapeTex, getRoadTextures } from './RallyMaterials';
+import { buildLongHighwayScene } from './LongHighwayScene';
 
 const STEP = 2;
 const SHELF = 12;
@@ -24,6 +25,15 @@ export interface TrackScene {
   /** Unit vector towards the sun. */
   sunDir: THREE.Vector3;
   triangles: number;
+  /** Optional per-frame streaming update for long multi-biome highways. */
+  update?(
+    carPos: THREE.Vector3,
+    carS: number,
+    scene?: THREE.Scene,
+    renderer?: THREE.WebGLRenderer,
+    hemi?: THREE.HemisphereLight,
+    sunLight?: THREE.DirectionalLight,
+  ): void;
   dispose(): void;
 }
 
@@ -160,6 +170,7 @@ function nearestOf(X: Float32Array, Z: Float32Array, list: Int32Array, x: number
 }
 
 export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): TrackScene => {
+  if (def.longRoad || track.length > 4500) return buildLongHighwayScene(track, def);
   const group = new THREE.Group();
   const disposables: { dispose(): void }[] = [];
   const flat = !!def.flat;

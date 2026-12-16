@@ -9,7 +9,7 @@
 import * as THREE from 'three';
 import { GRID_SIZE, TRACK } from '../constants';
 import { angleDelta, clamp, lerp, loopDelta, smoothstep, wrap } from '../math';
-import type { DrsZoneDef, LooseSurface, LooseZone, ReliefFeature, SurfaceType, TrackControlPoint, TrackDefinition, TrackTheme } from '../types';
+import type { DrsZoneDef, HighwayBiome, LooseSurface, LooseZone, ReliefFeature, SurfaceType, TrackControlPoint, TrackDefinition, TrackTheme } from '../types';
 
 /**
  * [戊] Surface type returned on loose (gravel) road. Physics has no 'dirt' type yet (its friction table lives in
@@ -826,6 +826,17 @@ export class TrackSpline {
   /** Left unit vector at s (XZ). */
   leftAt(s: number, out = _v2): THREE.Vector3 {
     return out.copy(this.sample(s, _scratchSample).left);
+  }
+
+  /** Scenery biome at s on a multi-biome long road, or null on single-theme courses. */
+  biomeAt(s: number): HighwayBiome | null {
+    return this.def.controlPoints[this.sampleAt(s).cpIndex]?.biome ?? null;
+  }
+
+  /** Landmarks (passes, villages) with their position s along the road. */
+  landmarksWithS(): { name: string; elevM?: number; biome?: HighwayBiome; s: number }[] {
+    const n = this.cpS.length;
+    return (this.def.landmarks ?? []).map((lm) => ({ name: lm.name, elevM: lm.elevM, biome: lm.biome, s: this.cpS[clamp(lm.cp, 0, n - 1)] }));
   }
 }
 

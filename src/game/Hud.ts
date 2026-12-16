@@ -205,6 +205,11 @@ export class Hud {
   private mapBase: HTMLCanvasElement | null = null;
   private last = { pos: -1, of: -1, lap: -1, laps: -1, pb: -2, lastLap: -1 };
   private lastDelta = '';
+  // Endless road: distance driven this run and the longest before it (km).
+  private endless = false;
+  private bestKm = 0;
+  private endlessKm = 0;
+  private shownEndless = '';
   private lastKm = '';
   private frame = 0;
   /** Gauge face drawn once per car and size; only the needle, lamps and numbers are drawn each frame. */
@@ -330,8 +335,12 @@ export class Hud {
    * A new stage: the personal best of this car on this course (0 = never run), the medal times, the pacenotes and
    * a clean slate.
    */
-  begin(pb: number, solo: boolean, stage?: { targets: StageTargets; notes: Pacenote[]; track: TrackSpline }): void {
+  begin(pb: number, solo: boolean, stage?: { targets: StageTargets | null; notes: Pacenote[]; track: TrackSpline; endless?: { bestKm: number } }): void {
     this.pb = pb > 0 ? pb : 0;
+    this.endless = !!stage?.endless;
+    this.bestKm = stage?.endless?.bestKm ?? 0;
+    this.endlessKm = 0;
+    this.shownEndless = '';
     this.targets = stage?.targets ?? null;
     this.notes = stage?.notes ?? [];
     this.track = stage?.track ?? null;
@@ -538,6 +547,11 @@ export class Hud {
     return this.cockpit;
   }
 
+  /** Endless road: the distance driven this run (km), set by the game each frame. */
+  setEndlessKm(km: number): void {
+    this.endlessKm = km;
+  }
+
   /** Big centre call-out. `zh` picks the Chinese face; `hold` keeps it up a little longer. */
   shout(text: string, zh = false, hold = false): void {
     const b = this.big;
@@ -593,7 +607,19 @@ export class Hud {
         L.of = n;
       }
       const stage = race.totalLaps === 1 && this.track;
-      if (stage) {
+      if (this.endless) {
+        // Endless road: the distance driven, the time on the road, the longest so far.
+        const km = this.endlessKm.toFixed(1);
+        const best = Math.max(this.bestKm, this.endlessKm).toFixed(1);
+        const key = `${km}|${best}`;
+        if (key !== this.shownEndless) {
+          this.shownEndless = key;
+          this.lapN.textContent = km;
+          (this.lapN.previousElementSibling as HTMLElement).textContent = '里程 km';
+          this.timeBest.innerHTML = `<span>最远</span><span class="num">${best} km</span>`;
+        }
+        if (this.frame % 3 === 0) this.timeNow.textContent = fmt(race.phase === 'racing' || race.phase === 'green' ? race.time : 0);
+      } else if (stage) {
         // A stage: how far along it, not which lap.
         const km = `${(Math.min(e.runDistance, this.track!.length) / 1000).toFixed(1)}/${(this.track!.length / 1000).toFixed(1)}`;
         if (km !== this.lastKm) {
@@ -610,8 +636,8 @@ export class Hud {
           L.laps = race.totalLaps;
         }
       }
-      const running = race.phase === 'racing' || race.phase === 'green' || race.phase === 'finished';
-      if (this.frame % 3 === 0) this.timeNow.textContent = fmt(running && e.status === 'racing' ? e.currentLapTime : e.status === 'finished' ? e.finishTime : 0);
+      const running = !this.endless && (race.phase === 'racing' || race.phase === 'green' || race.phase === 'finished');
+      if (!this.endless && this.frame % 3 === 0) this.timeNow.textContent = fmt(running && e.status === 'racing' ? e.currentLapTime : e.status === 'finished' ? e.finishTime : 0);
       // Live gap to the best run at this point of the stage (only once there is a best run to race).
       if (this.frame % 6 === 0) {
         const d = e.status === 'racing' && running ? e.liveDelta : NaN;
@@ -626,7 +652,7 @@ export class Hud {
         if (e.lastLap > 0 && (!(this.pb > 0) || e.lastLap < this.pb)) this.pb = e.lastLap;
         L.lastLap = e.lastLap;
       }
-      if (this.pb !== L.pb) {
+      if (!this.endless && this.pb !== L.pb) {
         // The next medal still to win (or the best time, once gold is in hand).
         const t = this.targets;
         let tg = '';
@@ -1085,6 +1111,79 @@ export class Hud {
     const g = this.map.getContext('2d');
     if (!g || this.mapPts.length < 4) return;
     const size = this.map.width;
+    if (world.trackDef.longRoad) {
+      // A long road: a heading-up radar of the next few hundred metres (the whole 19 km course would be a scribble).
+      // Heading-up centered GPS radar (±480m window) so upcoming hairpins on 19km stages are crystal clear!
+      const half = size * 0.5;
+      const r = size * 0.44;
+      const radRange = 480;
+      const scale = r / radRange;
+      const track = world.track;
+      const L = track.length;
+      const carS = player.track.s;
+      const q = player.quaternion;
+      const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
+      // Car forward (+Z rotated by yaw) -> screen UP (-Y), car RIGHT (-left) -> screen RIGHT (+X)
+      const fwdX = Math.sin(yaw);
+      const fwdZ = Math.cos(yaw);
+      const rgtX = -fwdZ;
+      const rgtZ = fwdX;
+      const toRadar = (wx: number, wz: number): [number, number] => {
+        const dx = wx - player.position.x;
+        const dz = wz - player.position.z;
+        return [half + (dx * rgtX + dz * rgtZ) * scale, half - (dx * fwdX + dz * fwdZ) * scale];
+      };
+      g.clearRect(0, 0, size, size);
+      g.save();
+      g.beginPath();
+      g.arc(half, half, r, 0, Math.PI * 2);
+      g.fillStyle = 'rgba(20,16,30,.58)';
+      g.fill();
+      g.lineWidth = size * 0.032;
+      g.strokeStyle = '#1a1420';
+      g.stroke();
+      g.clip();
+      const stepM = 18;
+      // Background road ribbon (-220m .. +620m along route)
+      const drawArc = (sFrom: number, sTo: number, col: string, lw: number): void => {
+        g.beginPath();
+        for (let d = sFrom; d <= sTo; d += stepM) {
+          const p = track.sample(((carS + d) % L + L) % L).position;
+          const [rx, ry] = toRadar(p.x, p.z);
+          if (d === sFrom) g.moveTo(rx, ry);
+          else g.lineTo(rx, ry);
+        }
+        g.lineCap = 'round';
+        g.lineJoin = 'round';
+        g.strokeStyle = col;
+        g.lineWidth = lw;
+        g.stroke();
+      };
+      drawArc(-220, 620, '#1a1420', size * 0.095);
+      drawArc(-220, 620, '#f4ecd8', size * 0.052);
+      drawArc(0, 420, '#2bd3b3', size * 0.048);
+      for (const c of world.cars) {
+        if (c.id === player.id) continue;
+        const [rx, ry] = toRadar(c.position.x, c.position.z);
+        g.beginPath();
+        g.arc(rx, ry, size * 0.035, 0, Math.PI * 2);
+        g.fillStyle = world.teamById[c.teamId]?.primaryColor ?? '#888';
+        g.fill();
+      }
+      // Center player triangle pointing up
+      g.beginPath();
+      g.moveTo(half, half - size * 0.075);
+      g.lineTo(half - size * 0.055, half + size * 0.055);
+      g.lineTo(half + size * 0.055, half + size * 0.055);
+      g.closePath();
+      g.fillStyle = '#ffc65a';
+      g.fill();
+      g.lineWidth = size * 0.02;
+      g.strokeStyle = '#1a1420';
+      g.stroke();
+      g.restore();
+      return;
+    }
     if (!this.mapBase) {
       let x0 = 1e9;
       let x1 = -1e9;
