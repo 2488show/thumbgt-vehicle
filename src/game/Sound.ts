@@ -7,10 +7,17 @@
  * is bright and buzzy all the way up. The filter is the exhaust: fixed resonances that do not move with the revs,
  * which is why an engine "opens up" as its harmonics sweep through them. Load crossfades a hard on-throttle spectrum
  * with a softer overrun one. On top: induction roar (noise breathing in time with the firing), turbo whistle and
- * blow-off, limiter cut, shift thump, overrun pops, tyre howl and screech, wind that goes hollow in a slipstream.
+ * blow-off, limiter cut, overrun pops, wind that goes hollow in a slipstream.
+ *
+ * A gear change is a sequence on the audio clock (never a timer): ignition cut, lever out, neutral, lever home, engine
+ * back, and on a downshift a blip of the revs. Tyres are layered by slide angle against the sweet zone (hiss while
+ * gripping, full screech inside it, a chattering scrub past it); loose ground crunches instead. The exit push has
+ * its own whoomp and rush. Mixer groups (engine / shift / tyre / fx / wind) let tools/audio render each on its own.
  */
 import { specOf, type CarSpec, type EngineSpec } from '../core/cars';
-import type { CarState, World } from '../core/types';
+import { CONTROL_PRESETS } from '../core/controls';
+import type { CarState, SurfaceType, World } from '../core/types';
+import { ARC } from '../physics/CarSim';
 
 const H = 384;
 /** Level of the player's own engine before the master bus (the offline check puts full load near −15 dB RMS). */
@@ -53,7 +60,7 @@ const spectrum = (e: EngineSpec, load: boolean): { real: Float32Array; imag: Flo
   return { real, imag };
 };
 
-const noiseBuffer = (ctx: AudioContext, seconds: number): AudioBuffer => {
+const noiseBuffer = (ctx: BaseAudioContext, seconds: number): AudioBuffer => {
   const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * seconds), ctx.sampleRate);
   const d = buf.getChannelData(0);
   for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
@@ -74,7 +81,7 @@ const softClip = (amount: number): Float32Array<ArrayBuffer> => {
 
 class EngineVoice {
   readonly out: GainNode;
-  private readonly ctx: AudioContext;
+  private readonly ctx: BaseAudioContext;
   private readonly e: EngineSpec;
   private readonly oscLoad: OscillatorNode;
   private readonly oscCoast: OscillatorNode;
@@ -82,6 +89,8 @@ class EngineVoice {
   private readonly gCoast: GainNode;
   private readonly tone: BiquadFilterNode;
   private readonly cut: GainNode;
+  /** Clutch / ignition cut on a shift: scheduled on the audio clock, never overwritten by set(). */
+  private readonly duck: GainNode;
   private readonly limiterLfo: OscillatorNode;
   private readonly limiterDepth: GainNode;
   private readonly intakeGain: GainNode | null = null;
@@ -93,7 +102,7 @@ class EngineVoice {
   private readonly sources: AudioScheduledSourceNode[] = [];
   private level = 1;
 
-  constructor(ctx: AudioContext, spec: CarSpec, noise: AudioBuffer, full: boolean) {
+  constructor(ctx: BaseAudioContext, spec: CarSpec, noise: AudioBuffer, full: boolean) {
     this.ctx = ctx;
     const e = spec.engine;
     this.e = e;
@@ -177,9 +186,12 @@ class EngineVoice {
     this.limiterDepth.connect(this.cut.gain);
     this.tone.connect(this.cut);
 
+    this.duck = keep(ctx.createGain());
+    this.duck.gain.value = 1;
+    this.cut.connect(this.duck);
     this.out = keep(ctx.createGain());
     this.out.gain.value = 0;
-    this.cut.connect(this.out);
+    this.duck.connect(this.out);
 
     if (full) {
       // Induction: noise that breathes with the firing pulses.
@@ -257,13 +269,28 @@ class EngineVoice {
     }
   }
 
-  /** Clutch out for a moment. */
-  dip(seconds: number): void {
+  /**
+   * Shape the shift cut: `points` are [seconds from now, level] pairs, reached by straight ramps. The engine is
+   * cut while the clutch is out and comes back when the gear is home.
+   */
+  duckShape(points: [number, number][], delay = 0): void {
     const t = this.ctx.currentTime;
-    this.level = 1;
-    this.out.gain.cancelScheduledValues(t);
-    this.out.gain.setTargetAtTime(this.out.gain.value * 0.35, t, 0.012);
-    void seconds;
+    const g = this.duck.gain;
+    if (delay > 0) {
+      // Let the shift already in progress finish its shape up to `delay`, then carry on from there.
+      g.cancelScheduledValues(t + delay);
+    } else {
+      g.cancelScheduledValues(t);
+      g.setValueAtTime(g.value, t);
+    }
+    for (const [dt, v] of points) g.linearRampToValueAtTime(v, t + delay + dt);
+  }
+
+  /** Back to full level at once (a pause or a restart must not leave the engine ducked). */
+  unduck(): void {
+    const t = this.ctx.currentTime;
+    this.duck.gain.cancelScheduledValues(t);
+    this.duck.gain.setValueAtTime(1, t);
   }
 
   stop(): void {
@@ -283,90 +310,286 @@ class EngineVoice {
   }
 }
 
+/* ───────────────────────── what the sound reads from a car ───────────────────────── */
+
+/** Everything the player's sound needs from one frame. The offline renderer (tools/audio) feeds these directly. */
+export interface SoundFrame {
+  rpm: number;
+  throttle: number;
+  boost: number;
+  limiter: boolean;
+  gear: number;
+  /** |speed| in m/s. */
+  speed: number;
+  /** |slide angle| as a share of this car's full angle (the sweet zone is ARC.sweetLo..sweetHi of it). */
+  slide: number;
+  /** Per wheel: on the ground, what it is on, combined slip (1 ≈ peak grip), |slip angle| in rad, locked. */
+  wheels: { contact: boolean; surface: SurfaceType; slip: number; slipAngle: number; locked: boolean }[];
+  /** 0..1 exit push, 0..1 stored charge. */
+  exitBoost: number;
+  driftCharge: number;
+  slipstream: number;
+}
+
+const wrapPi = (a: number): number => {
+  while (a > Math.PI) a -= 2 * Math.PI;
+  while (a < -Math.PI) a += 2 * Math.PI;
+  return a;
+};
+const clamp = (v: number, lo: number, hi: number): number => (v < lo ? lo : v > hi ? hi : v);
+const smooth = (a: number, b: number, x: number): number => {
+  const t = clamp((x - a) / (b - a), 0, 1);
+  return t * t * (3 - 2 * t);
+};
+
+/** Signed slide angle of a car (rad, nose relative to the direction of travel); 0 when nearly stopped. */
+export const slideAngle = (car: CarState): number => {
+  const q = car.quaternion;
+  const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
+  return car.speedAbs > 6 ? wrapPi(yaw - Math.atan2(car.velocity.x, car.velocity.z)) : 0;
+};
+
+/** The full slide angle of a car (rad): the thumb pulled all the way. */
+export const fullAngle = (car: CarState): number => (CONTROL_PRESETS.thumb.driftMax ?? 0.7) * (specOf(car.specId).slide ?? 1);
+
+export const frameOf = (car: CarState): SoundFrame => {
+  const e = car.engine;
+  return {
+    rpm: e.rpm,
+    throttle: e.throttle,
+    boost: e.boost,
+    limiter: e.limiter,
+    gear: e.gear,
+    speed: car.speedAbs,
+    slide: Math.min(1.6, Math.abs(slideAngle(car)) / Math.max(0.1, fullAngle(car))),
+    wheels: car.wheels.map((w) => ({ contact: w.contact, surface: w.surface, slip: w.slip, slipAngle: Math.abs(w.slipAngle), locked: w.locked })),
+    exitBoost: e.exitBoost ?? 0,
+    driftCharge: e.driftCharge ?? 0,
+    slipstream: car.aero.slipstream,
+  };
+};
+
+/** Paved (screech) or loose (crunch). Anything new a track adds counts as loose. */
+const paved = (s: SurfaceType): boolean => s === 'asphalt' || s === 'kerb' || s === 'pit';
+
+/* ───────────────────────── the mixer ───────────────────────── */
+
+/**
+ * How the game gets past the iPhone ring/silent switch.
+ * - 'loud': ask for the media ("playback") audio session, so the game is heard with the switch on silent. The price:
+ *   iOS stops whatever music was playing in the background. On systems without `navigator.audioSession` (before
+ *   iOS 17) the only way in is a looping silent media element, which also puts a player on the lock screen; it now
+ *   plays only while a race is running and is torn down (no source) on pause, in the garage and when the page hides.
+ * - 'mix': the "ambient" session: mixes with background music, but the silent switch mutes the game.
+ * Both at once is not possible on iOS: the category that ignores the switch is the one that interrupts other audio.
+ */
+export type RingerMode = 'loud' | 'mix';
+export const DEFAULT_RINGER: RingerMode = 'loud';
+
+/** Mixer groups. The offline check renders them one at a time. */
+export type SoundGroup = 'engine' | 'shift' | 'tyre' | 'fx' | 'wind';
+const GROUPS: SoundGroup[] = ['engine', 'shift', 'tyre', 'fx', 'wind'];
+
+interface Pan {
+  node: AudioNode;
+  set(p: number, t: number): void;
+}
+
+/** A stereo panner, or (where there is none) a plain pass-through. */
+const makePan = (ctx: BaseAudioContext): Pan => {
+  if (typeof (ctx as { createStereoPanner?: unknown }).createStereoPanner === 'function') {
+    try {
+      const p = ctx.createStereoPanner();
+      return { node: p, set: (v, t) => p.pan.setTargetAtTime(v, t, 0.05) };
+    } catch {
+      /* fall through */
+    }
+  }
+  const g = ctx.createGain();
+  return { node: g, set: () => undefined };
+};
+
 interface Rival {
   carId: number;
   voice: EngineVoice;
-  pan: StereoPannerNode;
+  pan: Pan;
 }
+
+/** A crunch: sparse random grains of noise. Looped and sped up with the car, it is gravel under the tyres. */
+const crunchBuffer = (ctx: BaseAudioContext, seconds: number): AudioBuffer => {
+  const sr = ctx.sampleRate;
+  const buf = ctx.createBuffer(1, Math.floor(sr * seconds), sr);
+  const d = buf.getChannelData(0);
+  const decay = Math.exp(-1 / (sr * 0.0016));
+  let env = 0;
+  let amp = 0;
+  for (let i = 0; i < d.length; i++) {
+    if (Math.random() < 900 / sr) {
+      amp = 0.25 + 0.75 * Math.random() ** 2;
+      env = 1;
+    }
+    env *= decay;
+    d[i] = (Math.random() * 2 - 1) * env * amp;
+  }
+  return buf;
+};
+
+/** A one-shot event, logged when `log` is on (the offline check measures around these times). */
+export interface SoundEvent {
+  t: number;
+  kind: string;
+}
+
+/** Rivals closer than this get an engine voice; further than RIVAL_FAR lose it again. At most RIVAL_VOICES at once. */
+const RIVAL_NEAR = 110;
+const RIVAL_FAR = 150;
+const RIVAL_VOICES = 3;
 
 export class Sound {
   volume = 0.8;
   muted = false;
+  /** See RingerMode. The settings screen (work package 丁) may offer the choice; this is the default. */
+  ringer: RingerMode = DEFAULT_RINGER;
+  /** Overall level of the gear-lever sounds (1 = as designed). */
+  shiftLevel = 1;
 
-  private ctx: AudioContext | null = null;
+  private ctx: BaseAudioContext | null = null;
+  private live: AudioContext | null = null;
   private master: GainNode | null = null;
   private bus: GainNode | null = null;
+  private groups: Partial<Record<SoundGroup, GainNode>> = {};
   private noise: AudioBuffer | null = null;
+  private crunch: AudioBuffer | null = null;
   private player: EngineVoice | null = null;
-  private rivals: Rival[] = [];
+  private playerSpec: CarSpec | null = null;
+  private rivals = new Map<number, Rival>();
   private preview: { voice: EngineVoice; t: number; spec: CarSpec } | null = null;
   // Continuous layers.
   private windGain: GainNode | null = null;
   private windFilter: BiquadFilterNode | null = null;
   private buffetDepth: GainNode | null = null;
+  private hiss: { f: BiquadFilterNode; g: GainNode } | null = null;
   private squealF: { f: BiquadFilterNode; g: GainNode } | null = null;
-  private squealR: { f: BiquadFilterNode; g: GainNode } | null = null;
+  private squealR: { f: BiquadFilterNode; f2: BiquadFilterNode; g: GainNode } | null = null;
+  private squealR2: { f: BiquadFilterNode; g: GainNode } | null = null;
+  private harsh: { f: BiquadFilterNode; g: GainNode; lfo: OscillatorNode } | null = null;
   private rumbleGain: GainNode | null = null;
-  private gravelGain: GainNode | null = null;
+  private gravel: { src: AudioBufferSourceNode; f: BiquadFilterNode; g: GainNode; body: GainNode } | null = null;
+  private push: { f: BiquadFilterNode; g: GainNode; whine: OscillatorNode; wg: GainNode } | null = null;
   private layerNodes: AudioNode[] = [];
   private layerSources: AudioScheduledSourceNode[] = [];
+  /** One-shots that are playing or waiting to start: a pause or a restart stops them. */
+  private shots = new Set<AudioScheduledSourceNode>();
   private lastGear = 0;
   private lastThrottle = 0;
   private lastBoost = 0;
+  private lastPush = 0;
   private popTimer = 0;
   private wasLimiter = false;
+  // The shift in progress.
+  private shiftAge = 9;
+  private shiftDur = 0.2;
+  private shiftUp = true;
+  private blipRpm = 0;
+  private shiftHome = 0.1;
+  private racing = false;
   /** Set by the game to draw a flame / word when the exhaust bangs. */
   onPop: ((big: boolean) => void) | null = null;
   onShift: ((down: boolean) => void) | null = null;
   private paused = false;
   onBlowOff: (() => void) | null = null;
+  /** Offline check: one-shot events with their audio-clock times. */
+  log: SoundEvent[] | null = null;
 
   /** Must be called from a user gesture at least once. */
   resume(): void {
-    if (!this.ctx) {
+    if (!this.live) {
       const AC = window.AudioContext ?? (window as unknown as { webkitAudioContext?: typeof AudioContext }).webkitAudioContext;
       if (!AC) return;
       try {
-        this.ctx = new AC({ latencyHint: 'interactive' });
+        this.live = new AC({ latencyHint: 'interactive' });
       } catch {
         return;
       }
-      const ctx = this.ctx;
-      this.master = ctx.createGain();
-      this.master.gain.value = this.muted ? 0 : this.volume;
-      const comp = ctx.createDynamicsCompressor();
-      comp.threshold.value = -14;
-      comp.knee.value = 12;
-      comp.ratio.value = 5;
-      comp.attack.value = 0.004;
-      comp.release.value = 0.18;
-      this.bus = ctx.createGain();
-      this.bus.gain.value = 0.9;
-      this.bus.connect(comp);
-      comp.connect(this.master);
-      this.master.connect(ctx.destination);
-      this.noise = noiseBuffer(ctx, 2.5);
+      this.attach(this.live);
+      document.addEventListener('visibilitychange', () => {
+        if (document.hidden) this.releasePhone();
+      });
     }
     // 'interrupted' is what iPhones report after a call or a switch of app.
-    if (this.ctx.state !== 'running') void this.ctx.resume().catch(() => undefined);
+    if (this.live.state !== 'running') void this.live.resume().catch(() => undefined);
     this.unlockPhone();
+  }
+
+  /** Build the mixer on a context (the live one, or an offline one for the check). */
+  private attach(ctx: BaseAudioContext): void {
+    this.ctx = ctx;
+    this.master = ctx.createGain();
+    this.master.gain.value = this.muted ? 0 : this.volume;
+    const comp = ctx.createDynamicsCompressor();
+    comp.threshold.value = -14;
+    comp.knee.value = 12;
+    comp.ratio.value = 5;
+    comp.attack.value = 0.004;
+    comp.release.value = 0.18;
+    this.bus = ctx.createGain();
+    this.bus.gain.value = 0.9;
+    for (const g of GROUPS) {
+      const n = ctx.createGain();
+      n.connect(this.bus);
+      this.groups[g] = n;
+    }
+    this.bus.connect(comp);
+    comp.connect(this.master);
+    this.master.connect(ctx.destination);
+    this.noise = noiseBuffer(ctx, 2.5);
+    this.crunch = crunchBuffer(ctx, 1.7);
+  }
+
+  private out(g: SoundGroup): GainNode {
+    return this.groups[g] as GainNode;
   }
 
   private unlocked = false;
   private silent: HTMLAudioElement | null = null;
-  /**
-   * iPhones play Web Audio as "ambient" sound, which the ring/silent switch mutes. Asking for the playback session
-   * (and, on older systems, keeping a silent media element playing) makes the game audible like a video would be.
-   */
-  private unlockPhone(): void {
-    const ctx = this.ctx;
-    if (!ctx) return;
+  private silentUrl = '';
+
+  /** Choose how the game treats the silent switch (see RingerMode). Takes effect at once. */
+  setRinger(mode: RingerMode): void {
+    this.ringer = mode;
+    if (mode === 'mix') this.stopSilent();
+    this.applySession();
+    if (mode === 'loud' && this.racing && !this.paused) this.playSilent();
+  }
+
+  private get session(): { type: string } | undefined {
     try {
-      const session = (navigator as unknown as { audioSession?: { type: string } }).audioSession;
-      if (session && session.type !== 'playback') session.type = 'playback';
+      return (navigator as unknown as { audioSession?: { type: string } }).audioSession;
+    } catch {
+      return undefined;
+    }
+  }
+
+  private applySession(): void {
+    const s = this.session;
+    if (!s) return;
+    const want = this.ringer === 'loud' ? 'playback' : 'ambient';
+    try {
+      if (s.type !== want) s.type = want;
     } catch {
       /* not supported */
     }
+  }
+
+  /**
+   * iPhones play Web Audio as "ambient" sound, which the ring/silent switch mutes. In 'loud' mode we ask for the
+   * playback session; only where that API is missing do we fall back to a silent media element, and only in a race.
+   */
+  private unlockPhone(): void {
+    const ctx = this.live;
+    if (!ctx) return;
+    this.applySession();
+    if (this.racing && !this.paused) this.playSilent();
     if (this.unlocked && ctx.state === 'running') return;
     try {
       // A one-sample silent buffer started inside the gesture wakes the output on every browser.
@@ -374,7 +597,17 @@ export class Sound {
       src.buffer = ctx.createBuffer(1, 1, ctx.sampleRate);
       src.connect(ctx.destination);
       src.start(0);
-      if (!this.silent) {
+      this.unlocked = true;
+    } catch {
+      /* nothing more to try */
+    }
+  }
+
+  /** The old-iPhone fallback: a looping silent clip, only while racing in 'loud' mode, only without audioSession. */
+  private playSilent(): void {
+    if (this.ringer !== 'loud' || this.session || typeof Audio === 'undefined') return;
+    try {
+      if (!this.silentUrl) {
         const n = 4410;
         const bytes = new Uint8Array(44 + n);
         const v = new DataView(bytes.buffer);
@@ -396,25 +629,55 @@ export class Sound {
         bytes.fill(128, 44);
         let bin = '';
         for (let i = 0; i < bytes.length; i++) bin += String.fromCharCode(bytes[i]);
-        const el = new Audio(`data:audio/wav;base64,${btoa(bin)}`);
+        this.silentUrl = `data:audio/wav;base64,${btoa(bin)}`;
+      }
+      if (!this.silent) {
+        const el = new Audio();
         el.loop = true;
         el.setAttribute('playsinline', '');
+        el.setAttribute('x-webkit-airplay', 'deny');
+        (el as unknown as { disableRemotePlayback: boolean }).disableRemotePlayback = true;
         this.silent = el;
       }
-      void this.silent.play().catch(() => undefined);
-      this.unlocked = true;
+      if (!this.silent.src) this.silent.src = this.silentUrl;
+      if (this.silent.paused) void this.silent.play().catch(() => undefined);
     } catch {
       /* nothing more to try */
     }
   }
 
+  /** Take the silent clip down completely, so no player is left on the lock screen. */
+  private stopSilent(): void {
+    const el = this.silent;
+    if (!el) return;
+    try {
+      el.pause();
+      el.removeAttribute('src');
+      el.load();
+    } catch {
+      /* ignore */
+    }
+    try {
+      const ms = (navigator as unknown as { mediaSession?: { playbackState: string } }).mediaSession;
+      if (ms) ms.playbackState = 'none';
+    } catch {
+      /* ignore */
+    }
+  }
+
+  /** The page went to the background: let go of the phone's audio. */
+  private releasePhone(): void {
+    this.stopSilent();
+    this.stopShots();
+  }
+
   /** 'running' | 'suspended' | 'none' — for the on-screen sound indicator. */
   get state(): string {
-    return this.ctx ? this.ctx.state : 'none';
+    return this.live ? this.live.state : 'none';
   }
 
   get ready(): boolean {
-    return !!this.ctx && this.ctx.state === 'running';
+    return !!this.live && this.live.state === 'running';
   }
 
   setVolume(v: number): void {
@@ -429,44 +692,68 @@ export class Sound {
 
   setPaused(p: boolean): void {
     this.paused = p;
-    if (!this.ctx || !this.master) return;
-    this.master.gain.setTargetAtTime(p || this.muted ? 0 : this.volume, this.ctx.currentTime, 0.05);
+    if (p) {
+      // Nothing scheduled may go off behind the pause menu, and the engine must not come back ducked.
+      this.stopShots();
+      this.shiftAge = 9;
+      this.player?.unduck();
+      this.stopSilent();
+    } else if (this.racing) this.playSilent();
+    this.applyMaster();
   }
 
   private applyMaster(): void {
     if (this.ctx && this.master) this.master.gain.setTargetAtTime(this.muted || this.paused ? 0 : this.volume, this.ctx.currentTime, 0.03);
   }
 
+  /** Stop every one-shot that is playing or waiting. */
+  private stopShots(): void {
+    for (const s of this.shots) {
+      try {
+        s.stop();
+      } catch {
+        /* not started yet or already stopped */
+      }
+    }
+    this.shots.clear();
+  }
+
+  /** Offline check: level of one mixer group (0 mutes it). */
+  setGroup(g: SoundGroup, level: number): void {
+    const n = this.groups[g];
+    if (n) n.gain.value = level;
+  }
+
   /* ───────────────────────── race ───────────────────────── */
 
   startRace(world: World): void {
+    const me = world.cars[world.playerCarId];
+    this.begin(specOf(me.specId), me.engine.gear);
+    this.racing = true;
+    if (!this.paused) this.playSilent();
+  }
+
+  /** Player's engine and the continuous layers. */
+  private begin(spec: CarSpec, gear: number): void {
     this.stopRace();
     const ctx = this.ctx;
-    if (!ctx || !this.bus || !this.noise) return;
-    const bus = this.bus;
-    const me = world.cars[world.playerCarId];
-    this.player = new EngineVoice(ctx, specOf(me.specId), this.noise, true);
-    this.player.out.connect(bus);
-    for (const car of world.cars) {
-      if (car.isPlayer) continue;
-      const voice = new EngineVoice(ctx, specOf(car.specId), this.noise, false);
-      const pan = ctx.createStereoPanner();
-      voice.out.connect(pan);
-      pan.connect(bus);
-      this.rivals.push({ carId: car.id, voice, pan });
-    }
+    if (!ctx || !this.bus || !this.noise || !this.crunch) return;
+    this.player = new EngineVoice(ctx, spec, this.noise, true);
+    this.player.out.connect(this.out('engine'));
+    this.playerSpec = spec;
     const keep = <T extends AudioNode>(n: T): T => {
       this.layerNodes.push(n);
       return n;
     };
-    const loop = (rate = 1): AudioBufferSourceNode => {
+    const loop = (rate = 1, buffer = this.noise): AudioBufferSourceNode => {
       const n = keep(ctx.createBufferSource());
-      n.buffer = this.noise;
+      n.buffer = buffer;
       n.loop = true;
       n.playbackRate.value = rate;
       this.layerSources.push(n);
       return n;
     };
+    const tyre = this.out('tyre');
     // Wind, with a slow flutter that only comes in when the air is someone else's wake.
     {
       const n = loop(0.9);
@@ -488,11 +775,25 @@ export class Sound {
       n.connect(this.windFilter);
       this.windFilter.connect(flutter);
       flutter.connect(this.windGain);
-      this.windGain.connect(bus);
+      this.windGain.connect(this.out('wind'));
     }
-    // Tyres: fronts scrub low, rears scream higher.
-    const squeal = (f0: number, q: number): { f: BiquadFilterNode; g: GainNode } => {
-      const n = loop(1.3);
+    // Tyres, in three layers by slide angle: a hiss while gripping, a full screech in the sweet zone, a harsh
+    // chattering scrub past it.
+    {
+      const n = loop(1.0);
+      const f = keep(ctx.createBiquadFilter());
+      f.type = 'bandpass';
+      f.frequency.value = 2600;
+      f.Q.value = 0.9;
+      const g = keep(ctx.createGain());
+      g.gain.value = 0;
+      n.connect(f);
+      f.connect(g);
+      g.connect(tyre);
+      this.hiss = { f, g };
+    }
+    const squeal = (f0: number, q: number, rate: number): { f: BiquadFilterNode; f2: BiquadFilterNode; g: GainNode } => {
+      const n = loop(rate);
       const f = keep(ctx.createBiquadFilter());
       f.type = 'bandpass';
       f.frequency.value = f0;
@@ -507,11 +808,38 @@ export class Sound {
       n.connect(f);
       f.connect(f2);
       f2.connect(g);
-      g.connect(bus);
-      return { f, g };
+      g.connect(tyre);
+      return { f, f2, g };
     };
-    this.squealF = squeal(620, 14);
-    this.squealR = squeal(980, 18);
+    this.squealF = squeal(620, 14, 1.3);
+    this.squealR = squeal(980, 18, 1.3);
+    // A second rear voice a little apart: two tyres never scream on exactly one note, and the beat between them
+    // is what makes a slide sound full.
+    this.squealR2 = squeal(1130, 16, 1.17);
+    {
+      const n = loop(1.4);
+      const f = keep(ctx.createBiquadFilter());
+      f.type = 'bandpass';
+      f.frequency.value = 1900;
+      f.Q.value = 2.2;
+      const chatter = keep(ctx.createGain());
+      chatter.gain.value = 0.55;
+      const lfo = keep(ctx.createOscillator());
+      lfo.type = 'square';
+      lfo.frequency.value = 34;
+      this.layerSources.push(lfo);
+      const depth = keep(ctx.createGain());
+      depth.gain.value = 0.45;
+      lfo.connect(depth);
+      depth.connect(chatter.gain);
+      const g = keep(ctx.createGain());
+      g.gain.value = 0;
+      n.connect(f);
+      f.connect(chatter);
+      chatter.connect(g);
+      g.connect(tyre);
+      this.harsh = { f, g, lfo };
+    }
     {
       const n = loop(0.6);
       const lp = keep(ctx.createBiquadFilter());
@@ -521,32 +849,69 @@ export class Sound {
       this.rumbleGain.gain.value = 0;
       n.connect(lp);
       lp.connect(this.rumbleGain);
-      this.rumbleGain.connect(bus);
+      // (Road rumble is ambience, mixed with the wind, not with the tyre layers.)
+      this.rumbleGain.connect(this.out('wind'));
+      // Gravel: grains of crunch (rate follows the speed) over a low body of noise.
+      const src = loop(1, this.crunch);
+      const f = keep(ctx.createBiquadFilter());
+      f.type = 'bandpass';
+      f.frequency.value = 1700;
+      f.Q.value = 0.7;
+      const g = keep(ctx.createGain());
+      g.gain.value = 0;
+      src.connect(f);
+      f.connect(g);
+      g.connect(tyre);
       const n2 = loop(1.1);
       const bp = keep(ctx.createBiquadFilter());
       bp.type = 'bandpass';
-      bp.frequency.value = 900;
-      bp.Q.value = 0.4;
-      this.gravelGain = keep(ctx.createGain());
-      this.gravelGain.gain.value = 0;
+      bp.frequency.value = 500;
+      bp.Q.value = 0.6;
+      const body = keep(ctx.createGain());
+      body.gain.value = 0;
       n2.connect(bp);
-      bp.connect(this.gravelGain);
-      this.gravelGain.connect(bus);
+      bp.connect(body);
+      body.connect(tyre);
+      this.gravel = { src, f, g, body };
+    }
+    // The exit push: a rush of air rising with it and a thin whine on top.
+    {
+      const n = loop(1.2);
+      const f = keep(ctx.createBiquadFilter());
+      f.type = 'bandpass';
+      f.frequency.value = 700;
+      f.Q.value = 1.1;
+      const g = keep(ctx.createGain());
+      g.gain.value = 0;
+      n.connect(f);
+      f.connect(g);
+      g.connect(this.out('fx'));
+      const whine = keep(ctx.createOscillator());
+      whine.type = 'triangle';
+      whine.frequency.value = 900;
+      this.layerSources.push(whine);
+      const wg = keep(ctx.createGain());
+      wg.gain.value = 0;
+      whine.connect(wg);
+      wg.connect(this.out('fx'));
+      this.push = { f, g, whine, wg };
     }
     for (const s of this.layerSources) s.start();
-    this.lastGear = me.engine.gear;
+    this.lastGear = gear;
     this.lastThrottle = 0;
     this.lastBoost = 0;
+    this.lastPush = 0;
+    this.shiftAge = 9;
   }
 
   stopRace(): void {
+    this.racing = false;
+    this.stopSilent();
+    this.stopShots();
     this.player?.stop();
     this.player = null;
-    for (const r of this.rivals) {
-      r.voice.stop();
-      setTimeout(() => r.pan.disconnect(), 400);
-    }
-    this.rivals = [];
+    for (const r of this.rivals.values()) this.dropRival(r);
+    this.rivals.clear();
     for (const s of this.layerSources) {
       try {
         s.stop();
@@ -558,10 +923,21 @@ export class Sound {
     this.layerSources = [];
     this.layerNodes = [];
     this.windGain = null;
+    this.hiss = null;
     this.squealF = null;
     this.squealR = null;
+    this.squealR2 = null;
+    this.harsh = null;
     this.rumbleGain = null;
-    this.gravelGain = null;
+    this.gravel = null;
+    this.push = null;
+    this.shiftAge = 9;
+  }
+
+  private dropRival(r: Rival): void {
+    r.voice.stop();
+    const pan = r.pan.node;
+    setTimeout(() => pan.disconnect(), 400);
   }
 
   /** `ear` is the camera position, `right` its right-pointing unit vector. */
@@ -586,88 +962,194 @@ export class Sound {
     }
     if (!world || !this.player) return;
     const me = world.cars[world.playerCarId];
-    const eng = me.engine;
-    const spec = specOf(me.specId);
-    const s = spec.engine.sound;
-    this.player.set(eng.rpm, eng.throttle, eng.boost, eng.limiter, PLAYER_GAIN);
+    this.drive(frameOf(me), dt);
 
-    // Gear change: clutch dip, thump, and on the raspy ones a bang out of the tail pipe on a hard upshift.
-    if (eng.gear !== this.lastGear && this.lastGear !== 0) {
-      // The engine goes quiet for the length of the shift, so the lever is what you hear.
-      this.player.dip(0.16);
-      this.thump(0.5);
-      this.shifter(eng.gear < this.lastGear);
-      this.onShift?.(eng.gear < this.lastGear);
-      if (eng.gear > this.lastGear && eng.rpm > spec.engine.limiter * 0.72 && s.rasp > 0.55 && Math.random() < 0.3 + 0.5 * s.rasp) {
-        this.pop(0.7);
-        this.onPop?.(true);
+    // The others: by distance, left or right of the ear, and shifted by how fast they are closing. Only the few
+    // near ones have a voice at all; the rest cost nothing.
+    for (const car of world.cars) {
+      if (car.isPlayer) continue;
+      const dx = car.position.x - ear.x;
+      const dz = car.position.z - ear.z;
+      const d = Math.hypot(dx, dz) + 0.001;
+      let r = this.rivals.get(car.id);
+      if (r && d > RIVAL_FAR) {
+        this.dropRival(r);
+        this.rivals.delete(car.id);
+        continue;
+      }
+      if (!r) {
+        if (d > RIVAL_NEAR || this.rivals.size >= RIVAL_VOICES || !this.noise) continue;
+        const voice = new EngineVoice(ctx, specOf(car.specId), this.noise, false);
+        const pan = makePan(ctx);
+        voice.out.connect(pan.node);
+        pan.node.connect(this.out('engine'));
+        r = { carId: car.id, voice, pan };
+        this.rivals.set(car.id, r);
+      }
+      const gain = (PLAYER_GAIN * 0.85) / (1 + (d / 9) * (d / 9)) * smooth(RIVAL_FAR, RIVAL_NEAR, d);
+      const closing = -((car.velocity.x - me.velocity.x) * dx + (car.velocity.z - me.velocity.z) * dz) / d;
+      r.voice.set(car.engine.rpm, car.engine.throttle, car.engine.boost, car.engine.limiter, gain, 1 + Math.max(-0.12, Math.min(0.12, closing / 340)));
+      r.pan.set(Math.max(-0.9, Math.min(0.9, ((dx * right.x + dz * right.z) / d) * 0.9)), t);
+    }
+  }
+
+  /** The player's car for one frame: engine, shifts, tyres, road, wind, push. */
+  drive(f: SoundFrame, dt: number): void {
+    const ctx = this.ctx;
+    const spec = this.playerSpec;
+    if (!ctx || !this.player || !spec) return;
+    const t = ctx.currentTime;
+    const E = spec.engine;
+    const s = E.sound;
+
+    // Gear change: lever out, engine cut, through neutral, lever home, engine back.
+    if (f.gear !== this.lastGear && this.lastGear > 0 && f.gear > 0) this.gearChange(this.lastGear, f.gear, f);
+    this.lastGear = f.gear;
+    this.shiftAge += dt;
+    let rpm = f.rpm;
+    let throttle = f.throttle;
+    if (this.shiftAge < this.shiftDur) {
+      if (this.shiftUp) throttle = 0;
+      else {
+        // The heel-and-toe blip: the revs jump past what the lower gear needs and settle as the clutch bites.
+        const env = Math.sin(Math.PI * clamp(this.shiftAge / (this.shiftHome * 1.15), 0, 1));
+        rpm = Math.min(E.limiter * 1.02, rpm + env * this.blipRpm);
+        throttle = Math.max(throttle, env);
       }
     }
-    this.lastGear = eng.gear;
+    this.player.set(rpm, throttle, f.boost, f.limiter, PLAYER_GAIN);
+
     // Lift at high boost: the blow-off valve.
-    if (s.blowOff && this.lastThrottle > 0.6 && eng.throttle < 0.25 && this.lastBoost > 0.55) {
+    if (s.blowOff && this.lastThrottle > 0.6 && f.throttle < 0.25 && this.lastBoost > 0.55) {
       this.blowOff(this.lastBoost);
       this.onBlowOff?.();
     }
-    this.lastBoost += (eng.boost - this.lastBoost) * Math.min(1, dt * 6);
-    this.lastThrottle += (eng.throttle - this.lastThrottle) * Math.min(1, dt * 14);
+    this.lastBoost += (f.boost - this.lastBoost) * Math.min(1, dt * 6);
+    this.lastThrottle += (f.throttle - this.lastThrottle) * Math.min(1, dt * 14);
     // Overrun crackle.
     this.popTimer -= dt;
-    if (s.rasp > 0.5 && eng.throttle < 0.08 && eng.rpm > spec.engine.limiter * 0.55 && this.popTimer <= 0) {
+    if (s.rasp > 0.5 && f.throttle < 0.08 && f.rpm > E.limiter * 0.55 && this.popTimer <= 0) {
       this.popTimer = 0.09 + Math.random() * 0.3;
       if (Math.random() < 0.5 * s.rasp) {
         this.pop(0.3);
         this.onPop?.(false);
       }
     }
-    if (eng.limiter && !this.wasLimiter && Math.random() < 0.5) this.pop(0.35);
-    this.wasLimiter = eng.limiter;
+    if (f.limiter && !this.wasLimiter && Math.random() < 0.5) this.pop(0.35);
+    this.wasLimiter = f.limiter;
 
-    // Tyres and road.
-    const w = me.wheels;
-    const tarmac = (i: number): number => (w[i].contact && (w[i].surface === 'asphalt' || w[i].surface === 'kerb' || w[i].surface === 'pit') ? 1 : 0);
-    const over = (i: number): number => Math.max(0, Math.min(1.6, w[i].slip - 0.92)) * tarmac(i);
-    const front = Math.max(over(0), over(1));
-    const rear = Math.max(over(2), over(3));
-    const moving = Math.min(1, me.speedAbs / 9);
-    if (this.squealF && this.squealR) {
-      this.squealF.g.gain.setTargetAtTime(Math.min(0.2, front * 0.2) * moving, t, 0.05);
-      this.squealF.f.frequency.setTargetAtTime(560 + 160 * Math.min(1, front) + me.speedAbs * 2.4, t, 0.08);
-      this.squealR.g.gain.setTargetAtTime(Math.min(0.24, rear * 0.24) * moving, t, 0.05);
-      this.squealR.f.frequency.setTargetAtTime(880 + 260 * Math.min(1, rear) + me.speedAbs * 3.2, t, 0.08);
-    }
-    let off = 0;
-    let kerb = 0;
+    // Tyres. Rear wheels carry the slide; split them into paved (screech) and loose (crunch).
+    const w = f.wheels;
+    let pavedRear = 0;
+    let looseAll = 0;
+    let contact = 0;
     for (let i = 0; i < 4; i++) {
       if (!w[i].contact) continue;
-      if (w[i].surface === 'kerb') kerb++;
-      else if (w[i].surface !== 'asphalt' && w[i].surface !== 'pit') off++;
+      contact++;
+      if (paved(w[i].surface)) {
+        if (i >= 2) pavedRear += 0.5;
+      } else looseAll += 0.25;
     }
-    if (this.rumbleGain && this.gravelGain) {
-      const kerbBuzz = kerb > 0 ? 0.5 + 0.5 * Math.sin(t * (40 + me.speedAbs * 3)) : 0;
-      this.rumbleGain.gain.setTargetAtTime(Math.min(0.5, me.speedAbs * 0.004 + kerbBuzz * 0.3 * moving), t, 0.03);
-      this.gravelGain.gain.setTargetAtTime(Math.min(0.2, (off / 4) * moving * 0.22), t, 0.06);
+    const moving = smooth(2.5, 11, f.speed);
+    const a = f.slide;
+    const lo = ARC.sweetLo;
+    const hi = ARC.sweetHi;
+    // How hard the fronts are working while still gripping (slip angle at the edge of grip ≈ 0.12 rad).
+    const work = clamp(Math.max(w[0].slipAngle, w[1].slipAngle) / 0.12, 0, 1);
+    const sliding = smooth(lo - 0.2, lo, a);
+    const over = smooth(hi, hi + 0.18, a);
+    const lock = w[0].locked || w[1].locked || w[2].locked || w[3].locked ? 1 : 0;
+    const scrubF = Math.max(0, Math.min(1.6, Math.max(w[0].slip, w[1].slip) - 0.92)) * (paved(w[0].surface) ? 1 : 0);
+    if (this.hiss) {
+      // Gripping: a soft hiss that grows as the tyres work, and gives way to the screech.
+      const g = 0.05 * moving * Math.max(0.6 * work, smooth(0.05, 0.35, a)) * (1 - 0.7 * sliding) * (contact > 0 ? 1 - looseAll : 0);
+      this.hiss.g.gain.setTargetAtTime(g, t, 0.06);
+      this.hiss.f.frequency.setTargetAtTime(2200 + 1400 * work + f.speed * 8, t, 0.1);
+    }
+    if (this.squealF && this.squealR && this.squealR2) {
+      const front = Math.max(scrubF, 0.6 * lock);
+      this.squealF.g.gain.setTargetAtTime(Math.min(0.2, front * 0.2) * moving, t, 0.05);
+      this.squealF.f.frequency.setTargetAtTime(560 + 160 * Math.min(1, front) + f.speed * 2.4, t, 0.08);
+      // The sweet zone: full screech. Past it the note climbs and thins (less tone, more noise).
+      const full = Math.max(sliding, 0.7 * lock);
+      const rear = full * pavedRear * moving;
+      this.squealR.g.gain.setTargetAtTime(1.1 * rear * (1 - 0.35 * over), t, 0.05);
+      this.squealR.f.frequency.setTargetAtTime((880 + 200 * Math.min(1, a) + f.speed * 3.2) * (1 + 0.16 * over), t, 0.08);
+      this.squealR.f.Q.setTargetAtTime(18 - 9 * over, t, 0.08);
+      this.squealR2.g.gain.setTargetAtTime(0.7 * rear * (1 - 0.35 * over), t, 0.05);
+      this.squealR2.f.frequency.setTargetAtTime((1010 + 230 * Math.min(1, a) + f.speed * 3.6) * (1 + 0.2 * over), t, 0.08);
+    }
+    if (this.harsh) {
+      // Over the top: a chattering, tearing scrub.
+      this.harsh.g.gain.setTargetAtTime(0.45 * over * pavedRear * moving, t, 0.04);
+      this.harsh.f.frequency.setTargetAtTime(1700 + f.speed * 12, t, 0.1);
+      this.harsh.lfo.frequency.setTargetAtTime(26 + f.speed * 0.4, t, 0.1);
+    }
+    if (this.gravel) {
+      // Loose ground: crunch at a rate that follows the speed, louder when the car is sideways on it.
+      const bite = 0.35 + 0.65 * Math.max(work, Math.min(1, a / Math.max(0.2, lo)));
+      this.gravel.src.playbackRate.setTargetAtTime(0.55 + f.speed / 26, t, 0.1);
+      this.gravel.g.gain.setTargetAtTime(Math.min(0.7, 0.55 * looseAll * moving * bite), t, 0.05);
+      this.gravel.f.frequency.setTargetAtTime(1300 + f.speed * 14, t, 0.1);
+      this.gravel.body.gain.setTargetAtTime(Math.min(0.14, 0.12 * looseAll * moving), t, 0.06);
+    }
+    let kerb = 0;
+    for (let i = 0; i < 4; i++) if (w[i].contact && w[i].surface === 'kerb') kerb++;
+    if (this.rumbleGain) {
+      const kerbBuzz = kerb > 0 ? 0.5 + 0.5 * Math.sin(t * (40 + f.speed * 3)) : 0;
+      this.rumbleGain.gain.setTargetAtTime(Math.min(0.5, f.speed * 0.004 + kerbBuzz * 0.3 * moving), t, 0.03);
     }
     // Wind: quieter and fluttering when tucked in behind someone.
     if (this.windGain && this.windFilter && this.buffetDepth) {
-      const v = me.speedAbs / 55;
-      const tow = Math.min(1, me.aero.slipstream / 0.3);
+      const v = f.speed / 55;
+      const tow = Math.min(1, f.slipstream / 0.3);
       this.windGain.gain.setTargetAtTime(Math.min(0.3, v * v * 0.2) * (1 - 0.55 * tow), t, 0.1);
-      this.windFilter.frequency.setTargetAtTime(500 + me.speedAbs * 14 - 260 * tow, t, 0.1);
+      this.windFilter.frequency.setTargetAtTime(500 + f.speed * 14 - 260 * tow, t, 0.1);
       this.buffetDepth.gain.setTargetAtTime(0.45 * tow, t, 0.1);
     }
+    // The exit push: a whoomp as it fires, then a rising rush for as long as it lasts.
+    const pushOn = f.exitBoost;
+    if (pushOn > 0.05 && this.lastPush <= 0.05) this.pushStart(pushOn);
+    this.lastPush = pushOn;
+    if (this.push) {
+      this.push.g.gain.setTargetAtTime(0.16 * pushOn, t, 0.05);
+      this.push.f.frequency.setTargetAtTime(700 + 1900 * pushOn + f.speed * 6, t, 0.08);
+      this.push.whine.frequency.setTargetAtTime(900 + 900 * pushOn + f.speed * 5, t, 0.08);
+      this.push.wg.gain.setTargetAtTime(0.022 * pushOn, t, 0.06);
+    }
+  }
 
-    // The others: by distance, left or right of the ear, and shifted by how fast they are closing.
-    for (const r of this.rivals) {
-      const car = world.cars[r.carId];
-      if (!car) continue;
-      const dx = car.position.x - ear.x;
-      const dz = car.position.z - ear.z;
-      const d = Math.hypot(dx, dz) + 0.001;
-      const gain = d > 130 ? 0 : (PLAYER_GAIN * 0.85) / (1 + (d / 9) * (d / 9));
-      const closing = -((car.velocity.x - me.velocity.x) * dx + (car.velocity.z - me.velocity.z) * dz) / d;
-      r.voice.set(car.engine.rpm, car.engine.throttle, car.engine.boost, car.engine.limiter, gain, 1 + Math.max(-0.12, Math.min(0.12, closing / 340)));
-      r.pan.pan.setTargetAtTime(Math.max(-0.9, Math.min(0.9, ((dx * right.x + dz * right.z) / d) * 0.9)), t, 0.05);
+  /**
+   * One gear change, as a sequence on the audio clock: on a loaded upshift the ignition cut ("pa"), the lever out
+   * (click), through neutral, the lever home (clunk); the engine cut for the length of it and back when the gear is
+   * in. A downshift adds the blip: the revs jump as the gear goes home.
+   */
+  private gearChange(from: number, to: number, f: SoundFrame): void {
+    const spec = this.playerSpec;
+    if (!spec || !this.player || !this.ctx) return;
+    const up = to > from;
+    const E = spec.engine;
+    // A downshift takes a little longer: the blip happens in neutral, before the gear goes home.
+    const dur = up ? clamp(spec.gearbox.shiftTime * 0.8, 0.12, 0.24) : clamp(spec.gearbox.shiftTime * 1.1, 0.16, 0.3);
+    const home = up ? dur * 0.62 : dur * 0.75;
+    const load = Math.max(this.lastThrottle, f.throttle);
+    // Two shifts close together (a double downshift): the second waits until the first gear is home, so each
+    // clunk is heard on its own.
+    const delay = Math.max(0, this.shiftHome + 0.05 - this.shiftAge);
+    this.shiftAge = -delay;
+    this.shiftDur = dur;
+    this.shiftUp = up;
+    this.blipRpm = 0.14 * (E.limiter - E.idle);
+    if (up) this.player.duckShape([[0.012, 0.14], [home + 0.02, 0.14], [dur + 0.07, 1]], delay);
+    // Down: clutch out, the blip (loud, in neutral), a hole as the clutch takes up and the gear goes home, back.
+    else this.player.duckShape([[0.012, 0.35], [home * 0.3, 0.45], [home * 0.65, 1.15], [home - 0.004, 0.2], [home + 0.065, 0.2], [dur + 0.14, 1]], delay);
+    this.shiftHome = home;
+    if (up && load > 0.45) this.cutCrack(load, delay);
+    this.shifter(!up, home, delay);
+    this.onShift?.(!up);
+    if (up && f.rpm > E.limiter * 0.72 && E.sound.rasp > 0.55 && Math.random() < 0.3 + 0.5 * E.sound.rasp) {
+      this.pop(0.7, delay + 0.03);
+      this.onPop?.(true);
     }
   }
 
@@ -679,30 +1161,59 @@ export class Sound {
     if (!ctx || !this.bus || !this.noise) return;
     this.preview?.voice.stop();
     const voice = new EngineVoice(ctx, spec, this.noise, true);
-    voice.out.connect(this.bus);
+    voice.out.connect(this.out('engine'));
     this.preview = { voice, t: 0, spec };
   }
 
   /** Dev check: render one engine at a fixed operating point, off-line, and hand back the samples. */
   static async renderEngine(spec: CarSpec, rpm: number, throttle: number, boost: number, seconds = 1.6): Promise<Float32Array> {
     const sr = 44100;
-    const off = new OfflineAudioContext(1, Math.floor(sr * seconds), sr) as unknown as AudioContext;
+    const off = new OfflineAudioContext(1, Math.floor(sr * seconds), sr);
     const voice = new EngineVoice(off, spec, noiseBuffer(off, 2.5), true);
     voice.out.connect(off.destination);
     voice.set(rpm, throttle, boost, false, PLAYER_GAIN);
-    const buf = await (off as unknown as OfflineAudioContext).startRendering();
+    const buf = await off.startRendering();
     return buf.getChannelData(0);
+  }
+
+  /**
+   * Dev check (tools/audio): play a scripted run through the real mixer, off-line. `frames` are fed one per 1/fps
+   * second, exactly as the game would. `groups` lists the mixer groups to keep (all when omitted). Returns the mono
+   * mix and the one-shot events with their times.
+   */
+  static async renderScript(spec: CarSpec, frames: SoundFrame[], fps: number, groups?: SoundGroup[]): Promise<{ samples: Float32Array; events: SoundEvent[] }> {
+    const sr = 44100;
+    const seconds = frames.length / fps + 0.5;
+    const off = new OfflineAudioContext(1, Math.floor(sr * seconds), sr);
+    const snd = new Sound();
+    snd.volume = 1;
+    snd.attach(off);
+    if (groups) for (const g of GROUPS) snd.setGroup(g, groups.includes(g) ? 1 : 0);
+    snd.log = [];
+    snd.begin(spec, frames[0]?.gear ?? 1);
+    frames.forEach((fr, i) => {
+      void off.suspend(i / fps).then(() => {
+        snd.drive(fr, 1 / fps);
+        void off.resume();
+      });
+    });
+    const buf = await off.startRendering();
+    return { samples: buf.getChannelData(0), events: snd.log };
   }
 
   /* ───────────────────────── one-shots ───────────────────────── */
 
-  private burst(freq: number, q: number, gain: number, attack: number, decay: number, type: BiquadFilterType = 'bandpass', sweepTo = 0): void {
+  private mark(kind: string, at: number): void {
+    if (this.log && this.ctx) this.log.push({ t: this.ctx.currentTime + at, kind });
+  }
+
+  /** Filtered noise; `at` delays it on the audio clock (never a timer, so a pause or a restart can stop it). */
+  private burst(freq: number, q: number, gain: number, attack: number, decay: number, type: BiquadFilterType = 'bandpass', sweepTo = 0, at = 0, group: SoundGroup = 'fx'): void {
     const ctx = this.ctx;
     if (!ctx || !this.bus || !this.noise) return;
-    const t = ctx.currentTime;
+    const t = ctx.currentTime + at;
     const n = ctx.createBufferSource();
     n.buffer = this.noise;
-    n.loopStart = Math.random() * 2;
     n.loop = true;
     const f = ctx.createBiquadFilter();
     f.type = type;
@@ -715,16 +1226,20 @@ export class Sound {
     g.gain.exponentialRampToValueAtTime(0.0008, t + attack + decay);
     n.connect(f);
     f.connect(g);
-    g.connect(this.bus);
+    g.connect(this.out(group));
     n.start(t, Math.random() * 2);
     n.stop(t + attack + decay + 0.05);
-    n.onended = () => g.disconnect();
+    this.shots.add(n);
+    n.onended = () => {
+      this.shots.delete(n);
+      g.disconnect();
+    };
   }
 
-  private tone(freq: number, to: number, gain: number, seconds: number, type: OscillatorType = 'sine'): void {
+  private tone(freq: number, to: number, gain: number, seconds: number, type: OscillatorType = 'sine', at = 0, group: SoundGroup = 'fx'): void {
     const ctx = this.ctx;
     if (!ctx || !this.bus) return;
-    const t = ctx.currentTime;
+    const t = ctx.currentTime + at;
     const o = ctx.createOscillator();
     o.type = type;
     o.frequency.setValueAtTime(freq, t);
@@ -734,51 +1249,70 @@ export class Sound {
     g.gain.linearRampToValueAtTime(gain, t + 0.006);
     g.gain.exponentialRampToValueAtTime(0.0008, t + seconds);
     o.connect(g);
-    g.connect(this.bus);
+    g.connect(this.out(group));
     o.start(t);
     o.stop(t + seconds + 0.05);
-    o.onended = () => g.disconnect();
+    this.shots.add(o);
+    o.onended = () => {
+      this.shots.delete(o);
+      g.disconnect();
+    };
   }
 
-  private thump(level: number): void {
-    this.burst(220, 0.8, 0.22 * level, 0.004, 0.07, 'lowpass');
-    this.tone(120, 70, 0.12 * level, 0.07);
+  private thump(level: number, at = 0, group: SoundGroup = 'fx'): void {
+    this.burst(220, 0.8, 0.22 * level, 0.004, 0.07, 'lowpass', 0, at, group);
+    this.tone(120, 70, 0.12 * level, 0.07, 'sine', at, group);
+  }
+
+  /** The ignition cut on a loaded upshift: a short, dry crack. */
+  private cutCrack(load: number, at = 0): void {
+    const k = clamp(load, 0, 1);
+    this.mark('cut', at);
+    this.burst(1800, 0.8, 0.95 * k, 0.0008, 0.03, 'lowpass', 0, at, 'shift');
+    this.burst(4200, 0.9, 0.42 * k, 0.0005, 0.014, 'highpass', 0, at, 'shift');
+    this.tone(150, 70, 0.35 * k, 0.05, 'sine', at, 'shift');
   }
 
   /**
-   * A hand on a gear lever: the click out of the gate, the lever through neutral, and the clunk as it goes home.
-   * A downshift is thrown harder.
+   * A hand on a gear lever: the click out of the gate, the lever through neutral, and the clunk as it goes home at
+   * `home` seconds. A downshift is thrown harder.
    */
-  shifter(down: boolean): void {
-    const g = down ? 1.5 : 1.25;
+  shifter(down: boolean, home = 0.1, at = 0): void {
+    const g = (down ? 1.5 : 1.25) * this.shiftLevel;
+    const h = at + home;
     // Out of gear: a sharp metallic click.
-    this.burst(3200, 4, 0.62 * g, 0.0008, 0.02, 'bandpass');
-    this.burst(900, 1.5, 0.3 * g, 0.001, 0.03, 'bandpass');
-    // Through the gate.
-    setTimeout(() => this.burst(1600, 2.5, 0.3 * g, 0.001, 0.035, 'bandpass'), 36);
-    // Home: the clunk, with weight under it so it is heard over the engine on a phone speaker.
-    setTimeout(
-      () => {
-        this.burst(2400, 3, 0.75 * g, 0.0008, 0.028, 'bandpass');
-        this.burst(600, 1.2, 0.6 * g, 0.001, 0.07, 'lowpass');
-        this.tone(230, 90, 0.55 * g, 0.1);
-        this.thump(0.9);
-      },
-      down ? 84 : 98,
-    );
+    this.mark('out', at);
+    this.burst(3200, 4, 0.55 * g, 0.0008, 0.02, 'bandpass', 0, at, 'shift');
+    this.burst(900, 1.5, 0.28 * g, 0.001, 0.03, 'bandpass', 0, at, 'shift');
+    // Through the gate: a short brush of metal, and the detent.
+    this.burst(1700, 2.2, 0.22 * g, 0.004, 0.04, 'bandpass', 1100, at + home * 0.4, 'shift');
+    this.burst(2600, 5, 0.18 * g, 0.0008, 0.012, 'bandpass', 0, at + home * 0.75, 'shift');
+    // Home: the clunk, with a knock in the middle of the range a phone speaker can play, and weight under it.
+    this.mark('home', h);
+    this.burst(2400, 3, 0.8 * g, 0.0008, 0.03, 'bandpass', 0, h, 'shift');
+    this.burst(1150, 5, 0.55 * g, 0.001, 0.05, 'bandpass', 0, h, 'shift');
+    this.burst(600, 1.2, 0.6 * g, 0.001, 0.07, 'lowpass', 0, h, 'shift');
+    this.tone(230, 90, 0.5 * g, 0.1, 'sine', h, 'shift');
+    this.thump(0.9, h, 'shift');
   }
 
-  pop(level: number): void {
-    this.burst(700 + Math.random() * 500, 0.7, 0.5 * level, 0.002, 0.07 + Math.random() * 0.05, 'lowpass');
-    this.tone(150, 60, 0.3 * level, 0.09);
+  pop(level: number, at = 0): void {
+    this.burst(700 + Math.random() * 500, 0.7, 0.5 * level, 0.002, 0.07 + Math.random() * 0.05, 'lowpass', 0, at);
+    this.tone(150, 60, 0.3 * level, 0.09, 'sine', at);
   }
 
   blowOff(level: number): void {
     this.burst(3200, 1.4, 0.2 * level, 0.01, 0.38, 'bandpass', 900);
     // Compressor flutter: a few quick chuffs after the main sigh.
-    const ctx = this.ctx;
-    if (!ctx) return;
-    for (let k = 0; k < 4; k++) setTimeout(() => this.burst(1500 - k * 180, 2, 0.07 * level, 0.004, 0.035, 'bandpass'), 90 + k * 42);
+    for (let k = 0; k < 4; k++) this.burst(1500 - k * 180, 2, 0.07 * level, 0.004, 0.035, 'bandpass', 0, 0.09 + k * 0.042);
+  }
+
+  /** The push fires: a low whoomp and a sweep up. */
+  private pushStart(level: number): void {
+    const k = 0.6 + 0.4 * clamp(level, 0, 1);
+    this.mark('push', 0);
+    this.tone(95, 42, 0.42 * k, 0.22);
+    this.burst(380, 1.2, 0.3 * k, 0.03, 0.32, 'bandpass', 2600);
   }
 
   crash(strength: number, wall: boolean): void {
@@ -799,6 +1333,6 @@ export class Sound {
 
   chime(): void {
     this.tone(660, 660, 0.14, 0.12, 'triangle');
-    setTimeout(() => this.tone(990, 990, 0.14, 0.22, 'triangle'), 110);
+    this.tone(990, 990, 0.14, 0.22, 'triangle', 0.11);
   }
 }
