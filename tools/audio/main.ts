@@ -40,6 +40,8 @@ const script = (spec: CarSpec): { frames: SoundFrame[]; marks: Mark[] } => {
   let surface: SurfaceType = 'asphalt';
   // Suspension state fed into each frame (still = all wheels down, no travel).
   const sus = { travel: [0, 0, 0, 0], contact: [true, true, true, true], vy: 0 };
+  /** [界声] One-frame extras for the next frame (boost strip release, landing quality). */
+  let extra: Partial<SoundFrame> = {};
   const mark = (label: string): void => {
     marks.push({ t, label });
   };
@@ -52,7 +54,8 @@ const script = (spec: CarSpec): { frames: SoundFrame[]; marks: Mark[] } => {
     else rpm = Math.min(E.limiter, need);
     const limiter = rpm >= E.limiter - 5 && thr > 0.5;
     const wheel = (i: number) => ({ contact: sus.contact[i], surface: i >= 2 || surface !== 'asphalt' ? surface : 'asphalt', slip: 0.6 + slide, slipAngle: front, locked: false }) as SoundFrame['wheels'][number];
-    frames.push({ rpm, throttle: thr, boost: E.turbo ? Math.min(1, thr * rpm / E.limiter) : 0, limiter, gear, speed: v, slide, wheels: [wheel(0), wheel(1), wheel(2), wheel(3)], exitBoost: push, driftCharge: 0, slipstream: 0, travel: [...sus.travel], vy: sus.vy, airborne: !sus.contact.some((c) => c), bottoming: 0 });
+    frames.push({ rpm, throttle: thr, boost: E.turbo ? Math.min(1, thr * rpm / E.limiter) : 0, limiter, gear, speed: v, slide, wheels: [wheel(0), wheel(1), wheel(2), wheel(3)], exitBoost: push, driftCharge: 0, slipstream: 0, travel: [...sus.travel], vy: sus.vy, airborne: !sus.contact.some((c) => c), bottoming: 0, ...extra });
+    extra = {};
     t += dt;
   };
   const shiftTo = (g: number): void => {
@@ -219,6 +222,43 @@ const script = (spec: CarSpec): { frames: SoundFrame[]; marks: Mark[] } => {
   drive(180, 16, whoop);
   mark('chassis-end');
   drive(40, 16, (x, i) => tex(x, i) - 0.2);
+
+  // 7. [界声] The boost strips and a jump: the stored charge released, one cell, two, three (each with the push
+  // decaying over ~1.6 s), then a kicker with the engine flaring in the air and a perfect landing.
+  const flat = (x: number, i: number): number => tex(x, i) - 0.2;
+  for (const cells of [1, 2, 3]) {
+    mark(`release ${cells}`);
+    extra = { release: cells };
+    for (let i = 0; i < 110; i++) {
+      push = i < 6 ? (i + 1) / 6 : Math.max(0, 1 - (i - 6) / (60 + 25 * cells));
+      drive(1, 22 + 2 * cells, flat, 1);
+      if (i === 0) extra = {};
+    }
+    push = 0;
+    drive(40, 26, flat, 1);
+  }
+  const kick2 = dist + 4;
+  const jump2 = (x: number, i: number): number => {
+    const u = x - kick2;
+    if (u < 0) return tex(x, i) - 0.2;
+    if (u < 7) return -0.2 + 0.9 * (u / 7) ** 1.6;
+    return -0.4 + tex(x, i);
+  };
+  mark('jump-perfect');
+  let wasAir = false;
+  let down = false;
+  for (let i = 0; i < 160; i++) {
+    const air = !sus.contact.some((c) => c);
+    if (wasAir && !air && !down) {
+      down = true;
+      mark('touchdown');
+      extra = { landed: 'perfect' };
+    }
+    wasAir = air;
+    drive(1, 30, jump2, 1);
+  }
+  mark('end-7');
+  drive(30, 28, (x, i) => tex(x, i) - 0.4);
   return { frames, marks };
 };
 

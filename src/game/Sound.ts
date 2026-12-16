@@ -23,6 +23,7 @@ import { specOf, type CarSpec, type EngineSpec } from '../core/cars';
 import { CONTROL_PRESETS } from '../core/controls';
 import type { CarState, SurfaceType, World } from '../core/types';
 import { ARC } from '../physics/CarSim';
+import { events } from '../core/events';
 
 const H = 384;
 /** Level of the player's own engine before the master bus (the offline check puts full load near −15 dB RMS). */
@@ -343,6 +344,12 @@ export interface SoundFrame {
   vy?: number;
   airborne?: boolean;
   bottoming?: number;
+  /**
+   * [界声] One-frame events (the offline script sets them; in the game they come from the event bus): the stored
+   * drift charge released on a boost strip (cells 0..3), and how the car came back down after a jump.
+   */
+  release?: number;
+  landed?: 'perfect' | 'ok' | 'rough';
 }
 
 const wrapPi = (a: number): number => {
@@ -586,6 +593,11 @@ export class Sound {
   onLand: ((strength: number, rear: boolean) => void) | null = null;
   /** Offline check: one-shot events with their audio-clock times. */
   log: SoundEvent[] | null = null;
+  /** [界声] In the air: 0..1, eased (the engine flares, the wind goes hollow); seconds all four wheels have been off. */
+  private airK = 0;
+  private airFor = 0;
+  /** [界声] Unsubscribe from the event bus (boost strip, landing) for the race in progress. */
+  private offs: (() => void)[] = [];
 
   /** Must be called from a user gesture at least once. */
   resume(): void {
@@ -824,6 +836,17 @@ export class Sound {
     this.begin(specOf(me.specId), me.engine.gear);
     this.racing = true;
     if (!this.paused) this.playSilent();
+    // [界声] The boost strip and the landing are events (physics): listen for the player's car for this race only.
+    // (begin() calls stopRace(), which drops any old listeners, so a restart never leaves two.)
+    const id = world.playerCarId;
+    this.offs.push(
+      events.on('car:boost-zone', ({ carId, charge }) => {
+        if (carId === id && !this.paused) this.boostRelease(charge);
+      }),
+      events.on('car:landing', ({ carId, quality, airtime }) => {
+        if (carId === id && !this.paused) this.landed(quality, airtime);
+      }),
+    );
   }
 
   /** Player's engine and the continuous layers. */
@@ -1052,6 +1075,10 @@ export class Sound {
   }
 
   stopRace(): void {
+    for (const off of this.offs) off();
+    this.offs = [];
+    this.airK = 0;
+    this.airFor = 0;
     this.racing = false;
     this.stopSilent();
     this.stopShots();
@@ -1166,7 +1193,18 @@ export class Sound {
         throttle = Math.max(throttle, env);
       }
     }
+    // [界声] In the air the driven wheels spin free: the revs flare toward the limiter (a little under it), and fall
+    // back as the tyres bite on landing (airK eases out over ~80 ms).
+    this.airFor = f.airborne ? this.airFor + dt : 0;
+    this.airK += ((this.airFor > 0.06 ? 1 : 0) - this.airK) * Math.min(1, dt / (this.airFor > 0.06 ? 0.12 : 0.08));
+    if (this.airK > 0.01) {
+      const flare = this.airK * Math.max(0.35, throttle);
+      rpm += (E.limiter * 0.96 - rpm) * 0.6 * flare;
+      throttle = Math.max(throttle, 0.5 * flare);
+    }
     this.player.set(rpm, throttle, f.boost, f.limiter, PLAYER_GAIN);
+    if (f.release !== undefined && f.release > 0) this.boostRelease(f.release);
+    if (f.landed) this.landed(f.landed, 0.8);
 
     // Lift at high boost: the blow-off valve.
     if (s.blowOff && this.lastThrottle > 0.6 && f.throttle < 0.25 && this.lastBoost > 0.55) {
@@ -1276,14 +1314,17 @@ export class Sound {
     for (let i = 0; i < 4; i++) if (w[i].contact && w[i].surface === 'kerb') kerb++;
     if (this.rumbleGain) {
       const kerbBuzz = kerb > 0 ? 0.5 + 0.5 * Math.sin(t * (40 + f.speed * 3)) : 0;
-      this.rumbleGain.gain.setTargetAtTime(Math.min(0.5, f.speed * 0.004 + kerbBuzz * 0.3 * moving), t, 0.03);
+      this.rumbleGain.gain.setTargetAtTime(Math.min(0.5, f.speed * 0.004 + kerbBuzz * 0.3 * moving) * (1 - 0.9 * this.airK), t, 0.03);
     }
     // Wind: quieter and fluttering when tucked in behind someone.
     if (this.windGain && this.windFilter && this.buffetDepth) {
       const v = f.speed / 55;
       const tow = Math.min(1, f.slipstream / 0.3);
-      this.windGain.gain.setTargetAtTime(Math.min(0.3, v * v * 0.2) * (1 - 0.55 * tow), t, 0.1);
-      this.windFilter.frequency.setTargetAtTime(500 + f.speed * 14 - 260 * tow, t, 0.1);
+      // [界声] In the air: no road under the car, only air round it. The wind swells and drops to a hollow, resonant rush.
+      const air = this.airK;
+      this.windGain.gain.setTargetAtTime(Math.min(0.3, v * v * 0.2) * (1 - 0.55 * tow) * (1 + 0.7 * air), t, 0.08);
+      this.windFilter.frequency.setTargetAtTime((500 + f.speed * 14 - 260 * tow) * (1 - 0.5 * air), t, 0.08);
+      this.windFilter.Q.setTargetAtTime(0.5 + 1.6 * air, t, 0.08);
       this.buffetDepth.gain.setTargetAtTime(0.45 * tow, t, 0.1);
     }
     // The exit push: a whoomp as it fires, then a rising rush for as long as it lasts.
@@ -1769,6 +1810,54 @@ export class Sound {
     this.mark('push', 0);
     this.tone(95, 42, 0.42 * k, 0.22);
     this.burst(380, 1.2, 0.3 * k, 0.03, 0.32, 'bandpass', 2600);
+  }
+
+  /**
+   * [界声] The stored drift charge goes off on a boost strip, `cells` 0..3: the shove in the back. A deep "whoomp"
+   * that drops (the car squats), a rush of air and turbo sweeping up, and per extra cell another kick and a longer,
+   * higher sweep; three cells end on a crack from the exhaust. Heavier than the old exit push, still under the bus.
+   */
+  boostRelease(cells: number): void {
+    const n = clamp(cells, 0.3, 3);
+    const k = 0.55 + 0.15 * n;
+    this.mark('release', 0, Math.round(n * 100) / 100);
+    // The shove: a sub drop and the body's thud.
+    this.tone(88, 30, 0.75 * k, 0.34 + 0.08 * n);
+    this.tone(176, 60, 0.22 * k, 0.16, 'sine', 0.002);
+    this.burst(240, 0.9, 1.6 * k, 0.004, 0.22 + 0.05 * n, 'lowpass', 60);
+    // Air and turbo: a band of noise sweeping up, longer and higher with more cells; a thin whistle over it.
+    const len = 0.45 + 0.2 * n;
+    this.burst(420, 1.1, 0.5 * k, 0.05, len, 'bandpass', 2400 + 700 * n, 0.02);
+    this.tone(1400, 2600 + 500 * n, 0.03 * k, len * 0.9, 'triangle', 0.04);
+    // Each extra cell: another kick in the back, a beat later.
+    for (let c = 1; c < Math.floor(n + 0.01); c++) {
+      const at = 0.11 * c;
+      this.tone(74, 32, 0.34 * k, 0.24, 'sine', at);
+      this.burst(320, 1, 0.5 * k, 0.003, 0.14, 'lowpass', 80, at);
+    }
+    if (n >= 2.95) {
+      // Full: a crack from the exhaust as it goes.
+      this.burst(650, 0.8, 0.55, 0.0015, 0.09, 'lowpass', 0, 0.02);
+      this.burst(520, 0.8, 0.4, 0.0015, 0.08, 'lowpass', 0, 0.09);
+      this.onPop?.(true);
+    }
+  }
+
+  /**
+   * [界声] Back on the ground (the chassis layer already plays the thud): a perfect landing gets a short bright
+   * "ding-ding" — a rising fifth and octave on soft triangles, a sparkle of air on top. Not shrill: under 2.2 kHz
+   * for the tones, low level.
+   */
+  landed(quality: 'perfect' | 'ok' | 'rough', airtime = 0.6): void {
+    this.mark(`landed-${quality}`, 0);
+    if (quality !== 'perfect') return;
+    const at = 0.05;
+    const k = 0.8 + 0.2 * clamp(airtime / 1.2, 0, 1);
+    this.tone(1046, 1046, 0.075 * k, 0.11, 'triangle', at);
+    this.tone(1568, 1568, 0.07 * k, 0.13, 'triangle', at + 0.065);
+    this.tone(2093, 2093, 0.06 * k, 0.26, 'triangle', at + 0.13);
+    this.tone(523, 523, 0.06 * k, 0.3, 'sine', at + 0.13);
+    this.burst(7000, 1.2, 0.05 * k, 0.004, 0.16, 'bandpass', 9500, at + 0.13);
   }
 
   crash(strength: number, wall: boolean): void {
