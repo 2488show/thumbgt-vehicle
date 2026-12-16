@@ -11,6 +11,15 @@ import { TRACK } from '../core/constants';
 import { INK, PAL, Soup, lin, noise2, outlineGeometry, outlineMat, rng, toonMat } from './toon';
 import { SIGN_CELL, getBoostStripTex, getChaletWindowTex, getRallyTapeTex, getRoadTextures, getStageSignAtlas, signCellUv } from './RallyMaterials';
 import { buildLongHighwayScene } from './LongHighwayScene';
+import { PROPS_V2 } from './vis/props';
+import { visDensity, visQuality } from './vis/quality';
+import { Scatter } from './vis/scene/scatter';
+import { K as VK, buildKit, pick } from './vis/scene/kit';
+import { fbm, smoothstep as sstep, vnoise } from './vis/scene/geo';
+import { getGroundDetailTex, tickSceneTime } from './vis/scene/material';
+import { hazeUniform, mountainLayers, mountainMaterial, mountainRingGeometry } from './vis/scene/mountains';
+import { iceLakeGeometry, iceMaterial, riverGeometry, riverMaterial, riverWidthAt } from './vis/scene/water';
+import { bridgeSpans, iceSpans, inSpans, riverSpec, villageGuessSpans } from './vis/scene/landmarks';
 
 const STEP = 2;
 const SHELF = 12;
@@ -252,13 +261,15 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   const sideBias = (t: Side): number => (t === 'field' ? 0 : t === 'cliff' ? 9 : t === 'rail' ? -7 : t === 'open' ? -5 : 1.5);
 
   /* ── terrain height field: the road's own height near the road, each side pulled up or down by what stands there ── */
+  // [景] 林边的土坡高低起伏（参考视频里路两边是一人多高的土坡，不是平地）。
+  const bankLift = (t: Side, i: number, seed: number): number => (flat || t !== 'trees' ? 0 : 2.6 * (vnoise((i * ds) / 46, seed, 3) + 0.55));
   const ctrl: number[] = []; // x, z, y triples
   for (let i = 0; i < N; i += 5) {
     ctrl.push(X[i], Z[i], Y[i]);
     const oL = BL[i] + 26;
     const oR = BR[i] + 26;
-    ctrl.push(X[i] + LX[i] * oL, Z[i] + LZ[i] * oL, Y[i] + sideBias(sideL[i]));
-    ctrl.push(X[i] - LX[i] * oR, Z[i] - LZ[i] * oR, Y[i] + sideBias(sideR[i]));
+    ctrl.push(X[i] + LX[i] * oL, Z[i] + LZ[i] * oL, Y[i] + sideBias(sideL[i]) + bankLift(sideL[i], i, 1.7));
+    ctrl.push(X[i] - LX[i] * oR, Z[i] - LZ[i] * oR, Y[i] + sideBias(sideR[i]) + bankLift(sideR[i], i, 8.3));
   }
   const smooth = (a: number, b: number, x: number): number => {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
@@ -369,8 +380,98 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     ctrlLists[cell] = list;
     return list;
   };
+  /* ── [景] 地形改动：秋林的河谷（桥下）、雪林冰面路段两侧的冰湖、木屋村两侧的平地 ── */
+  const snowTheme = (def.environment.theme as string) === 'snow';
+  const river = flat ? null : riverSpec(def);
+  const bridges = bridgeSpans(def);
+  const RIVER_BANK = 13;
+  const rivX: number[] = [];
+  const rivZ: number[] = [];
+  const rivW: number[] = [];
+  let rivBox = { x0: 0, x1: 0, z0: 0, z1: 0 };
+  if (river) {
+    const curve = new THREE.SplineCurve(river.path);
+    const n = Math.ceil(curve.getLength() / 3);
+    for (let k = 0; k <= n; k++) {
+      const p = curve.getPointAt(k / n);
+      rivX.push(p.x);
+      rivZ.push(p.y);
+      rivW.push(riverWidthAt(river, k / n) / 2);
+    }
+    const pad = 40 + RIVER_BANK;
+    rivBox = { x0: Math.min(...rivX) - pad, x1: Math.max(...rivX) + pad, z0: Math.min(...rivZ) - pad, z1: Math.max(...rivZ) + pad };
+  }
+  /** 到河中心线的距离和那里的半宽。 */
+  const riverAt = (x: number, z: number): { d: number; hw: number } => {
+    if (!river || x < rivBox.x0 || x > rivBox.x1 || z < rivBox.z0 || z > rivBox.z1) return { d: 1e9, hw: 0 };
+    let best = 1e18;
+    let bk = 0;
+    for (let k = 0; k < rivX.length; k++) {
+      const dx = rivX[k] - x;
+      const dz = rivZ[k] - z;
+      const d2 = dx * dx + dz * dz;
+      if (d2 < best) {
+        best = d2;
+        bk = k;
+      }
+    }
+    return { d: Math.sqrt(best), hw: rivW[bk] };
+  };
+  interface Lake { cx: number; cz: number; y: number; dx: number; dz: number; hl: number; hw: number; s0: number; s1: number }
+  const lakes: Lake[] = [];
+  if (!flat && snowTheme) {
+    for (const sp of iceSpans(track)) {
+      const mid = (sp.s0 + sp.s1) / 2;
+      const i = W(Math.round(mid / ds));
+      const t = track.sample(mid, scratch()).tangent;
+      const l = Math.hypot(t.x, t.z) || 1;
+      lakes.push({ cx: X[i], cz: Z[i], y: Y[i] - 0.32, dx: t.x / l, dz: t.z / l, hl: (sp.s1 - sp.s0) / 2 + 36, hw: 52, s0: sp.s0, s1: sp.s1 });
+    }
+  }
+  const lakeAt = (lk: Lake, x: number, z: number): number => {
+    const ox = x - lk.cx;
+    const oz = z - lk.cz;
+    const lx = ox * lk.dx + oz * lk.dz;
+    const lz = -ox * lk.dz + oz * lk.dx;
+    const a = Math.atan2(lz, lx);
+    const wob = 1 + 0.1 * Math.sin(a * 3 + lk.cx) + 0.06 * Math.sin(a * 7 + lk.cx * 2.3);
+    return Math.hypot(lx / lk.hl, lz / lk.hw) / wob;
+  };
+  const villages = snowTheme ? villageGuessSpans(def) : [];
+  /** 景包的地形改动，叠在原来的高度上。iN 是最近的路段（-1 表示离路很远）。 */
+  const modH = (x: number, z: number, h: number, dC: number, reach: number, iN: number): number => {
+    let out = h;
+    const sN = iN >= 0 ? S[iN] : -1;
+    if (river) {
+      const r = riverAt(x, z);
+      if (r.d < r.hw + RIVER_BANK) {
+        const edge = r.d - r.hw;
+        const t = sstep(-1.5, RIVER_BANK, edge);
+        const bed = river.level - 1.8 + 1.3 * sstep(-r.hw, 0, edge);
+        const top = Math.max(h, river.level + 2.5);
+        const target = bed + (top - bed) * Math.pow(t, 1.35);
+        const m = iN >= 0 && !inSpans(bridges, sN, 4) ? sstep(reach + 5, reach + 24, dC) : 1;
+        out += (target - out) * m;
+      }
+    }
+    for (const lk of lakes) {
+      const e = lakeAt(lk, x, z);
+      if (e > 1.15) continue;
+      const t = 1 - sstep(0.82, 1.12, e);
+      const own = iN >= 0 && sN > lk.s0 - 50 && sN < lk.s1 + 50;
+      const m = iN < 0 ? 1 : own ? sstep(reach + 0.5, reach + 7, dC) : sstep(reach + 6, reach + 26, dC);
+      out += (lk.y - 0.7 - out) * t * m;
+    }
+    if (iN >= 0 && villages.length && inSpans(villages, sN, 25) && dC < reach + 50) {
+      const t = 1 - sstep(reach + 30, reach + 50, dC);
+      out += (Y[iN] + 0.3 - out) * t;
+    }
+    return out;
+  };
+
   /** Terrain height given the distance to the centre line and the barrier reach there. */
-  const heightFrom = (x: number, z: number, dCentre: number, reach: number): number => {
+  const heightFrom = (x: number, z: number, dCentre: number, reach: number, iN = -1): number => modH(x, z, heightBase(x, z, dCentre, reach), dCentre, reach, iN);
+  const heightBase = (x: number, z: number, dCentre: number, reach: number): number => {
     // Distance to the nearest height control point (centre line, or the side points reach + 26 m out).
     const side = reach + 26;
     const d = dCentre <= side ? Math.min(dCentre, side - dCentre) : dCentre - side;
@@ -384,7 +485,9 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
       sh += _ws[1];
     }
     const far = smooth(45, 260, d);
-    return sh / Math.max(sw, 1e-12) + noise2(x / 23, z / 23) * 1.6 * smooth(8, 40, d) + far * (16 + 26 * (noise2(x / 120, z / 120) * 0.5 + 0.5) + 60 * smooth(200, 520, d));
+    // [景] 多一层起伏（缓丘），近路弱、远处强。
+    const roll = fbm(x / 95, z / 95, 5) * 7 * smooth(20, 90, d);
+    return sh / Math.max(sw, 1e-12) + noise2(x / 23, z / 23) * 1.6 * smooth(8, 40, d) + roll + far * (16 + 26 * (noise2(x / 120, z / 120) * 0.5 + 0.5) + 60 * smooth(200, 520, d));
   };
   /** Far from the road (beyond `FAR` m) the exact nearest-point search is skipped. */
   const FAR = 150;
@@ -392,7 +495,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     const r = roughDist(x, z);
     if (r > FAR + G) return heightFrom(x, z, r, 7);
     const near = nearestCentre(x, z);
-    return heightFrom(x, z, near.d, Math.max(BL[near.i], BR[near.i]));
+    return heightFrom(x, z, near.d, Math.max(BL[near.i], BR[near.i]), near.i);
   };
 
   /* ── theme & sun direction ── */
@@ -417,11 +520,12 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   const cPaint = lin(PAL.paint);
   const cYellow = lin(PAL.paintYellow);
   const cRed = lin(PAL.kerbRed);
-  const cGrass = lin(isSnow ? 0xdde5f2 : isRally ? 0x6c7236 : PAL.grass);
-  const cGrassDark = lin(isSnow ? 0xc2d0e4 : isRally ? 0x4f5a2a : PAL.grassDark);
-  const cEarth = lin(isSnow ? 0xcbd7ea : isRally ? 0x856a47 : PAL.earth);
-  const cRock = lin(isSnow ? 0x768292 : isRally ? 0x6f675b : PAL.rock);
-  const cRockDark = lin(isSnow ? 0x556173 : isRally ? 0x524b42 : PAL.rockDark);
+  // [景] 秋林：橄榄黄绿的草、赭土、暖灰岩；雪林：白雪、蓝影、蓝灰岩。
+  const cGrass = lin(isSnow ? 0xe3e9f2 : isRally ? 0x8f8044 : PAL.grass);
+  const cGrassDark = lin(isSnow ? 0xccd8ea : isRally ? 0x7b6f3c : PAL.grassDark);
+  const cEarth = lin(isSnow ? 0xd3deec : isRally ? 0x8b6a4a : PAL.earth);
+  const cRock = lin(isSnow ? 0x7d8796 : isRally ? 0x8a8278 : PAL.rock);
+  const cRockDark = lin(isSnow ? 0x606b7c : isRally ? 0x6e675e : PAL.rockDark);
   const cRail = lin(PAL.rail);
   const cRailDark = lin(PAL.railDark);
   const cInk = lin(INK);
@@ -584,6 +688,8 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
       else soup.quad(a, d, c, b, col);
     };
     for (let i = 0; i < N; i++) {
+      // [景] 桥下是空的：河谷那一段不铺路肩斜坡。
+      if (bridges.length && inSpans(bridges, S[i], 0) && inSpans(bridges, S[W(i + 1)], 0)) continue;
       const c0 = cliff[i];
       const c1 = cliff[W(i + 1)];
       const rocky = c0 > 0.06 || c1 > 0.06;
@@ -622,7 +728,8 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
       face(o0, o1, s1, s0, cGrassDark);
       face(o1, o0, s0, s1, cGrassDark);
 
-      // Guard rail on paved tracks or exposed cliff drops
+      // Guard rail on paved tracks or exposed cliff drops（[景] 路边物品归物品包：PROPS_V2 打开后不再画）
+      if (PROPS_V2) continue;
       if (!isRally && c0 < 0.5 && tags[i] !== 'trees') {
         const inset = -sign * 0.25;
         const r0 = P(i, lat(i) + inset, 0.42);
@@ -647,7 +754,9 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   buildSide(-1, BR, sideR, cliffR, 12.9);
 
   // Start gate: full red-white gantry only on flat circuits; subtle roadside rally timing markers on dirt/snow stages
-  if (flat) {
+  if (PROPS_V2) {
+    // [景] 起点门架 / 计时桩归物品包
+  } else if (flat) {
     const hw = HW[0] + 1.2;
     const yaw = Math.atan2(LX[0], LZ[0]);
     soup.box(P(0, hw, 2.6), 0.16, 2.6, 0.16, yaw, cInk);
@@ -676,12 +785,13 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   disposables.push(roadGeo, roadMat);
   triangles += soup.triangles;
 
-  /* ── terrain ── */
+  /* ── terrain ── [景] 平滑法线的索引网格，顶点色分草地 / 干草 / 林下 / 裸土 / 岩石 / 远景，乘一张细节贴图 ── */
   let terrainY = heightAt;
   {
     const b = track.bounds;
     const pad = 420;
-    const cell = 12;
+    const q = visQuality();
+    const cell = flat ? 12 : q === 'high' ? 8 : q === 'mid' ? 10 : 12;
     const x0 = b.min.x - pad;
     const z0 = b.min.z - pad;
     const nx = Math.ceil((b.max.x - b.min.x + 2 * pad) / cell);
@@ -695,82 +805,128 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
         const r = roughDist(x, z);
         const near = r > FAR + G ? { i: 0, d: r } : nearestCentre(x, z);
         const reach = r > FAR + G ? 7 : Math.max(BL[near.i], BR[near.i]);
-        const h = heightFrom(x, z, near.d, reach);
+        const h = heightFrom(x, z, near.d, reach, r > FAR + G ? -1 : near.i);
         H[iz * (nx + 1) + ix] = flat ? h : h - 4 * (1 - smooth(reach + shelf - 5, reach + shelf + 1, near.d));
         D[iz * (nx + 1) + ix] = near.d;
       }
     }
-    const cFar = lin(isSnow ? 0x9eb2cb : isRally ? 0x5c6858 : PAL.mountainNear);
-    const quads = nx * nz;
-    const pos = new Float32Array(quads * 18);
-    const col = new Float32Array(quads * 18);
-    const nor = new Float32Array(quads * 18);
-    const hAt = (ix: number, iz: number): number => H[iz * (nx + 1) + ix];
-    let o = 0;
-    const put = (x: number, y: number, z: number, nx_: number, ny: number, nz_: number, c: RGB): void => {
-      pos[o] = x;
-      pos[o + 1] = y;
-      pos[o + 2] = z;
-      nor[o] = nx_;
-      nor[o + 1] = ny;
-      nor[o + 2] = nz_;
-      col[o] = c[0];
-      col[o + 1] = c[1];
-      col[o + 2] = c[2];
-      o += 3;
+    const hAt = (ix: number, iz: number): number => H[Math.min(nz, Math.max(0, iz)) * (nx + 1) + Math.min(nx, Math.max(0, ix))];
+    const nv = (nx + 1) * (nz + 1);
+    const pos = new Float32Array(nv * 3);
+    const col = new Float32Array(nv * 3);
+    const uvs = new Float32Array(nv * 2);
+    // 调色（集群说明里的秋林 / 雪林配色）
+    const P3 = (hex: number): RGB => lin(hex);
+    const cOlive = P3(0x8a8540);
+    const cOliveL = P3(0xa5904a);
+    const cGold = P3(0xc9994a);
+    const cFloor = P3(0x6c5a34);
+    const cDirt = P3(0x8b6a4a);
+    const cRockT = P3(0x8a8278);
+    const cWet = P3(0x5a5247);
+    const cVerge = P3(0x8a7448);
+    const cHaze = P3(isSnow ? 0xb9c8da : 0x7b876c);
+    const cSnow = P3(0xe9eef5);
+    const cSnowShade = P3(0xc9d7ea);
+    const cSnowRock = P3(0x7b8594);
+    const mixc = (o: RGB, a: RGB, t: number): void => {
+      o[0] += (a[0] - o[0]) * t;
+      o[1] += (a[1] - o[1]) * t;
+      o[2] += (a[2] - o[2]) * t;
     };
     const cRGB: RGB = [0, 0, 0];
+    for (let iz = 0; iz <= nz; iz++) {
+      for (let ix = 0; ix <= nx; ix++) {
+        const k = iz * (nx + 1) + ix;
+        const x = x0 + ix * cell;
+        const z = z0 + iz * cell;
+        const y = H[k];
+        pos[k * 3] = x;
+        pos[k * 3 + 1] = y;
+        pos[k * 3 + 2] = z;
+        uvs[k * 2] = x / 5;
+        uvs[k * 2 + 1] = z / 5;
+        const dist = D[k];
+        const slope = Math.max(Math.abs(hAt(ix + 1, iz) - hAt(ix - 1, iz)), Math.abs(hAt(ix, iz + 1) - hAt(ix, iz - 1))) / (2 * cell);
+        if (!isRally) {
+          const base: RGB = slope > 0.72 ? cRock : noise2(x / 31, z / 31) > 0 ? cGrass : cGrassDark;
+          cRGB[0] = base[0];
+          cRGB[1] = base[1];
+          cRGB[2] = base[2];
+          mixc(cRGB, lin(PAL.mountainNear), 0.85 * smooth(140, 520, dist));
+        } else if (isSnow) {
+          const n1 = fbm(x / 35, z / 35, 2) * 0.5 + 0.5;
+          cRGB[0] = cSnow[0];
+          cRGB[1] = cSnow[1];
+          cRGB[2] = cSnow[2];
+          mixc(cRGB, cSnowShade, 0.55 * n1);
+          mixc(cRGB, cSnowShade, 0.5 * sstep(-0.1, 0.4, noise2(x / 60, z / 60)) * sstep(25, 60, dist));
+          // 陡坡上露出岩石（斑驳的）
+          const rockT = sstep(0.62, 0.95, slope + 0.2 * fbm(x / 14, z / 14, 7));
+          mixc(cRGB, cSnowRock, rockT);
+          mixc(cRGB, cHaze, 0.55 * smooth(180, 700, dist));
+        } else {
+          const n1 = fbm(x / 42, z / 42, 2) * 0.5 + 0.5;
+          const n2 = fbm(x / 21, z / 21, 9);
+          cRGB[0] = cOlive[0];
+          cRGB[1] = cOlive[1];
+          cRGB[2] = cOlive[2];
+          mixc(cRGB, cOliveL, n1);
+          mixc(cRGB, cGold, 0.75 * sstep(0.12, 0.5, n2));
+          // 林下：落叶和阴影，偏褐
+          mixc(cRGB, cFloor, 0.55 * sstep(-0.3, 0.2, noise2(x / 60, z / 60)) * sstep(20, 45, dist));
+          // 坡上裸土、陡处岩石
+          mixc(cRGB, cDirt, sstep(0.38, 0.7, slope + 0.15 * n2));
+          mixc(cRGB, cRockT, sstep(0.75, 1.05, slope));
+          // 路边一圈：土和草混着
+          mixc(cRGB, cVerge, 0.6 * (1 - sstep(8, 22, dist)));
+          if (river) {
+            const rv = riverAt(x, z);
+            if (rv.d < rv.hw + RIVER_BANK + 4) {
+              const e = rv.d - rv.hw;
+              mixc(cRGB, cDirt, 0.6 * (1 - sstep(4, RIVER_BANK + 4, e)));
+              mixc(cRGB, cWet, 1 - sstep(-1, 3, e));
+            }
+          }
+          mixc(cRGB, cHaze, 0.5 * smooth(200, 750, dist));
+        }
+        col[k * 3] = cRGB[0];
+        col[k * 3 + 1] = cRGB[1];
+        col[k * 3 + 2] = cRGB[2];
+      }
+    }
+    const index = new Uint32Array(nx * nz * 6);
+    let o = 0;
     for (let iz = 0; iz < nz; iz++) {
       for (let ix = 0; ix < nx; ix++) {
-        const ax = x0 + ix * cell;
-        const az = z0 + iz * cell;
-        const ay = hAt(ix, iz);
-        const by = hAt(ix + 1, iz);
-        const cy = hAt(ix + 1, iz + 1);
-        const dy = hAt(ix, iz + 1);
-        const dist = D[iz * (nx + 1) + ix];
-        const slope = Math.max(Math.abs(ay - cy), Math.abs(by - dy)) / (cell * 1.41);
-        const base: RGB = slope > 0.72 ? cRock : noise2(ax / 31, az / 31) > 0 ? cGrass : cGrassDark;
-        const f = 0.85 * smooth(140, 520, dist);
-        cRGB[0] = base[0] + (cFar[0] - base[0]) * f;
-        cRGB[1] = base[1] + (cFar[1] - base[1]) * f;
-        cRGB[2] = base[2] + (cFar[2] - base[2]) * f;
-        let n1x = (dy - ay) * cell - cell * (cy - ay);
-        let n1y = cell * cell;
-        let n1z = -(dy - ay) * cell;
-        let l = 1 / Math.hypot(n1x, n1y, n1z);
-        n1x *= l;
-        n1y *= l;
-        n1z *= l;
-        put(ax, ay, az, n1x, n1y, n1z, cRGB);
-        put(ax, dy, az + cell, n1x, n1y, n1z, cRGB);
-        put(ax + cell, cy, az + cell, n1x, n1y, n1z, cRGB);
-        let n2x = -(by - ay) * cell;
-        let n2y = cell * cell;
-        let n2z = cell * (by - ay) - (cy - ay) * cell;
-        l = 1 / Math.hypot(n2x, n2y, n2z);
-        n2x *= l;
-        n2y *= l;
-        n2z *= l;
-        put(ax, ay, az, n2x, n2y, n2z, cRGB);
-        put(ax + cell, cy, az + cell, n2x, n2y, n2z, cRGB);
-        put(ax + cell, by, az, n2x, n2y, n2z, cRGB);
+        const a = iz * (nx + 1) + ix;
+        const bq = a + 1;
+        const d = a + nx + 1;
+        const c = d + 1;
+        index[o++] = a;
+        index[o++] = d;
+        index[o++] = c;
+        index[o++] = a;
+        index[o++] = c;
+        index[o++] = bq;
       }
     }
     const geo = new THREE.BufferGeometry();
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    geo.setIndex(new THREE.BufferAttribute(index, 1));
+    geo.computeVertexNormals();
     geo.computeBoundingSphere();
     const mat = isRally
-      ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.96, metalness: 0.02 })
+      ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: isSnow ? 0.82 : 0.96, metalness: 0, map: isSnow ? null : getGroundDetailTex() })
       : toonMat({ vertexColors: true });
     const mesh = new THREE.Mesh(geo, mat);
     if (isRally) mesh.receiveShadow = true;
     mesh.matrixAutoUpdate = false;
     group.add(mesh);
     disposables.push(geo, mat);
-    triangles += quads * 2;
+    triangles += nx * nz * 2;
     terrainY = (x: number, z: number): number => {
       const fx = Math.min(nx - 1e-6, Math.max(0, (x - x0) / cell));
       const fz = Math.min(nz - 1e-6, Math.max(0, (z - z0) / cell));
@@ -803,7 +959,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
 
   /* ── Reserve Alpine Chalet yards in Snow stage so trees never poke through chalets ── */
   const chaletSpots: { i: number; sign: 1 | -1; x: number; z: number; y: number; yaw: number }[] = [];
-  if (isRally && isSnow) {
+  if (isRally && isSnow && !PROPS_V2) {
     for (let i = 28; i < N - 20; i += Math.round(68 / ds)) {
       const sign = (chaletSpots.length % 2 === 0 ? -1 : 1) as 1 | -1;
       const out = (sign > 0 ? BL[i] : BR[i]) + 6.8;
@@ -821,8 +977,333 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     }
   }
 
-  /* ── Stylized PBR Forest (Tall Pines + Autumn Maples / Snow-Draped Pines) ── */
-  {
+  /* ── [景] 看得见的地面高度（路面、路肩、林边斜坡、地形网格），植被和物品包都用它 ── */
+  const vergeLift = isSnow ? 0.24 : 0.04;
+  const groundAt = (x: number, z: number): number => {
+    if (flat) return terrainY(x, z);
+    const r = roughDist(x, z);
+    if (r > FAR + G) return terrainY(x, z);
+    const near = nearestCentre(x, z);
+    const j = near.i;
+    const lat = (x - X[j]) * LX[j] + (z - Z[j]) * LZ[j];
+    const sign = (lat >= 0 ? 1 : -1) as 1 | -1;
+    const out = Math.abs(lat);
+    const B = sign > 0 ? BL[j] : BR[j];
+    if (out <= HW[j]) return Y[j] + across(j, lat);
+    if (bridges.length && inSpans(bridges, S[j], 0)) return out <= B ? Y[j] : terrainY(x, z);
+    if (out <= B) return Y[j] + across(j, sign * out) + vergeLift;
+    if (out < B + shelf) return shelfY(j, sign, out, x, z);
+    return terrainY(x, z);
+  };
+
+  /* ── [景] 树林、草丛、灌木、落叶、石头、雪堆：全部实例化，按格子分级（近处细、远处简、草和石头远了不画） ── */
+  const kit = isRally ? buildKit(isSnow ? 'snow' : 'autumn') : null;
+  const scatter = kit ? new Scatter(kit.kinds, 160) : null;
+  const riverRocks: { x: number; z: number; r: number }[] = [];
+  if (kit && scatter) {
+    disposables.push(kit);
+    const Dn = visDensity();
+    const R = rng(4321);
+    const C = kit.colors;
+    const TAU = Math.PI * 2;
+    const reachAt = (i: number): number => Math.max(BL[i], BR[i]);
+    /** 离所有路段都至少 margin 米（从护栏线算）。 */
+    const clearOfRoad = (x: number, z: number, margin: number): boolean => {
+      const nb = nearestCentre(x, z);
+      return nb.d > reachAt(nb.i) + margin;
+    };
+    /** 水里、冰湖上、旧木屋院子里不长树。 */
+    const wet = (x: number, z: number, pad: number): boolean => {
+      if (river) {
+        const rv = riverAt(x, z);
+        if (rv.d < rv.hw + pad) return true;
+      }
+      for (const lk of lakes) if (lakeAt(lk, x, z) < 1.03 + pad * 0.01) return true;
+      if (!PROPS_V2) for (const ch of chaletSpots) if ((x - ch.x) ** 2 + (z - ch.z) ** 2 < 70) return true;
+      return false;
+    };
+    /** 雪图木屋村那一段：两边留出空地给物品包。 */
+    const villageAt = (i: number): boolean => villages.length > 0 && inSpans(villages, S[i], 6);
+    // 秋林里的“秋色团”：大片噪声决定这一片秋树多不多。
+    const autumnPatch = (x: number, z: number): number => sstep(0.05, 0.5, vnoise(x / 85, z / 85, 21));
+    const addTree = (x: number, z: number, y: number, big: number): void => {
+      const r = R();
+      const yaw = R() * TAU;
+      const sc = (0.78 + R() * 0.5) * big;
+      const sy = sc * (0.88 + R() * 0.35);
+      const lean = (R() - 0.5) * 0.06;
+      if (isSnow) {
+        if (r < 0.5) scatter.add(VK.pineA, x, y, z, yaw, sc, sy, sc, pick(C.pine, R(), 0.1, R()), lean, lean);
+        else if (r < 0.85) scatter.add(VK.pineB, x, y, z, yaw, sc, sy, sc, pick(C.pine, R(), 0.1, R()), lean, lean);
+        else scatter.add(VK.larch, x, y, z, yaw, sc, sy, sc, pick(C.larch, R(), 0.1, R()), lean, lean);
+        return;
+      }
+      const aut = 0.12 + 0.38 * autumnPatch(x, z);
+      if (r < 1 - aut) {
+        if (R() < 0.55) scatter.add(VK.pineA, x, y, z, yaw, sc, sy, sc, pick(C.pine, R(), 0.1, R()), lean, lean);
+        else scatter.add(VK.pineB, x, y, z, yaw, sc, sy, sc, pick(C.pine, R(), 0.1, R()), lean, lean);
+      } else if (R() < 0.6) {
+        scatter.add(VK.larch, x, y, z, yaw, sc, sy, sc, pick(C.larch, R(), 0.12, R()), lean, lean);
+      } else {
+        scatter.add(VK.broad, x, y, z, yaw, sc * 1.05, sy, sc * 1.05, pick(C.broad, R(), 0.12, R()), lean, lean);
+      }
+    };
+    const sidePoint = (i: number, sign: 1 | -1, out: number, f: number): [number, number] => {
+      const j = W(i + 1);
+      const x = X[i] + (X[j] - X[i]) * f + (LX[i] + (LX[j] - LX[i]) * f) * sign * out;
+      const z = Z[i] + (Z[j] - Z[i]) * f + (LZ[i] + (LZ[j] - LZ[i]) * f) * sign * out;
+      return [x, z];
+    };
+    const poisson = (mean: number): number => {
+      let n = Math.floor(mean);
+      if (R() < mean - n) n++;
+      return n;
+    };
+
+    // 1. 沿路两侧：草压着路边、落叶、灌木、碎石、岩石露头、两排树
+    for (let i = 0; i < N; i++) {
+      const onBridge = bridges.length > 0 && inSpans(bridges, S[i], 2);
+      const village = villageAt(i);
+      for (const sign of [1, -1] as const) {
+        const tag = sign > 0 ? sideL[i] : sideR[i];
+        const B = sign > 0 ? BL[i] : BR[i];
+        const hw = HW[i];
+        const cl = (sign > 0 ? cliffL : cliffR)[i];
+        if (onBridge) continue;
+        // 草：贴着路边最密，往外渐稀；一片片干草金
+        const nGrass = poisson((isSnow ? 1.4 : 6.5) * Dn);
+        for (let k = 0; k < nGrass; k++) {
+          const out = hw - 0.35 + Math.pow(R(), 2.2) * (B + 9 - hw);
+          const [x, z] = sidePoint(i, sign, out, R());
+          if (out > B + 1 && !clearOfRoad(x, z, 0.2)) continue;
+          if (wet(x, z, 0.5)) continue;
+          const y = groundAt(x, z) - 0.03;
+          const dry = isSnow || fbm(x / 24, z / 24, 3) > 0.12;
+          const tall = out > B - 0.6 && R() < (isSnow ? 0.6 : 0.4);
+          const sc = (tall ? 0.8 : 0.85) + R() * 0.6;
+          scatter.add(tall ? VK.tallGrass : VK.grass, x, y, z, R() * TAU, sc, sc * (0.8 + R() * 0.5), sc, pick(dry ? C.dryGrass : C.grass, R(), 0.12, R()));
+        }
+        // 落叶（秋林）
+        if (!isSnow) {
+          const nLit = poisson(0.7 * Dn);
+          for (let k = 0; k < nLit; k++) {
+            const out = hw + 0.2 + R() * (B + 7 - hw);
+            const [x, z] = sidePoint(i, sign, out, R());
+            if (wet(x, z, 0.5)) continue;
+            const sc = 0.8 + R() * 0.8;
+            scatter.add(VK.litter, x, groundAt(x, z), z, R() * TAU, sc, 1, sc, pick(C.litter, R(), 0.15, R()));
+          }
+        }
+        // 灌木
+        if (tag !== 'cliff' && !village && R() < (isSnow ? 0.12 : 0.34) * Dn) {
+          const out = B + 0.8 + R() * 11;
+          const [x, z] = sidePoint(i, sign, out, R());
+          if (clearOfRoad(x, z, 0.5) && !wet(x, z, 1)) {
+            const sc = 0.7 + R() * 0.9;
+            scatter.add(VK.bush, x, groundAt(x, z) - 0.1, z, R() * TAU, sc, sc * (0.8 + R() * 0.4), sc, pick(C.bush, R(), 0.1, R()));
+          }
+        }
+        // 雪堆（雪林）：路边被推起来的雪
+        if (isSnow && R() < 0.42 * Dn) {
+          const out = B + 0.4 + R() * 5;
+          const [x, z] = sidePoint(i, sign, out, R());
+          if (clearOfRoad(x, z, 0.2) && !wet(x, z, 0.5)) {
+            const sc = 1.4 + R() * 2.2;
+            scatter.add(VK.mound, x, groundAt(x, z) - 0.15, z, R() * TAU, sc, 0.5 + R() * 0.9, sc * (0.7 + R() * 0.6), pick(C.rock, 0.5, 0).set(0xffffff));
+          }
+        }
+        // 碎石和路边的石头
+        if (R() < (cl > 0.3 ? 0.6 : 0.2) * Dn) {
+          const out = hw + 0.5 + R() * (B + 9 - hw);
+          const [x, z] = sidePoint(i, sign, out, R());
+          if (out < B || clearOfRoad(x, z, 0)) {
+            const big = out > B + 1.5 ? 0.6 + R() * 1.1 : 0.18 + R() * 0.3;
+            scatter.add(VK.rock, x, groundAt(x, z) - big * 0.12, z, R() * TAU, big, big * (0.7 + R() * 0.5), big * (0.8 + R() * 0.5), pick(C.rock, R(), 0.1, R()));
+          }
+        }
+        // 岩石露头：崖边连成一面切面石墙；林边偶尔一簇
+        const outcrop = cl > 0.25 ? 0.7 : tag === 'trees' && vnoise(S[i] / 32, sign * 3.1, 9) > 0.35 ? 0.35 : 0;
+        if (outcrop > 0 && R() < outcrop) {
+          const cliffy = cl > 0.25;
+          const out = B + (cliffy ? 0.4 + R() * 3 : 2 + R() * 7);
+          const [x, z] = sidePoint(i, sign, out, R());
+          if (clearOfRoad(x, z, cliffy ? 0.1 : 1)) {
+            const w = cliffy ? 1.6 + R() * 1.8 : 0.9 + R() * 1.3;
+            const h = cliffy ? 2.4 + R() * 3.4 : 0.8 + R() * 1.6;
+            scatter.add(VK.slab, x, groundAt(x, z) - h * 0.25, z, Math.atan2(LX[i], LZ[i]) + (R() - 0.5) * 0.9, w, h, w * (0.7 + R() * 0.5), pick(C.rock, R(), 0.12, R()), (R() - 0.5) * 0.25, (R() - 0.5) * 0.25);
+          }
+        }
+        // 树：贴路一排 + 后面一片
+        if (i % 2 === 0) {
+          const dens = (tag === 'trees' ? 1 : tag === 'cliff' ? 0.4 : tag === 'rail' ? 0.45 : tag === 'field' ? 0.3 : 0.2) * (village ? 0.15 : 1);
+          const tries = Math.max(1, Math.round(3 * Math.max(0.55, Dn)));
+          for (let k = 0; k < tries; k++) {
+            if (R() > dens) continue;
+            const out = k === 0 ? B + 1.4 + R() * 5 : B + 5 + R() * (k === 1 ? 10 : 26);
+            const [x, z] = sidePoint(i, sign, out, R() * 2);
+            if (!clearOfRoad(x, z, 1.1)) continue;
+            if (wet(x, z, 2)) continue;
+            addTree(x, z, groundAt(x, z) - 0.3, 0.9 + R() * 0.35);
+          }
+        }
+      }
+    }
+
+    // 2. 远处的林子和林下：山坡上成片的树（远了自动换简化模型），林间的灌木、石头、干草
+    {
+      const b = track.bounds;
+      const padF = 400;
+      const fillN = Math.round((isSnow ? 7000 : 8000) * Math.max(0.5, Dn));
+      let placed = 0;
+      for (let n = 0; n < fillN * 3 && n < 40000; n++) {
+        const x = b.min.x - padF + R() * (b.max.x - b.min.x + 2 * padF);
+        const z = b.min.z - padF + R() * (b.max.z - b.min.z + 2 * padF);
+        const rd = roughDist(x, z);
+        if (rd < 70) {
+          const near = nearestCentre(x, z);
+          if (near.d < reachAt(near.i) + shelf + 3) continue;
+          if (villageAt(near.i) && near.d < reachAt(near.i) + 30) continue;
+        }
+        const gate = noise2(x / 60, z / 60) + 0.25 * vnoise(x / 17, z / 17, 4);
+        if (gate < (rd < 150 ? -0.5 : -0.25)) continue;
+        if (wet(x, z, 2.5)) continue;
+        addTree(x, z, terrainY(x, z) - 0.35, 0.95 + R() * 0.45);
+        if (++placed >= fillN) break;
+      }
+      // 林间小东西（只在离路 160 米以内，再远看不见）
+      const smallN = Math.round(4500 * Dn);
+      for (let n = 0; n < smallN; n++) {
+        const i = Math.floor(R() * N);
+        const sign = R() < 0.5 ? 1 : -1;
+        const out = (sign > 0 ? BL[i] : BR[i]) + shelf + 2 + Math.pow(R(), 1.5) * 150;
+        const [x, z] = sidePoint(i, sign, out, R());
+        if (!clearOfRoad(x, z, shelf)) continue;
+        if (wet(x, z, 1)) continue;
+        const y = terrainY(x, z);
+        const kind = R();
+        if (isSnow) {
+          if (kind < 0.45) {
+            const sc = 1.6 + R() * 3;
+            scatter.add(VK.mound, x, y - 0.2, z, R() * TAU, sc, 0.5 + R() * 1.1, sc * (0.7 + R() * 0.5), null);
+          } else if (kind < 0.7) {
+            const sc = 0.4 + R() * 1.3;
+            scatter.add(VK.rock, x, y - sc * 0.15, z, R() * TAU, sc, sc * 0.8, sc, pick(C.rock, R(), 0.1, R()));
+          } else {
+            const sc = 0.8 + R() * 0.6;
+            scatter.add(VK.tallGrass, x, y - 0.03, z, R() * TAU, sc, sc, sc, pick(C.dryGrass, R(), 0.12, R()));
+          }
+        } else if (kind < 0.3) {
+          const sc = 0.7 + R() * 1.0;
+          scatter.add(VK.bush, x, y - 0.1, z, R() * TAU, sc, sc * (0.8 + R() * 0.4), sc, pick(C.bush, R(), 0.1, R()));
+        } else if (kind < 0.42) {
+          const sc = 0.4 + R() * 1.4;
+          scatter.add(VK.rock, x, y - sc * 0.15, z, R() * TAU, sc, sc * 0.8, sc, pick(C.rock, R(), 0.1, R()));
+        } else if (kind < 0.47) {
+          const w = 1.2 + R() * 2;
+          scatter.add(VK.slab, x, y - 0.5, z, R() * TAU, w, 1 + R() * 2.5, w * 0.8, pick(C.rock, R(), 0.1, R()), (R() - 0.5) * 0.3, (R() - 0.5) * 0.3);
+        } else {
+          const dry = fbm(x / 24, z / 24, 3) > 0.05;
+          const sc = 0.8 + R() * 0.7;
+          scatter.add(R() < 0.5 ? VK.tallGrass : VK.grass, x, y - 0.03, z, R() * TAU, sc, sc, sc, pick(dry ? C.dryGrass : C.grass, R(), 0.12, R()));
+        }
+      }
+    }
+
+    // 3. 河谷：岸边的大石头（湿的、深色），河心几块石头（周围起白水花）
+    if (river) {
+      const wetRock = [new THREE.Color(0x5f584f), new THREE.Color(0x6b6359), new THREE.Color(0x545049)];
+      for (let k = 0; k < rivX.length; k++) {
+        const kx = rivX[Math.min(rivX.length - 1, k + 1)] - rivX[Math.max(0, k - 1)];
+        const kz = rivZ[Math.min(rivZ.length - 1, k + 1)] - rivZ[Math.max(0, k - 1)];
+        const l = Math.hypot(kx, kz) || 1;
+        const nx = -kz / l;
+        const nz = kx / l;
+        for (const side of [1, -1]) {
+          if (R() < 0.75) {
+            const off = rivW[k] + (R() - 0.35) * 5;
+            const x = rivX[k] + nx * side * off;
+            const z = rivZ[k] + nz * side * off;
+            if (!clearOfRoad(x, z, 1)) continue;
+            const sc = 1 + R() * 2.4;
+            scatter.add(VK.rock, x, Math.min(groundAt(x, z), river.level + 0.2) - sc * 0.15, z, R() * TAU, sc, sc * (0.6 + R() * 0.5), sc * (0.8 + R() * 0.5), pick(wetRock, R(), 0.1, R()));
+            if (off < rivW[k] + 1) riverRocks.push({ x, z, r: sc * 0.8 });
+          }
+          if (R() < 0.35) {
+            const off = rivW[k] + 3 + R() * 8;
+            const x = rivX[k] + nx * side * off;
+            const z = rivZ[k] + nz * side * off;
+            if (!clearOfRoad(x, z, 2)) continue;
+            const w = 1.5 + R() * 2.2;
+            scatter.add(VK.slab, x, groundAt(x, z) - 0.6, z, R() * TAU, w, 1.5 + R() * 2.5, w * 0.8, pick(C.rock, R(), 0.1, R()), (R() - 0.5) * 0.4, (R() - 0.5) * 0.4);
+          }
+        }
+        if (R() < 0.16 && rivW[k] < 16) {
+          const off = (R() - 0.5) * rivW[k] * 1.3;
+          const x = rivX[k] + nx * off;
+          const z = rivZ[k] + nz * off;
+          const sc = 0.6 + R() * 1.1;
+          scatter.add(VK.rock, x, river.level - 0.25 - sc * 0.2, z, R() * TAU, sc, sc * 0.7, sc, pick(wetRock, R(), 0.1, R()));
+          riverRocks.push({ x, z, r: sc });
+        }
+      }
+    }
+
+    // 4. 冰湖岸边一圈雪堆
+    for (const lk of lakes) {
+      for (let k = 0; k < 46; k++) {
+        const a = (k / 46) * TAU + R() * 0.1;
+        const wob = 1 + 0.1 * Math.sin(a * 3 + lk.cx) + 0.06 * Math.sin(a * 7 + lk.cx * 2.3);
+        const e = 1.0 + R() * 0.12;
+        const lx = Math.cos(a) * lk.hl * wob * e;
+        const lz = Math.sin(a) * lk.hw * wob * e;
+        const x = lk.cx + lk.dx * lx - lk.dz * lz;
+        const z = lk.cz + lk.dz * lx + lk.dx * lz;
+        if (!clearOfRoad(x, z, 1.5)) continue;
+        const sc = 2 + R() * 3.5;
+        scatter.add(VK.mound, x, groundAt(x, z) - 0.2, z, a, sc, 0.5 + R() * 0.9, sc * 0.7, null);
+      }
+    }
+
+    group.add(scatter.build());
+    triangles += scatter.trianglesNear;
+    scatter.update(new THREE.Vector3(X[0], Y[0], Z[0]), true);
+  }
+
+  /* ── [景] 河面和冰湖 ── */
+  if (river) {
+    const foamAt = (x: number, z: number, edge: number): number => {
+      let f = 0.62 * (1 - sstep(0.2, 2.4, edge));
+      for (const rk of riverRocks) {
+        const d = Math.hypot(x - rk.x, z - rk.z);
+        if (d < rk.r + 3) f = Math.max(f, 1 - sstep(rk.r * 0.6, rk.r + 2.6, d));
+      }
+      return f;
+    };
+    const rg = riverGeometry(river, foamAt);
+    const rm = riverMaterial();
+    rm.side = THREE.DoubleSide;
+    const water = new THREE.Mesh(rg, rm);
+    water.receiveShadow = true;
+    water.matrixAutoUpdate = false;
+    group.add(water);
+    disposables.push(rg, rm);
+    triangles += (rg.index ? rg.index.count : 0) / 3;
+  }
+  if (lakes.length) {
+    const im = iceMaterial();
+    for (const lk of lakes) {
+      const g = iceLakeGeometry(lk.cx, lk.cz, lk.y, lk.dx, lk.dz, lk.hl * 0.985, lk.hw * 0.985, lk.cx);
+      const m = new THREE.Mesh(g, im);
+      m.receiveShadow = true;
+      m.matrixAutoUpdate = false;
+      group.add(m);
+      disposables.push(g);
+    }
+    disposables.push(im);
+  }
+
+  /* ── Stylized PBR Forest（[景] 只留给平地赛道；拉力图用上面的新树林） ── */
+  if (!isRally) {
     const rand = rng(1234);
     const addCone = (target: Soup, y0: number, y1: number, r: number, col: RGB, seg = 6, twist = 0): void => {
       const apex = new THREE.Vector3(0, y1, 0);
@@ -987,8 +1468,8 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     }
   }
 
-  /* ── Rally Stage Roadside Props (Tape Barriers, Bollards, Timber Log Piles, Rocks, Grass Tufts, Snow Village) ── */
-  if (isRally) {
+  /* ── Rally Stage Roadside Props (Tape Barriers, Bollards, Timber Log Piles, Snow Village)：[景] 归物品包，PROPS_V2 打开后不再画 ── */
+  if (isRally && !PROPS_V2) {
     const randP = rng(5678);
     const propQ = new THREE.Quaternion();
     const propUp = new THREE.Vector3(0, 1, 0);
@@ -1136,81 +1617,6 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
       disposables.push(logGeo, logMat);
     }
 
-    // 4. Mossy Roadside Boulders & Grass Tufts (or Snowbanks/Fences in Snow stage)
-    {
-      const rockGeo = new THREE.DodecahedronGeometry(0.75, 0);
-      const rockMat = new THREE.MeshStandardMaterial({
-        color: isSnow ? 0xdde6f2 : 0x676258,
-        roughness: 0.92,
-      });
-      const rockMats: THREE.Matrix4[] = [];
-      for (let i = 0; i < N; i += 4) {
-        for (const sign of [1, -1] as const) {
-          if (randP() > (isSnow ? 0.55 : 0.42)) continue;
-          const out = (sign > 0 ? BL[i] : BR[i]) + 0.6 + randP() * 5.0;
-          const p = P(i, sign * out, 0);
-          propQ.setFromAxisAngle(propUp, randP() * Math.PI * 2);
-          const sx = (0.6 + randP() * 1.4) * (isSnow ? 1.5 : 1);
-          const sy = (0.45 + randP() * 0.7) * (isSnow ? 0.75 : 1);
-          const sz = (0.7 + randP() * 1.5) * (isSnow ? 1.6 : 1);
-          rockMats.push(
-            new THREE.Matrix4().compose(
-              new THREE.Vector3(p.x, shelfY(i, sign, out, p.x, p.z) - 0.1, p.z),
-              propQ,
-              new THREE.Vector3(sx, sy, sz),
-            ),
-          );
-        }
-      }
-      if (rockMats.length) {
-        const rm = new THREE.InstancedMesh(rockGeo, rockMat, rockMats.length);
-        rm.castShadow = true;
-        rm.receiveShadow = true;
-        rockMats.forEach((m, idx) => rm.setMatrixAt(idx, m));
-        rm.instanceMatrix.needsUpdate = true;
-        group.add(rm);
-      }
-      disposables.push(rockGeo, rockMat);
-
-      if (!isSnow) {
-        const tuftSoup = new Soup();
-        const cTuft = lin(0x9a853c);
-        const cTuft2 = lin(0x697434);
-        for (let k = 0; k < 6; k++) {
-          const a = (k / 6) * Math.PI * 2;
-          const cx = Math.cos(a) * 0.18;
-          const cz = Math.sin(a) * 0.18;
-          tuftSoup.tri(
-            new THREE.Vector3(cx - 0.09, 0, cz),
-            new THREE.Vector3(cx * 1.9, 0.32, cz * 1.9),
-            new THREE.Vector3(cx + 0.09, 0, cz),
-            k % 2 ? cTuft : cTuft2,
-          );
-        }
-        const tuftGeo = tuftSoup.build();
-        const tuftMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, side: THREE.DoubleSide });
-        const tuftMats: THREE.Matrix4[] = [];
-        for (let i = 0; i < N; i += 2) {
-          for (const sign of [1, -1] as const) {
-            if (randP() > 0.78) continue;
-            const out = HW[i] + 0.4 + randP() * 3.5;
-            const p = P(i, sign * out, 0);
-            propQ.setFromAxisAngle(propUp, randP() * Math.PI * 2);
-            const sc = 0.75 + randP() * 0.75;
-            tuftMats.push(new THREE.Matrix4().compose(new THREE.Vector3(p.x, p.y - 0.02, p.z), propQ, new THREE.Vector3(sc, sc, sc)));
-          }
-        }
-        if (tuftMats.length) {
-          const tm = new THREE.InstancedMesh(tuftGeo, tuftMat, tuftMats.length);
-          tm.receiveShadow = true;
-          tuftMats.forEach((m, idx) => tm.setMatrixAt(idx, m));
-          tm.instanceMatrix.needsUpdate = true;
-          group.add(tm);
-        }
-        disposables.push(tuftGeo, tuftMat);
-      }
-    }
-
     // 5. Alpine Snow Village: Wooden Snow Fences (parallel to road!), Warm Amber Streetlamps w/ halos & Glowing Gable Alpine Chalets (frame_07..09)
     if (isSnow) {
       const { map: chMap, emissiveMap: chEm } = getChaletWindowTex();
@@ -1330,8 +1736,8 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     }
   }
 
-  /* ── chevron boards on tight corners (flat circuits & hairpin warning markers) ── */
-  if (flat) {
+  /* ── chevron boards on tight corners (flat circuits & hairpin warning markers)：[景] 标志牌归物品包 ── */
+  if (flat && !PROPS_V2) {
     const cv = document.createElement('canvas');
     cv.width = 128;
     cv.height = 64;
@@ -1492,8 +1898,23 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
       group.add(mesh);
       disposables.push(geo, mat);
     };
-    ridge(1320, 95, 220, isSnow ? 0x9ab0c7 : isRally ? 0x8fa1ad : PAL.mountainFar, 2.2);
-    ridge(1080, 55, 145, isSnow ? 0x728499 : isRally ? 0x62736d : PAL.mountainNear, 9.4);
+    if (isRally) {
+      // [景] 三层远山：有坡面的低多边形山脊，越远越淡越蓝，雪图和最远一层有雪顶。
+      const mm = mountainMaterial();
+      for (const L of mountainLayers(isSnow ? 'snow' : 'autumn')) {
+        const g = mountainRingGeometry(L, sunDir, centre.x, centre.z);
+        const m = new THREE.Mesh(g, mm);
+        m.frustumCulled = false;
+        m.renderOrder = -9;
+        m.matrixAutoUpdate = false;
+        group.add(m);
+        disposables.push(g);
+        triangles += g.getAttribute('position').count / 3;
+      }
+    } else {
+      ridge(1320, 95, 220, PAL.mountainFar, 2.2);
+      ridge(1080, 55, 145, PAL.mountainNear, 9.4);
+    }
   }
 
   const outline: { x: number; z: number }[] = [];
@@ -1507,11 +1928,15 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
 
   return {
     group,
-    heightAt,
+    heightAt: groundAt,
     outline,
     sunDir,
     triangles: triangles + feats.triangles,
-    update(): void {
+    update(carPos?: THREE.Vector3, _carS?: number, scene?: THREE.Scene): void {
+      // [景] 风吹草动的时钟、植被远近分级、远山的雾色跟着场景的雾走
+      tickSceneTime();
+      if (scatter && carPos) scatter.update(carPos);
+      if (scene && scene.fog && 'color' in scene.fog) hazeUniform.value.copy((scene.fog as THREE.Fog).color);
       const now = performance.now();
       tickStageFeatures(Math.min(0.1, (now - lastT) / 1000));
       lastT = now;
@@ -1526,6 +1951,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     },
     dispose(): void {
       for (const d of disposables) d.dispose();
+      scatter?.dispose();
       feats.dispose();
     },
   };
