@@ -18,6 +18,27 @@ export const MAX_PHYSICS_STEPS_PER_FRAME = 18;
 
 export const GRAVITY = 9.81;
 
+/**
+ * 路面摩擦系数（相对干柏油）。轮胎纵向抓地和手感模型的转弯能力都乘它。归工作包甲（手感核心）。
+ * 参考：柏油 1.0、压实砂石 0.68、泥 0.52、雪冰 0.35。键是 SurfaceType；表里没有的路面类型按 0.7 算。
+ * 'gravel' 现在既是路边的砂石缓冲区也可当砂石路面用；'dirt'、'mud'、'snow'、'ice' 留给起伏试验路。
+ */
+export const SURFACE_FRICTION: Record<string, number> = {
+  asphalt: 1.0,
+  pit: 1.0,
+  kerb: 0.95,
+  runoff: 0.88,
+  gravel: 0.68,
+  dirt: 0.68,
+  mud: 0.52,
+  grass: 0.5,
+  wall: 0.5,
+  snow: 0.35,
+  ice: 0.35,
+};
+
+export const surfaceFriction = (surface: string): number => SURFACE_FRICTION[surface] ?? 0.7;
+
 /** Fixed-size grid. 20 cars: 10 teams x 2 drivers. */
 export const GRID_SIZE = 20;
 

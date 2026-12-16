@@ -90,27 +90,41 @@ export class PhysCar {
   betaSPrev = 0;
   betaSRate = 0;
   pilotTarget = 0;
-  /** Yaw acceleration (rad/s²) and along-velocity acceleration (m/s²) the pilot's helpers add this step. */
-  assistYawAcc = 0;
+  /** Along-velocity acceleration (m/s²) the feel model adds this step (slide scrub, sweet-zone push, exit push). */
   compAccel = 0;
   latAccFilt = 0;
-  /** Seconds of slide stored, and the push being paid out. */
-  /** World-space acceleration (m/s²) the grip and edge helpers add this step. */
-  /** Feel model: how much of it is in charge (0 = tyres, 1 = model), and the roll moment of its side force. */
+  /** Feel model: how much of it is in charge (0 = tyres, 1 = model). */
   arcBlend = 0;
+  /** Feel model this step (see Feel.ts): side acceleration asked for (m/s², + = left of the velocity), yaw moment
+   * asked for (N·m), the per-wheel ceiling it is planned against (m/s² per unit of load share), and what the four
+   * contact patches actually delivered (m/s²). */
+  feelLat = 0;
+  feelTau = 0;
+  feelCap = 0;
+  feelLatAch = 0;
+  /** Filtered share of side force the driven axle(s) could not deliver (0..1). */
+  feelShort = 0;
+  /** Side-force capacity of each wheel this substep (N) and each contact point relative to the CoM (world, x y z). */
+  readonly feelWheelCap = new Float64Array(4);
+  readonly contactR = new Float64Array(12);
   /** Feel model: 0..1 how far into a slide the car is, and whether the pilot has kicked down a gear for it. */
   arcSlide = 0;
   /** The asked angle after easing: a thumb can jump, a car's tail swings. */
   pilotEase = 0;
   arcKicked = false;
-  arcRoll = 0;
+  /** World-space acceleration (m/s²) of the edge save this step. */
   helpAx = 0;
   helpAz = 0;
+  /** Seconds of slide stored, and the push being paid out. */
   driftCharge = 0;
   boostTimer = 0;
   boostLevel = 0;
   /** Seconds spent stuck / facing the wrong way (forward-only cars reset themselves). */
   stuckTimer = 0;
+  /** Backing out of a barrier: seconds left, seconds pinned so far, and tries since last moving properly. */
+  backTimer = 0;
+  pinT = 0;
+  backTries = 0;
   wantReset = false;
   /** Seconds of remaining ghosting after a reset (no car-car contact). */
   ghostTimer = 0;

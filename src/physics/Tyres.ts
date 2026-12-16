@@ -2,7 +2,7 @@
  * Tyre grip model: a normalised combined-slip magic formula plus the multiplicative grip factors
  * (compound, temperature, wear, surface, wetness, aquaplaning).
  */
-import { TYRE_DATA, type TyreCompound } from '../core/constants';
+import { SURFACE_FRICTION, TYRE_DATA, type TyreCompound } from '../core/constants';
 import { clamp01 } from '../core/math';
 import type { SurfaceType } from '../core/types';
 
@@ -55,18 +55,15 @@ export const tempFactor = (temp: number, optimal: number): number => {
 
 export const wearFactor = (wear: number): number => 1 - 0.2 * wear - 0.3 * Math.max(0, (wear - 0.85) / 0.15);
 
-export const SURFACE_GRIP: Record<SurfaceType, number> = {
-  asphalt: 1,
-  kerb: 0.92,
-  runoff: 0.88,
-  pit: 1,
-  grass: 0.45,
-  gravel: 0.4,
-  wall: 0.5,
-};
+/** 轮胎在各种路面上的摩擦倍数：就是 core/constants.ts 的路面摩擦表。 */
+export const SURFACE_GRIP: Record<string, number> = SURFACE_FRICTION;
 
 /** Rolling resistance coefficient (× load) and its speed-dependent part (× load × m/s). */
-export const SURFACE_ROLL: Record<SurfaceType, number> = {
+export const SURFACE_ROLL: Record<string, number> = {
+  dirt: 0.03,
+  mud: 0.06,
+  snow: 0.03,
+  ice: 0.012,
   asphalt: 0.012,
   kerb: 0.016,
   runoff: 0.03,
@@ -75,7 +72,11 @@ export const SURFACE_ROLL: Record<SurfaceType, number> = {
   gravel: 0.16,
   wall: 0.3,
 };
-export const SURFACE_ROLL_V: Record<SurfaceType, number> = {
+export const SURFACE_ROLL_V: Record<string, number> = {
+  dirt: 0.0005,
+  mud: 0.002,
+  snow: 0.001,
+  ice: 0,
   asphalt: 0,
   kerb: 0,
   runoff: 0,
@@ -85,7 +86,11 @@ export const SURFACE_ROLL_V: Record<SurfaceType, number> = {
   wall: 0,
 };
 
-export const SURFACE_WEAR: Record<SurfaceType, number> = {
+export const SURFACE_WEAR: Record<string, number> = {
+  dirt: 1.6,
+  mud: 1.2,
+  snow: 0.6,
+  ice: 0.4,
   asphalt: 1,
   kerb: 1.3,
   runoff: 1.6,
@@ -95,7 +100,11 @@ export const SURFACE_WEAR: Record<SurfaceType, number> = {
   wall: 1,
 };
 
-export const isRacingSurface = (s: SurfaceType): boolean => s === 'asphalt' || s === 'kerb' || s === 'pit';
+/** 算在路面上的路面类型（出界判定用）。砂石、泥、雪这些拉力赛路面也算，路边的草、砂石缓冲区和护栏不算。 */
+export const isRacingSurface = (s: SurfaceType): boolean => {
+  const k = s as string;
+  return k === 'asphalt' || k === 'kerb' || k === 'pit' || k === 'dirt' || k === 'mud' || k === 'snow' || k === 'ice';
+};
 
 /** Compound grip in the current wetness (slicks lose 55 % when fully wet, inters/wets much less). */
 export const compoundWetGrip = (compound: TyreCompound, wetness: number): number => {
