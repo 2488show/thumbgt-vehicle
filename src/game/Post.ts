@@ -29,7 +29,9 @@ export class Post {
   readonly status = { path: 'none' as 'post' | 'direct' | 'none', w: 0, h: 0, canvasW: 0, canvasH: 0 };
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
-    const max = renderer.capabilities.maxSamples ?? 0;
+    // (Tests can force the fallback: window.__POST_NO_MSAA = true before the game starts.)
+    const forced = (globalThis as { __POST_NO_MSAA?: boolean }).__POST_NO_MSAA === true;
+    const max = forced ? 0 : (renderer.capabilities.maxSamples ?? 0);
     this.samples = max >= 4 ? 4 : max >= 2 ? 2 : 0;
     this.target = new THREE.WebGLRenderTarget(64, 64, { samples: this.samples, depthBuffer: true });
     this.mat = new THREE.ShaderMaterial({

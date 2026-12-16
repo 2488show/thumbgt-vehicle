@@ -756,12 +756,14 @@ export class Game {
   /* ───────────────────────── test hooks ───────────────────────── */
 
   /** For automated playtests only. */
-  get debug(): { phase: Phase; world: World | null; fps: number; triangles: number; calls: number; controls: Controls; settings: Settings; start(): Promise<void>; garage(): void; setDemo(on: boolean): void; renderEngine(id: string, rpm: number, throttle: number, boost: number): Promise<Float32Array> } {
+  get debug(): { phase: Phase; world: World | null; fps: number; post: Post['status'] & { samples: number }; cam: Camera['debug']; triangles: number; calls: number; controls: Controls; settings: Settings; start(): Promise<void>; garage(): void; setDemo(on: boolean): void; renderEngine(id: string, rpm: number, throttle: number, boost: number): Promise<Float32Array> } {
     const info = this.renderer.info.render;
     return {
       phase: this.phase,
       world: this.world,
       fps: this.fps,
+      post: { ...this.post.status, samples: this.post.samples }, // [丙]
+      cam: this.chase.debug, // [丙]
       triangles: info.triangles,
       calls: info.calls,
       controls: this.controls,
