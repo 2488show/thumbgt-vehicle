@@ -9,7 +9,7 @@ TRACKS=$(node -e "import('./race.js').then(m=>console.log('@'+m.ALL_CIRCUITS.fil
 for t in $TRACKS; do
   printf "  '%s': { " "$t"
   for c in jifeng shanque xuexian zhiyuan fengniao chisun; do
-    r=$(timeout 100 node race.js "$t" 1 pilot ai=0 car="$c" max=200 eager=1.5 lag=9 2>&1 | tail -1 | grep -oE "best [0-9]+:[0-9.]+" | cut -d' ' -f2)
+    r=$(timeout 100 node race.js "$t" 1 pilot ai=0 car="$c" max=1500 eager=1.5 lag=9 2>&1 | tail -1 | grep -oE "best [0-9]+:[0-9.]+" | cut -d' ' -f2)
     printf "%s: %s, " "$c" "$(echo "$r" | awk -F: '{printf "%.2f", $1*60+$2}')"
   done
   echo "},"
