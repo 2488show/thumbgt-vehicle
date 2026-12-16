@@ -71,18 +71,18 @@ export const TUNABLES: Tunable[] = [
   { id: 'touch.range', label: '拇指行程（占屏幕宽度的比例，越小越灵敏）', value: 0.22, min: 0.15, max: 0.6, step: 0.01 },
   { id: 'pilot.gripZone', label: '行程里有多少是“只转向不甩尾”', value: 0.55, min: 0.15, max: 0.7, step: 0.01 },
   { id: 'pilot.driftMax', label: '拉到底的甩尾角（弧度，0.72 ≈ 41°）', value: 0.72, min: 0.4, max: 1.05, step: 0.01 },
-  { id: 'arc.kb', label: '车头跟手的快慢（越大越跟手）', value: 120, min: 40, max: 260, step: 5 },
-  { id: 'arc.kd', label: '车头的稳重感（越大越不晃）', value: 20, min: 8, max: 40, step: 1 },
-  { id: 'arc.grip', label: '转弯能力（g，越大弯越好过）', value: 2.2, min: 0.7, max: 2.6, step: 0.05 },
+  { id: 'arc.kb', label: '车头跟手的快慢（越大越跟手）', value: 90, min: 40, max: 260, step: 5 },
+  { id: 'arc.kd', label: '车头的稳重感（越大越不晃）', value: 16, min: 8, max: 40, step: 1 },
+  { id: 'arc.grip', label: '柏油上的转弯能力（g，砂石泥雪按路面摩擦打折）', value: 2.1, min: 0.7, max: 2.6, step: 0.05 },
   { id: 'arc.gripDrift', label: '甩尾时多出来的转弯能力', value: 0.35, min: 0, max: 1, step: 0.05 },
   { id: 'arc.scrub', label: '甩尾掉速（g，0 = 不掉）', value: 0.03, min: 0, max: 0.6, step: 0.01 },
   { id: 'arc.sweetPush', label: '甜区里甩尾时的加速（g）', value: 0.22, min: 0, max: 0.6, step: 0.01 },
-  { id: 'arc.thrust', label: '额外加速（g，0 = 只靠发动机）', value: 0.5, min: 0, max: 0.8, step: 0.01 },
   { id: 'arc.entry', label: '自动入弯速度（越大进弯越快，越要自己收）', value: 0.84, min: 0.5, max: 1.3, step: 0.01 },
   { id: 'pilot.exitBoost', label: '出弯助推（0 = 关）', value: 1, min: 0, max: 1.5, step: 0.05 },
-  { id: 'pilot.edgeHelp', label: '路边回拉（快碰边时往路中间带；0 = 关）', value: 1, min: 0, max: 1.2, step: 0.05 },
-  { id: 'game.arcade', label: '手感模型（1 = 开；0 = 硬核模式，真实轮胎物理）', value: 1, min: 0, max: 1, step: 1 },
-  { id: 'game.timeScale', label: '整体速度（1 = 真实时间）', value: 1.3, min: 1, max: 2.5, step: 0.05 },
+  { id: 'pilot.edgeHelp', label: '护栏救险（贴近护栏还往外走时拉回；0 = 关）', value: 1, min: 0, max: 1.2, step: 0.05 },
+  { id: 'arc.rollCentre', label: '侧向力作用高度（米，越高侧倾越小、越不容易抬轮；真车 0.16 到 0.22）', value: 0.21, min: 0, max: 0.4, step: 0.01 },
+  { id: 'arc.circle', label: '驱动和刹车占用转弯抓地的比例（0 = 不占，驱动形式差异来自这里）', value: 0.6, min: 0, max: 1, step: 0.05 },
+  { id: 'game.timeScale', label: '整体速度（1 = 真实时间）', value: 1, min: 1, max: 2.5, step: 0.05 },
   { id: 'camera.dist', label: '镜头·距离（倍数）', value: 1, min: 0.6, max: 1.8, step: 0.02 },
   { id: 'camera.height', label: '镜头·高度（倍数）', value: 1, min: 0.5, max: 3, step: 0.02 },
   { id: 'camera.fov', label: '镜头·视角（倍数）', value: 1, min: 0.75, max: 1.3, step: 0.01 },
@@ -91,7 +91,7 @@ export const TUNABLES: Tunable[] = [
 ];
 
 /** Numbers the picture reads directly. */
-export const LOOK = { bodyMotion: 2.2, timeScale: 1.3, blur: 1 };
+export const LOOK = { bodyMotion: 2.2, timeScale: 1, blur: 1 };
 
 export const applyTunable = (id: string, value: number, targets: TuningTargets | null): void => {
   const t = TUNABLES.find((x) => x.id === id);
@@ -127,8 +127,11 @@ export const applyTunable = (id: string, value: number, targets: TuningTargets |
     case 'arc.sweetPush':
       ARC.sweetPush = v;
       break;
-    case 'arc.thrust':
-      ARC.thrust = v;
+    case 'arc.rollCentre':
+      ARC.rollCentre = v;
+      break;
+    case 'arc.circle':
+      ARC.circle = v;
       break;
     case 'arc.entry':
       ARC.entry = v;
@@ -138,9 +141,6 @@ export const applyTunable = (id: string, value: number, targets: TuningTargets |
       break;
     case 'pilot.edgeHelp':
       thumb.edgeHelp = v;
-      break;
-    case 'game.arcade':
-      thumb.arcade = v >= 0.5;
       break;
     case 'game.timeScale':
       LOOK.timeScale = v;

@@ -4,9 +4,11 @@
  */
 import type { Assists } from './types';
 
-export type ControlMode = 'thumb' | 'twoFinger' | 'pedals';
+export type ControlMode = 'thumb' | 'pedals';
 
 // Every optional aid is spelled out, so that switching from one preset to another leaves nothing of the old one behind.
+// (Fields of Assists that no longer do anything — selfAlign, driftAngle, spinGuard, yawAssist, slideComp, driftGrip,
+// flickHandbrake, shiftBrake — belonged to the steering-wheel and old drift-pilot schemes and are left at their off value.)
 const BASE: Assists = {
   tractionControl: 'off',
   abs: true,
@@ -18,42 +20,28 @@ const BASE: Assists = {
   ersAssist: true,
   drsAssist: true,
   autoThrottle: false,
-  shiftBrake: false,
   forwardOnly: false,
-  flickHandbrake: false,
-  selfAlign: 0,
-  driftAngle: 0,
   entryHeat: 1,
-  spinGuard: 0,
-  steerReach: 1.7,
-  flickRate: 3.5,
   driftPilot: false,
   driftMax: 0.72,
-  yawAssist: 0,
-  slideComp: 0,
   exitBoost: 0,
-  driftGrip: 0,
   edgeHelp: 0,
   arcade: false,
 };
 
 export const CONTROL_PRESETS: Record<ControlMode, Assists> = {
   /**
-   * Portrait, one thumb. The car does throttle, gears and braking; the thumb says which way the nose (and so the tail)
-   * goes. A hard, fast flick pulls the handbrake. The foot feathers to hold a slide and the hands will not wind the
-   * car into a spin.
+   * Portrait, one thumb, the feel model (physics/Feel.ts). The thumb asks for an attitude (how far the tail hangs
+   * out); the car does throttle, gears and braking.
    */
-  thumb: { ...BASE, tractionControl: 'front', autoThrottle: true, autoGears: true, brakingAssist: true, forwardOnly: true, flickHandbrake: false, selfAlign: 1, steerReach: 1.25, driftAngle: 0.4, entryHeat: 1.12, spinGuard: 0, driftPilot: true, driftMax: 0.72, yawAssist: 0.5, slideComp: 0.6, exitBoost: 1, driftGrip: 0.6, edgeHelp: 1, arcade: true },
-  /**
-   * Landscape, two thumbs. Left steers (and flicks the handbrake, as above), right shifts and brakes. The throttle is
-   * always open; a downshift the revs cannot take yet brakes the car until they can, so asking for the gear is the
-   * braking point, and holding the downshift pad is the brake pedal. No braking for you, no spin guard: hold the
-   * lock and it goes round.
-   */
-  twoFinger: { ...BASE, tractionControl: 'front', autoThrottle: true, autoGears: false, shiftBrake: true, forwardOnly: true, flickHandbrake: true, selfAlign: 1, steerReach: 1.6, driftAngle: 0.7 },
-  /** Keyboard / gamepad with real pedals (and what the AI drives with, minus ABS). */
+  thumb: { ...BASE, tractionControl: 'front', autoThrottle: true, autoGears: true, brakingAssist: true, forwardOnly: true, entryHeat: 1.12, driftPilot: true, driftMax: 0.72, exitBoost: 1, edgeHelp: 1, arcade: true },
+  /** Keyboard / gamepad with real pedals and plain tyre physics (dev tests only). */
   pedals: { ...BASE, autoGears: true, steeringAssist: true },
 };
 
-/** What the AI drivers have: real pedals, good feet (ABS and a traction limit — they are racing, not showing off). */
-export const AI_ASSISTS: Assists = { ...BASE, tractionControl: 'medium', abs: true, autoGears: true };
+/**
+ * The opponents drive the same feel model as the player (src/ai/ThumbDriver.ts). They work their own pedals, so
+ * each can brake for the corners at its own pace; the automatic brake stays on underneath as a safety net and is set
+ * a little later than the player's so the quickest level is not held back by it.
+ */
+export const AI_ASSISTS: Assists = { ...CONTROL_PRESETS.thumb, autoThrottle: false, entryHeat: 1.3 };

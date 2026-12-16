@@ -372,10 +372,9 @@ export class VehiclePhysics implements IVehiclePhysics {
     car.handbrakeTimer = 0;
     car.handbrake = 0;
     car.stuckTimer = 0;
-    car.steerInPrev = 0;
-    car.steerRate = 0;
-    car.betaPrev = 0;
-    car.betaRate = 0;
+    car.backTimer = 0;
+    car.pinT = 0;
+    car.backTries = 0;
     car.boostTimer = 0;
     car.boostLevel = 0;
     car.driftCharge = 0;

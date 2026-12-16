@@ -5,7 +5,7 @@
  * Units: SI (m, s, kg, N, rad) unless stated.
  */
 import { GRAVITY } from '../core/constants';
-import { peakPower, type CarSpec } from '../core/cars';
+import { type CarSpec } from '../core/cars';
 import { DEG2RAD } from '../core/math';
 
 export const SUBSTEPS = 2;
@@ -45,11 +45,6 @@ export interface CarTune {
   rearDrive: number;
   /** Share of the asked drift angle this car carries. */
   slide: number;
-  /** Feel model, per car: multipliers on the model's pull, top speed, cornering and quickness of the nose. */
-  arcThrust: number;
-  arcTop: number;
-  arcGrip: number;
-  arcTurn: number;
   diffLockF: number;
   diffLockR: number;
   centreLock: number;
@@ -130,24 +125,6 @@ export interface CarTune {
 
 const DRIVELINE_EFF: Record<CarSpec['layout'], number> = { FF: 0.92, FR: 0.9, MR: 0.9, '4WD': 0.87 };
 
-/**
- * What each car is like under the feel model. Power to weight decides how hard it pulls and how fast it goes;
- * weight and driven wheels decide how much it corners and how quickly the nose comes round.
- */
-const feelOf = (spec: CarSpec): { arcThrust: number; arcTop: number; arcGrip: number; arcTurn: number } => {
-  const pw = peakPower(spec).kw / spec.mass; // kW per kg: about 0.10 (small hatch) to 0.17 (mid-engined V6)
-  const k = Math.max(0, Math.min(1, (pw - 0.1) / 0.075));
-  const awd = spec.frontDrive > 0.05 && spec.frontDrive < 0.95;
-  const fwd = spec.frontDrive >= 0.95;
-  const light = Math.max(0, Math.min(1, (1400 - spec.mass) / 400));
-  return {
-    arcThrust: 0.72 + 0.56 * k,
-    arcTop: 0.88 + 0.24 * k,
-    arcGrip: 0.93 + 0.1 * light + (awd ? 0.06 : 0),
-    arcTurn: (fwd ? 0.82 : awd ? 0.9 : 1) + 0.16 * light,
-  };
-};
-
 /** Wheel thrust per N·m of crank torque is ratio / R; this is the full-boost thrust in a gear at a given rpm. */
 const thrustAt = (rpmPts: number[], tqPts: number[], ratio: number, rpm: number): number => interp(rpmPts, tqPts, rpm) * ratio;
 
@@ -188,6 +165,7 @@ export const buildTune = (spec: CarSpec): CarTune => {
   for (let g = 2; g <= n; g++) downRpm[g] = (0.84 * upRpm[g - 1] * ratios[g - 1]) / ratios[g - 2];
 
   const massRef = spec.mass + spec.fuel;
+  const travel = spec.susp as { maxDroop?: number; maxTravel?: number; bumpStopTravel?: number };
   // First gear is for getting away. Where it can push harder than the driven tyres can hold (every rear-drive car
   // here), a driver takes hairpins in second: the automatic box does the same and only drops to first near walking pace.
   const drivenShare = spec.frontDrive >= 1 ? spec.frontWeight : spec.frontDrive <= 0 ? 1 - spec.frontWeight : 1;
@@ -235,7 +213,6 @@ export const buildTune = (spec: CarSpec): CarTune => {
     frontDrive: spec.frontDrive,
     rearDrive: 1 - spec.frontDrive,
     slide: spec.slide ?? 1,
-    ...feelOf(spec),
     diffLockF: spec.diffLockF,
     diffLockR: spec.diffLockR,
     centreLock: spec.frontDrive > 0 && spec.frontDrive < 1 ? 220 : 0,
@@ -250,10 +227,11 @@ export const buildTune = (spec: CarSpec): CarTune => {
       reboundR: spec.susp.reboundR,
       arbF: spec.susp.arbF,
       arbR: spec.susp.arbR,
-      bumpStopTravel: 0.085,
+      // Travel limits: the long-travel rally suspension (工作包戊) may give its own in spec.susp; else the old ones.
+      bumpStopTravel: travel.bumpStopTravel ?? 0.085,
       bumpStopK: 500_000,
-      maxDroop: 0.11,
-      maxTravel: 0.16,
+      maxDroop: travel.maxDroop ?? 0.11,
+      maxTravel: travel.maxTravel ?? 0.16,
       frontShare: spec.frontWeight,
       bottomingClearance: 0.012,
       plankK: 400_000,

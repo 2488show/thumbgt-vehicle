@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import { GRAVITY, PHYSICS_DT } from '../core/constants';
 import { CAR_SPECS, gearSpeed, peakPower, peakTorque, type CarSpec } from '../core/cars';
 import { buildControlPoints } from '../core/circuits';
+import { COURSES } from '../core/courses';
+import { events } from '../core/events';
 import { CONTROL_PRESETS } from '../core/controls';
 import { clamp, clamp01, wrapAngle } from '../core/math';
 import { DRIVERS, DRIVER_BY_ID, TEAMS, TEAM_BY_ID } from '../core/teams';
@@ -15,6 +17,10 @@ import type { Assists, CarEntryConfig, CarState, DriverInput, RaceState, Session
 import { carYaw, createDefaultInput, createEnvironment } from '../core/world';
 import { VehiclePhysics } from './VehiclePhysics';
 import { buildTune } from './tuning';
+import { makeScratchSample } from './CarSim';
+import { ARC, lineSpeed } from './Feel';
+import { FEEL_PRESETS } from './feelPresets';
+import { TUNABLES } from '../game/settings';
 
 const args = (globalThis as { process?: { argv: string[] } }).process?.argv.slice(2) ?? [];
 const want = (name: string): boolean => args.length === 0 || args.includes(name);
@@ -22,10 +28,10 @@ const log = (s: string): void => console.log(s);
 
 type RawPoint = [number, number, number] | [number, number, number, { width?: number; barrierL?: number; barrierR?: number }];
 
-/** Two 2.4 km straights joined by 200 m radius semicircles, 150 m of asphalt across so there is room to slide. */
+/** Two 2.4 km straights joined by 200 m radius semicircles, 380 m of asphalt across so there is room to slide and to straighten up again (the barrier is 230 m out). */
 const padPoints = (): RawPoint[] => {
   const pts: RawPoint[] = [];
-  const o = { barrierL: 110, barrierR: 110 };
+  const o = { barrierL: 230, barrierR: 230 };
   for (let z = 0; z <= 2300; z += 500) pts.push([0, 0, z, o]);
   for (let k = 1; k <= 5; k++) {
     const th = (Math.PI * k) / 6;
@@ -46,7 +52,7 @@ export const PAD_DEF: TrackDefinition = {
   grandPrixName: 'Test',
   country: 'XX',
   location: 'Nowhere',
-  defaultWidth: 150,
+  defaultWidth: 380,
   controlPoints: buildControlPoints(padPoints()),
   sectorEndCps: [8, 16],
   pitLane: { entryCp: 22, exitCp: 1, side: 1 },
@@ -61,7 +67,6 @@ export const PAD_DEF: TrackDefinition = {
 
 export const PEDALS: Assists = { tractionControl: 'off', abs: true, autoGears: true, steeringAssist: false, brakingAssist: false, racingLine: 'off', pitAssist: false, ersAssist: false, drsAssist: false };
 // The two player modes are tested exactly as the game ships them.
-export const TWO_FINGER: Assists = CONTROL_PRESETS.twoFinger;
 export const THUMB: Assists = CONTROL_PRESETS.thumb;
 
 interface Ses {
@@ -158,7 +163,6 @@ if (want('accel')) {
   log('=== ACCELERATION from a held start (launch revs up, then release) ===');
   const modes: [string, Assists][] = [
     ['pedals, floored, no aids', PEDALS],
-    ['two-finger (shifts at best rpm)', TWO_FINGER],
     ['thumb (automatic)', THUMB],
   ];
   for (const spec of CAR_SPECS) {
@@ -427,166 +431,6 @@ if (want('wake')) {
   }
 }
 
-/* ───────────────────────────── two-finger: downshift = braking point ───────────────────────────── */
-if (want('shift')) {
-  log('=== TWO-FINGER: flat out, then ask for gear 2 (swipe down n times) ===');
-  for (const spec of CAR_SPECS) {
-    const s = session(PAD_DEF, [spec.id], TWO_FINGER);
-    const car = s.cars[0];
-    const inp = s.inputs[0];
-    place(s, 0, START);
-    const t = buildTune(spec);
-    // Drive up through the box at each gear's best shift point until 4th is on the limiter side of things.
-    let fromGear = 0;
-    for (let k = 0; k < 120 * 60; k++) {
-      inp.steer = clamp(aimAt(car, s.track, 0) / (t.STEER.slipLock * 1.24), -1, 1);
-      if (car.engine.gear === car.engine.targetGear && car.engine.gear < 4 && car.engine.rpm > t.upRpm[car.engine.gear]) inp.gearUp = true;
-      stepAll(s);
-      if (car.engine.gear === 4 && car.engine.rpm > spec.engine.limiter - 300) {
-        fromGear = 4;
-        break;
-      }
-    }
-    const v0 = car.speed;
-    const x0 = car.track.progress;
-    let pendingSwipes = fromGear - 2;
-    let maxRpm = 0;
-    let peak = 0;
-    let done = -1;
-    let dist = 0;
-    const marks: string[] = [];
-    let lastGear = car.engine.gear;
-    let minV = 1e9;
-    let thrBack = -1;
-    for (let k = 0; k < 120 * 12; k++) {
-      inp.steer = clamp(aimAt(car, s.track, 0) / (t.STEER.slipLock * 1.24), -1, 1);
-      if (pendingSwipes > 0 && k % 12 === 0) {
-        inp.gearDown = true;
-        pendingSwipes--;
-      }
-      stepAll(s);
-      maxRpm = Math.max(maxRpm, car.engine.rpm);
-      peak = Math.max(peak, -car.localAccel.z / GRAVITY);
-      minV = Math.min(minV, car.speed);
-      if (car.engine.gear !== lastGear) {
-        marks.push(`${lastGear}→${car.engine.gear}@${kmh(car.speed)}km/h/${car.engine.rpm.toFixed(0)}rpm`);
-        lastGear = car.engine.gear;
-      }
-      if (done < 0 && car.engine.gear === 2 && !car.engine.autoBrake) {
-        done = k / 120;
-        dist = car.track.progress - x0;
-      }
-      if (done >= 0 && thrBack < 0 && car.engine.throttle > 0.95) thrBack = k / 120;
-    }
-    log(`${spec.name}: from ${kmh(v0)} km/h in gear ${fromGear}: in 2nd after ${f2(done)} s and ${f1(dist)} m, peak ${f2(peak)} g, min ${kmh(minV)} km/h, max rpm ${maxRpm.toFixed(0)} (limiter ${spec.engine.limiter}), full throttle back at ${f2(thrBack)} s; ${marks.join(' ')}`);
-  }
-}
-
-/* ───────────────────────────── slides ───────────────────────────── */
-const driftRun = (spec: CarSpec, assists: Assists, label: string, script: (k: number, car: CarState, inp: DriverInput) => void, seconds: number, v0Kmh: number, gear: number): void => {
-  const s = session(PAD_DEF, [spec.id], assists);
-  const car = s.cars[0];
-  const inp = s.inputs[0];
-  const t = buildTune(spec);
-  place(s, 0, 300);
-  // Get up to speed in a straight line, in the requested gear.
-  for (let k = 0; k < 120 * 40; k++) {
-    inp.steer = clamp(aimAt(car, s.track, 0) / (t.STEER.slipLock * 1.24), -1, 1);
-    if (!assists.autoGears && car.engine.gear === car.engine.targetGear) {
-      if (car.engine.gear < gear && (car.engine.rpm > t.upRpm[car.engine.gear] || car.speed * 3.6 > v0Kmh * 0.9)) inp.gearUp = true;
-    }
-    inp.throttle = clamp01(0.4 + (v0Kmh / 3.6 - car.speed) * 0.5);
-    stepAll(s);
-    if (car.speed * 3.6 >= v0Kmh) break;
-  }
-  const yaw0 = carYaw(car);
-  let maxBeta = 0;
-  let betaEnd = 0;
-  let spun = false;
-  let turned = 0;
-  let prevYaw = yaw0;
-  let minV = 1e9;
-  const trace: string[] = [];
-  for (let k = 0; k < 120 * seconds; k++) {
-    script(k, car, inp);
-    stepAll(s);
-    const b = sideslip(car);
-    maxBeta = Math.max(maxBeta, Math.abs(b));
-    betaEnd = b;
-    const y = carYaw(car);
-    turned += wrapAngle(y - prevYaw);
-    prevYaw = y;
-    minV = Math.min(minV, car.speedAbs);
-    if (Math.abs(b) > 1.3) spun = true;
-    if (k % 60 === 0) trace.push(`${(k / 120).toFixed(1)}s β${((b * 180) / Math.PI).toFixed(0)}° ${kmh(car.speedAbs)}`);
-  }
-  log(`${spec.name} ${label}: max sideslip ${f1((maxBeta * 180) / Math.PI)}°, end ${f1((betaEnd * 180) / Math.PI)}°, heading change ${f1((turned * 180) / Math.PI)}°, min ${kmh(minV)} km/h, end ${kmh(car.speedAbs)} km/h, gear ${car.engine.gear}${spun ? '  ** SPUN **' : ''}`);
-  if (args.includes('trace')) log('     ' + trace.join(' | '));
-};
-
-if (want('drift')) {
-  log('=== SELF-ALIGN: 80 km/h, thumb thrown full left for 0.6 s then released (does the car gather itself up?) ===');
-  for (const spec of CAR_SPECS) {
-    for (const assists of [THUMB, TWO_FINGER]) {
-      driftRun(
-        spec,
-        { ...assists, brakingAssist: false, flickHandbrake: false },
-        assists === THUMB ? 'thumb/auto' : 'two-finger 2nd',
-        (k, _car, inp) => {
-          inp.steer = k < 72 ? Math.min(1, k / 12) : 0;
-        },
-        6,
-        80,
-        2,
-      );
-    }
-  }
-  log('=== FLICK HANDBRAKE (thumb mode): 90 km/h, thumb flicked full left and held 1.2 s, then a simple countersteer ===');
-  for (const spec of CAR_SPECS) {
-    driftRun(
-      spec,
-      { ...THUMB, brakingAssist: false },
-      'flick',
-      (k, car, inp) => {
-        if (k < 144) inp.steer = Math.min(1, k / 8);
-        else inp.steer = clamp(-sideslip(car) * 0.4, -1, 1);
-      },
-      7,
-      90,
-      3,
-    );
-  }
-}
-
-/* ───────────────────────────── a one-thumb lap of the pad corners ───────────────────────────── */
-if (want('thumb')) {
-  log('=== THUMB MODE: 2 minutes around the pad on the centreline (auto throttle, auto box, braking assist) ===');
-  for (const spec of CAR_SPECS) {
-    const s = session(PAD_DEF, [spec.id], THUMB);
-    const car = s.cars[0];
-    const inp = s.inputs[0];
-    const t = buildTune(spec);
-    place(s, 0, START);
-    let maxLat = 0;
-    let maxBeta = 0;
-    let vmax = 0;
-    let vminCorner = 1e9;
-    let brakeSteps = 0;
-    let laps = 0;
-    for (let k = 0; k < 120 * 120; k++) {
-      inp.steer = clamp(aimAt(car, s.track, 0) / (t.STEER.slipLock * 1.24), -1, 1);
-      stepAll(s);
-      maxLat = Math.max(maxLat, Math.abs(car.track.lateral));
-      maxBeta = Math.max(maxBeta, Math.abs(sideslip(car)));
-      vmax = Math.max(vmax, car.speed);
-      if (Math.abs(car.localAccel.x) > 6) vminCorner = Math.min(vminCorner, car.speed);
-      if (car.engine.autoBrake) brakeSteps++;
-      laps = car.track.lap;
-    }
-    log(`${spec.name}: ${laps} laps, vmax ${kmh(vmax)} km/h, slowest while cornering hard ${kmh(vminCorner)} km/h, max off-centre ${f1(maxLat)} m, max sideslip ${f1((maxBeta * 180) / Math.PI)}°, auto-brake ${(brakeSteps / 120).toFixed(1)} s`);
-  }
-}
-
 /* ───────────────────────────── drift pilot ───────────────────────────── */
 const rearSlip = (car: CarState, t: ReturnType<typeof buildTune>): number => {
   const yaw = carYaw(car);
@@ -625,6 +469,7 @@ const pilotRun = (spec: CarSpec, assists: Assists, v0Kmh: number, thumb: (tt: nu
   let vHold = 0;
   let rec = -1;
   let relT = -1;
+  let wallAt = -1;
   const trace: string[] = [];
   for (let k = 0; k < 120 * seconds; k++) {
     const tt = k / 120;
@@ -632,7 +477,8 @@ const pilotRun = (spec: CarSpec, assists: Assists, v0Kmh: number, thumb: (tt: nu
     inp.steer = x;
     stepAll(s);
     const b = rearSlip(car, t);
-    const tgt = Math.sign(x) * Math.pow(Math.abs(x), 1.4) * max;
+    // (What the feel model asks for this thumb position, for this car: see feelSteer.)
+    const tgt = Math.sign(x) * Math.pow(Math.abs(x), 1.4) * max * (spec.slide ?? 1);
     if (x !== 0) {
       if (reach < 0 && Math.abs(tgt) > 0.05 && b * Math.sign(tgt) > Math.abs(tgt) * 0.8) reach = tt;
       peak = Math.max(peak, b * Math.sign(tgt || 1));
@@ -647,6 +493,12 @@ const pilotRun = (spec: CarSpec, assists: Assists, v0Kmh: number, thumb: (tt: nu
       if (rec < 0 && Math.abs(b) < 0.05) rec = tt - relT;
       if (rec >= 0 && Math.abs(b) > 0.12) rec = -1;
     }
+    // (A car let go of on the pad runs on in a straight line; after 2 s or so it reaches the barrier. Hitting the
+    // barrier is not a spin of the feel model, so the run ends there: this is what printed ** SPUN ** before.)
+    if (car.collision.active && car.collision.withCar < 0) {
+      wallAt = tt;
+      break;
+    }
     if (Math.abs(b) > 1.35) spun = true;
     if (car.engine.handbrake && !hbPrev) kicks++;
     hbPrev = car.engine.handbrake;
@@ -654,13 +506,12 @@ const pilotRun = (spec: CarSpec, assists: Assists, v0Kmh: number, thumb: (tt: nu
   }
   const mean = sum / Math.max(1, n);
   const sd = Math.sqrt(Math.max(0, sq / Math.max(1, n) - mean * mean));
-  log(`${spec.name} ${label} @${v0Kmh}: reach80% ${reach < 0 ? '--' : f2(reach)}s, peak ${f1(peak * deg)}°, hold ${f1(mean * deg)}°±${f1(sd * deg)}, speed ${kmh(v0)}→${kmh(vHold)} km/h, kicks ${kicks}, straight after release ${rec < 0 ? '--' : f2(rec)}s${spun ? '  ** SPUN **' : ''}`);
+  log(`${spec.name} ${label} @${v0Kmh}: reach80% ${reach < 0 ? '--' : f2(reach)}s, peak ${f1(peak * deg)}°, hold ${f1(mean * deg)}°±${f1(sd * deg)}, speed ${kmh(v0)}→${kmh(vHold)} km/h, kicks ${kicks}, straight after release ${rec < 0 ? '--' : f2(rec)}s${wallAt >= 0 ? ` (barrier at ${f2(wallAt)}s)` : ''}${spun ? '  ** SPUN **' : ''}`);
   if (args.includes('trace')) log('     ' + trace.join('\n     '));
 };
 
 if (args.includes('pilot')) {
-  const yaArg = args.find((a) => a.startsWith('ya='))?.slice(3);
-  const P = { ...CONTROL_PRESETS.thumb, ...(yaArg ? { yawAssist: Number(yaArg) } : {}) };
+  const P = CONTROL_PRESETS.thumb;
   const only = args.find((a) => a.startsWith('car='))?.slice(4);
   const specs = CAR_SPECS.filter((c) => !only || c.id === only);
   log('=== DRIFT PILOT: thumb 0.8 left for 3 s, then released ===');
@@ -669,8 +520,6 @@ if (args.includes('pilot')) {
   for (const spec of specs) pilotRun(spec, P, 90, (tt) => (tt < 1.5 ? 0.8 : tt < 3 ? -0.8 : 0), 6, 'switch');
   log('=== DRIFT PILOT: small input 0.25 (steering, no slide) ===');
   for (const spec of specs) pilotRun(spec, P, 90, (tt) => (tt < 3 ? 0.25 : 0), 5, 'steer');
-  log('=== SPEED LOST IN THE SLIDE: with no compensation / with ===');
-  for (const spec of specs) for (const c of [0, P.slideComp ?? 0.5]) pilotRun(spec, { ...P, slideComp: c }, 110, (tt) => (tt < 3 ? 0.8 : 0), 4, `comp ${c}`);
 }
 
 /* ───────────────────────── how tight does it turn for how much thumb ───────────────────────── */
@@ -714,4 +563,160 @@ if (args.includes('radius')) {
       log(`${spec.name} @${v0}: ${cells.join(' | ')}`);
     }
   }
+}
+
+/* ───────────────── low-speed recovery: full thumb into the grass and the wall, then let go ───────────────── */
+// Reproduces the report "低速擦墙后松手车会卡在倒着的状态回不正": on the narrow mountain road, at a low speed, the thumb
+// goes full over for 1.3 s (the car swings round, runs onto the grass and scrapes the barrier), then lets go. Passes
+// if the body is back in line with its travel (within 12°, moving > 5 m/s, in a forward gear) within 6 s of letting
+// go, it spent under 0.5 s sliding backwards in a forward gear (the old bug: stuck at ~180°), and was never reset.
+// A car pinned nose-first against the barrier backs out by itself (CarSim: backTimer) instead of waiting for a reset.
+if (args.includes('recover')) {
+  const def = COURSES.find((c) => c.id === 'brands-touge') ?? COURSES[0];
+  const only = args.find((a) => a.startsWith('car='))?.slice(4);
+  log('=== RECOVER: full thumb 1.3 s at low speed on brands-touge (grass + barrier), then released ===');
+  const sess = session(def, [CAR_SPECS[0].id], THUMB);
+  // A straight to start on: the longest stretch with almost no curvature.
+  const tr = sess.track;
+  let bestS = 0;
+  let bestLen = 0;
+  for (let s0 = 0; s0 < tr.length; s0 += 10) {
+    let len = 0;
+    while (len < 150 && Math.abs(tr.cornerSpeed(s0 + len, 1)) >= 99) len += 2;
+    if (len > bestLen) {
+      bestLen = len;
+      bestS = s0;
+    }
+  }
+  let fails = 0;
+  for (const spec of CAR_SPECS.filter((c) => !only || c.id === only)) {
+    const cells: string[] = [];
+    for (const v0 of [25, 45, 65]) {
+      for (const dir of [1, -1]) {
+        const s = session(def, [spec.id], { ...THUMB, brakingAssist: false });
+        const car = s.cars[0];
+        const inp = s.inputs[0];
+        place(s, 0, bestS - 60);
+        let resets = 0;
+        const off = events.on('car:reset', () => resets++);
+        // Run up the straight at v0 on the thumb (straight ahead), holding speed with the brake.
+        for (let k = 0; k < 120 * 30; k++) {
+          tr.forwardAt(car.track.s + 10, _t);
+          const err = wrapAngle(Math.atan2(_t.x, _t.z) - Math.atan2(car.velocity.x, car.velocity.z));
+          inp.steer = clamp(err * 3 - car.track.lateral * 0.05, -0.4, 0.4);
+          inp.brake = car.speedAbs * 3.6 > v0 ? 0.3 : 0;
+          stepAll(s);
+          if (car.speedAbs * 3.6 >= v0 && car.track.s > bestS - 15) break;
+        }
+        inp.brake = 0;
+        let wall = false;
+        let grass = false;
+        let maxB = 0;
+        let rec = -1;
+        let reversed = 0;
+        for (let k = 0; k < 120 * 9; k++) {
+          const tt = k / 120;
+          inp.steer = tt < 1.3 ? dir : 0;
+          stepAll(s);
+          if (car.collision.active && car.collision.withCar < 0) wall = true;
+          if (car.wheels.some((w) => w.surface === 'grass' || w.surface === 'gravel')) grass = true;
+          const b = Math.abs(wrapAngle(carYaw(car) - Math.atan2(car.velocity.x, car.velocity.z)));
+          if (car.speedAbs > 2) maxB = Math.max(maxB, b);
+          if (args.includes('trace') && k % 15 === 0) log(`   ${f2(tt)}s v${kmh(car.speedAbs)} β${f1((wrapAngle(carYaw(car) - Math.atan2(car.velocity.x, car.velocity.z)) * 180) / Math.PI)} lat${f1(car.track.lateral)} yawR${f2(car.angularVelocity.y)} surf${car.wheels.map((w) => w.surface[0]).join('')} ${car.collision.active ? 'WALL' : ''} thr${f2(car.engine.throttle)} g${car.engine.gear} rpm${car.engine.rpm.toFixed(0)} st${f2(car.engine.steer)}`);
+          if (tt >= 1.3) {
+            if (b > Math.PI / 2 && car.speedAbs > 2 && car.engine.gear > 0) reversed += PHYSICS_DT;
+            // Straight again: body in line with its travel and moving (backing out of the barrier in reverse is
+            // not "straight", and is not "stuck backwards" either).
+            const ok = b < (12 * Math.PI) / 180 && car.speedAbs > 5 && car.engine.gear > 0;
+            if (ok && rec < 0) rec = tt - 1.3;
+          }
+        }
+        off();
+        const pass = rec >= 0 && rec <= 6 && resets === 0 && reversed < 0.5;
+        if (!pass) fails++;
+        cells.push(`${v0}${dir > 0 ? 'L' : 'R'}: ${wall ? 'wall' : '----'} ${grass ? 'grass' : '-----'} max ${f1(maxB * 57.3)}° backwards ${f1(reversed)}s straight ${rec < 0 ? '--' : f2(rec)}s${resets ? ` RESET×${resets}` : ''}${pass ? '' : ' FAIL'}`);
+      }
+    }
+    log(`${spec.name}: ${cells.join(' | ')}`);
+  }
+  log(`recover: ${fails === 0 ? 'all straightened within 6 s' : `${fails} FAILED`}`);
+}
+
+/* ───────────────── the auto-brake's corner speeds: centreline vs drivable line ───────────────── */
+if (args.includes('line')) {
+  const id = args.find((a) => a.startsWith('track='))?.slice(6) ?? 'noris';
+  const def = [...COURSES].find((c) => c.id === id);
+  const from = Number(args.find((a) => a.startsWith('from='))?.slice(5) ?? 0);
+  const to = Number(args.find((a) => a.startsWith('to='))?.slice(3) ?? 200);
+  if (def) {
+    const tr = new TrackSpline(def);
+    const g = ARC.grip * ARC.entry;
+    for (let s0 = from; s0 <= to; s0 += 5) log(`s=${s0} centre ${kmh(tr.cornerSpeed(s0, g))} line ${kmh(lineSpeed(tr, s0, g))} km/h`);
+  }
+}
+if (args.includes('kappa')) {
+  const def = [...COURSES].find((c) => c.id === (args.find((a) => a.startsWith('track='))?.slice(6) ?? 'noris'));
+  if (def) {
+    const tr = new TrackSpline(def);
+    const sm = makeScratchSample();
+    const out: string[] = [];
+    for (let s0 = Number(args.find((a) => a.startsWith('from='))?.slice(5) ?? 0); s0 <= Number(args.find((a) => a.startsWith('to='))?.slice(3) ?? 100); s0 += 2) {
+      tr.sample(s0, sm);
+      out.push(`${s0}:${sm.curvature.toFixed(3)}/${sm.heading.toFixed(2)}`);
+    }
+    log(out.join(' '));
+  }
+}
+
+/* ───────────────── drivelines: the same car with rear, four and front drive ───────────────── */
+// 0–100 km/h from rest and the distance covered in the first 15 s, on asphalt and on a compacted-gravel pad ('dirt').
+// (Lap times on whole stages: race.js <track> 2 pilot car=jifeng fd=0|0.4|1 surf=dirt.)
+if (args.includes('drive')) {
+  const base = CAR_SPECS.find((c) => c.id === (args.find((a) => a.startsWith('car='))?.slice(4) ?? 'jifeng')) ?? CAR_SPECS[0];
+  const keep = { frontDrive: base.frontDrive, diffLockF: base.diffLockF, diffLockR: base.diffLockR, layout: base.layout };
+  log(`=== DRIVELINE: ${base.name} as rear / four / front drive: 0-100 km/h and 15 s from rest ===`);
+  for (const surf of ['asphalt', 'dirt']) {
+    const t100: number[] = [];
+    const d15: number[] = [];
+    for (const fd of [0, 0.4, 1]) {
+      const sp = base as { frontDrive: number; diffLockF: number; diffLockR: number; layout: string };
+      sp.frontDrive = fd;
+      sp.layout = fd >= 1 ? 'FF' : fd <= 0 ? 'FR' : '4WD';
+      sp.diffLockF = fd > 0 ? Math.max(30, keep.diffLockF) : 0;
+      sp.diffLockR = fd >= 1 ? 0 : Math.max(60, keep.diffLockR);
+      const s2 = session(PAD_DEF, [base.id], { ...THUMB, brakingAssist: false });
+      if (surf !== 'asphalt') (s2.track as unknown as { surfaceAt: () => string }).surfaceAt = () => surf;
+      const c2 = s2.cars[0];
+      const i2 = s2.inputs[0];
+      place(s2, 0, 300);
+      let t = -1;
+      let dist = 0;
+      for (let k = 0; k < 120 * 15; k++) {
+        i2.steer = 0;
+        stepAll(s2);
+        dist += c2.speedAbs * PHYSICS_DT;
+        if (t < 0 && c2.speedAbs * 3.6 >= 100) t = k / 120;
+        if (args.includes('trace') && k % 30 === 0 && k < 900) log(`   ${f2(k / 120)}s ${kmh(c2.speedAbs)} g${c2.engine.gear} ${c2.engine.rpm.toFixed(0)}rpm thr${f2(c2.engine.throttle)} b${f2(c2.engine.boost)} κ${c2.wheels.map((w) => w.slipRatio.toFixed(2)).join('/')} ld${c2.wheels.map((w) => (w.load / 1000).toFixed(1)).join('/')} a${f2(c2.localAccel.z / GRAVITY)} P${c2.engine.powerKw.toFixed(0)}kW v${c2.speedAbs.toFixed(1)}`);
+      }
+      t100.push(t);
+      d15.push(dist);
+      log(`${surf.padEnd(7)} ${sp.layout.padEnd(3)}: 0-100 ${t < 0 ? '--' : f2(t)} s, 15 s ${f1(dist)} m`);
+    }
+    const sp = (a: number[]): string => f1(((Math.max(...a) - Math.min(...a)) / Math.min(...a)) * 100);
+    log(`${surf}: spread 0-100 ${sp(t100)}%, 15 s distance ${sp(d15)}%`);
+  }
+  Object.assign(base, keep);
+}
+
+/* ───────────────── feel presets: every key must be a tunable ───────────────── */
+if (args.includes('presets')) {
+  const ids = new Set(TUNABLES.map((t) => t.id));
+  let bad = 0;
+  for (const p of FEEL_PRESETS) {
+    const unknown = Object.keys(p.values).filter((k) => !ids.has(k));
+    bad += unknown.length;
+    log(`preset ${p.id} (${p.name}): ${Object.keys(p.values).length} values${unknown.length ? `, UNKNOWN: ${unknown.join(' ')}` : ', all known'}`);
+  }
+  const def = FEEL_PRESETS.find((p) => Object.entries(p.values).every(([k, v]) => TUNABLES.find((t) => t.id === k)?.value === v));
+  log(`presets: ${bad === 0 ? 'ok' : `${bad} unknown keys`}; the slider defaults are preset ${def ? def.id : 'NONE'}`);
 }
