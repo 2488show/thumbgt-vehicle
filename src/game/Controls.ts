@@ -11,13 +11,18 @@ export interface ControlsView {
   held: boolean;
   /** What is being asked for, -1..1 (positive = left). */
   drag: number;
+  /** Screen px (CSS): where "straight" is for the thumb, where the thumb is now, and the travel for a full input. */
+  x0: number;
+  x: number;
+  y: number;
+  px: number;
 }
 
 const MOUSE = -2;
 
 export class Controls {
   readonly input: DriverInput = createDefaultInput();
-  readonly view: ControlsView = { held: false, drag: 0 };
+  readonly view: ControlsView = { held: false, drag: 0, x0: 0, x: 0, y: 0, px: 80 };
   /** Thumb travel for a full input, as a share of the width of the screen. */
   range = 0.22;
   enabled = false;
@@ -29,6 +34,8 @@ export class Controls {
   private pointer = -1;
   private originX = 0;
   private touch = 0;
+  private lastX = 0;
+  private lastY = 0;
   private keys = new Set<string>();
   private keySteer = 0;
   private readonly off: (() => void)[] = [];
@@ -73,14 +80,18 @@ export class Controls {
     this.touch = 0;
   }
 
-  private begin(id: number, x: number, keep: boolean): void {
+  private begin(id: number, x: number, keep: boolean, y = this.lastY): void {
     this.pointer = id;
+    this.lastX = x;
+    this.lastY = y;
     // Taking over from another finger keeps what was being asked for; a fresh touch starts from straight.
     this.originX = keep ? x - this.touch * this.px() : x;
     if (!keep) this.touch = 0;
   }
 
-  private drag(x: number): void {
+  private drag(x: number, y = this.lastY): void {
+    this.lastX = x;
+    this.lastY = y;
     const range = this.px();
     let d = (x - this.originX) / range;
     // Past the end of the travel the origin follows the thumb, so coming back responds at once.
@@ -100,7 +111,7 @@ export class Controls {
     // The first finger down drives; a second one (a palm, the other thumb) is ignored while the first is still on.
     if (this.pointer !== -1 && this.pointer !== MOUSE) return;
     const t = e.changedTouches[0];
-    if (t) this.begin(t.identifier, t.clientX, false);
+    if (t) this.begin(t.identifier, t.clientX, false, t.clientY);
   }
 
   private touchMove(e: TouchEvent): void {
@@ -109,13 +120,13 @@ export class Controls {
     for (let i = 0; i < e.touches.length; i++) {
       const t = e.touches[i];
       if (t.identifier === this.pointer) {
-        this.drag(t.clientX);
+        this.drag(t.clientX, t.clientY);
         return;
       }
     }
     // Our finger is not in the list but the screen is still being touched: carry on with that finger.
     const other = e.touches[0];
-    if (other) this.begin(other.identifier, other.clientX, true);
+    if (other) this.begin(other.identifier, other.clientX, true, other.clientY);
   }
 
   private touchEnd(e: TouchEvent): void {
@@ -123,18 +134,18 @@ export class Controls {
     for (let i = 0; i < e.touches.length; i++) if (e.touches[i].identifier === this.pointer) return;
     // Our finger is gone. If another is still on the screen it takes over without a jolt.
     const other = this.enabled ? e.touches[0] : undefined;
-    if (other) this.begin(other.identifier, other.clientX, true);
+    if (other) this.begin(other.identifier, other.clientX, true, other.clientY);
     else this.release();
   }
 
   private down(e: PointerEvent): void {
     if (!this.enabled) return;
     e.preventDefault();
-    this.begin(MOUSE, e.clientX, false);
+    this.begin(MOUSE, e.clientX, false, e.clientY);
   }
 
   private move(e: PointerEvent): void {
-    if (this.pointer === MOUSE) this.drag(e.clientX);
+    if (this.pointer === MOUSE) this.drag(e.clientX, e.clientY);
   }
 
   private up(_e: PointerEvent): void {
@@ -175,5 +186,10 @@ export class Controls {
     inp.gearDown = false;
     this.view.held = held && this.enabled;
     this.view.drag = v;
+    // (The touch layer fills the window, so client coordinates are already its own.)
+    this.view.px = this.px();
+    this.view.x0 = this.originX;
+    this.view.x = this.lastX;
+    this.view.y = this.lastY;
   }
 }

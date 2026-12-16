@@ -3,8 +3,11 @@
  * sheet with the feel sliders. Plain DOM over the 3D view; the car being chosen stands on the start line behind it.
  */
 import { CAR_SPECS, peakPower, specOf, type CarSpec } from '../core/cars';
-import { LEVELS, TUNABLES, type Settings } from './settings';
+import { LEVELS, TUNABLES, baseValues, choosePreset, resetTuning, setTunable, type Settings } from './settings';
 import { COURSES } from '../core/courses';
+import { FEEL_PRESETS } from '../physics/feelPresets';
+import { buzz, canVibrate } from './haptic';
+import { formatTime } from './Hud';
 
 export const MENU_CSS = /* css */ `
 .menu{position:absolute;inset:0;font-family:var(--zh);color:var(--ink);user-select:none;-webkit-user-select:none;display:none}
@@ -41,6 +44,20 @@ export const MENU_CSS = /* css */ `
 .menu .opt button{flex:1 1 auto}
 .menu .opts{padding:8px 10px;display:grid;grid-template-columns:auto minmax(0,1fr);gap:6px 10px;align-items:center;font-size:12.5px;font-weight:800}
 .menu .opt{display:flex;gap:5px}
+.menu .opt.g3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:5px}
+.menu .opt.g3 button{padding:5px 1px}
+.menu .pair{grid-column:1/3;display:grid;grid-template-columns:auto minmax(0,1fr) auto minmax(0,1fr);gap:6px 8px;align-items:center}
+.menu .pb{grid-column:1/3;display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;font-weight:800;background:var(--ink);color:var(--paper);padding:4px 8px}
+.menu .pb .num{font:italic 900 16px var(--num);color:var(--sun)}
+.menu .feelnote{font-size:11.5px;font-weight:700;line-height:1.45;background:rgba(42,167,160,.14);border-left:4px solid var(--teal);padding:4px 8px}
+.menu .toast{position:absolute;left:50%;top:calc(120px + env(safe-area-inset-top));transform:translateX(-50%);max-width:min(340px,86vw);width:max-content;box-sizing:border-box;background:var(--ink);color:var(--paper);border:3px solid var(--paper);font-weight:800;font-size:13px;line-height:1.45;padding:7px 12px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:5;text-align:center}
+.menu .toast.on{opacity:1}
+.menu .busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(26,20,32,.45);z-index:4}
+.menu .busy.on{display:flex}
+.menu .busy b{background:var(--ink);color:var(--sun);font:900 20px var(--zh);padding:10px 22px;border:3px solid var(--sun);transform:skewX(-8deg)}
+.menu .dlg .sec{font-size:12px;font-weight:900;letter-spacing:.08em;opacity:.7;margin-top:2px}
+.menu .dlg .opts{padding:0;border:0;box-shadow:none;background:none}
+.menu .dlg .btns button.lite{background:var(--paper);font-size:13px}
 .menu .opt button{flex:1;border:2.5px solid var(--ink);background:#fff;font-weight:800;font-size:12px;padding:6px 1px;min-width:0;white-space:nowrap;box-shadow:2px 2px 0 var(--ink)}
 .menu .opt button.sel{background:var(--ink);color:var(--paper)}
 .menu .how small{display:block;opacity:.6;font-size:9.5px;margin-top:2px}
@@ -69,7 +86,7 @@ export const MENU_CSS = /* css */ `
 .menu .loading{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:var(--ink);color:var(--sun);font:italic 900 34px var(--num)}
 .menu .loading.on{display:flex}
 @media (max-height:520px) and (orientation:landscape){.menu .title h1{font-size:32px}.menu .car .tag,.menu .how{display:none}.menu .stats{grid-template-columns:auto 1fr auto auto 1fr auto;gap:2px 6px;font-size:10.5px}.menu .stats .v{font-size:11.5px}.menu .car{padding:6px 10px 7px}.menu .car .name b{font-size:19px}.menu .car .nav{width:34px;height:34px}.menu .car .badges{margin:5px 0}.menu .opts{padding:6px 8px;gap:4px 8px;font-size:11.5px}.menu .opt button{padding:4px 2px;font-size:11.5px}.menu.land .sheet{top:calc(6px + env(safe-area-inset-top));gap:6px;width:min(400px,50vw)}.menu .go{font-size:19px;padding:5px 0 6px}.menu .gear{right:auto;left:calc(14px + env(safe-area-inset-left));top:auto;bottom:calc(12px + env(safe-area-inset-bottom))}}
-@media (orientation:portrait){.menu .title h1{font-size:36px}.menu .title p{font-size:11px}}
+@media (orientation:portrait){.menu .title h1{font-size:36px}.menu .title p{font-size:11px}.menu .how small{display:none}.menu .opts{gap:5px 8px}}
 @media (max-height:720px) and (orientation:portrait){.menu .car .tag{min-height:0}.menu .how{display:none}}
 `;
 
@@ -123,6 +140,10 @@ export class Menu {
   private readonly loading: HTMLDivElement;
   private portrait = false;
   private soundNote!: HTMLElement;
+  private readonly pbLine: HTMLElement;
+  private readonly toastEl: HTMLDivElement;
+  private readonly busyEl: HTMLDivElement;
+  private toastTimer = 0;
 
   /** Tell the player when the browser has not let the sound start. */
   setSoundState(state: string, muted: boolean): void {
@@ -171,9 +192,9 @@ export class Menu {
     next.addEventListener('click', () => step(1));
 
     const opts = el('div', 'card opts', sheet);
-    const option = (label: string, key: keyof Settings, choices: [string, number | string][]): void => {
-      el('span', '', opts, label);
-      const o = el('div', 'opt', opts);
+    const option = (label: string, key: keyof Settings, choices: [string, number | string][], parent: HTMLElement = opts, cls = 'opt'): void => {
+      el('span', '', parent, label);
+      const o = el('div', cls, parent);
       for (const [text, value] of choices) {
         const b = el('button', '', o, text);
         b.addEventListener('click', () => {
@@ -185,28 +206,46 @@ export class Menu {
         this.optButtons.push({ key, value, b });
       }
     };
+    // Six courses do not fit on one line at 390 px: two rows of three (B1).
     option(
       '赛道',
       'trackId',
       COURSES.map((c) => [c.name, c.id] as [string, string]),
+      opts,
+      'opt g3',
     );
-    option('圈数', 'laps', [
-      ['1', 1],
-      ['2', 2],
-      ['3', 3],
-      ['5', 5],
-    ]);
-    option('对手', 'rivals', [
-      ['0', 0],
-      ['1', 1],
-      ['3', 3],
-      ['5', 5],
-    ]);
+    const pair = el('div', 'pair', opts);
+    option(
+      '圈数',
+      'laps',
+      [
+        ['1', 1],
+        ['2', 2],
+        ['3', 3],
+        ['5', 5],
+      ],
+      pair,
+    );
+    option(
+      '对手',
+      'rivals',
+      [
+        ['0', 0],
+        ['1', 1],
+        ['3', 3],
+        ['5', 5],
+      ],
+      pair,
+    );
+    const pair2 = el('div', 'pair', opts);
     option(
       '水平',
       'level',
       LEVELS.map((l, i) => [l.name, i] as [string, number]),
+      pair2,
     );
+    this.feelRow(pair2, undefined, '手感');
+    this.pbLine = el('div', 'pb', opts);
     this.how = el('div', 'how', opts);
     this.soundNote = el('div', 'snd', opts);
     this.soundNote.style.display = 'none';
@@ -216,6 +255,8 @@ export class Menu {
     this.veil = el('div', 'veil', this.root);
     this.dlg = el('div', 'card dlg', this.veil);
     this.loading = el('div', 'loading', this.root, '装车中…');
+    this.busyEl = el('div', 'busy', this.root, '<b>载入中…</b>');
+    this.toastEl = el('div', 'toast', this.root);
     this.layout();
     this.refresh();
   }
@@ -259,7 +300,42 @@ export class Menu {
     stat('推重', pw.kw / mass / best, `${(mass / (pw.kw * 1.36)).toFixed(1)}`);
     stat('抓地', (spec.tyre.mu - 0.95) / 0.26, `μ ${spec.tyre.mu.toFixed(2)}`);
     for (const o of this.optButtons) o.b.classList.toggle('sel', (this.s as unknown as Record<string, unknown>)[o.key] === o.value);
+    const course = COURSES.find((c) => c.id === this.s.trackId) ?? COURSES[0];
+    const pb = this.s.best[`${course.id}:${spec.id}`];
+    this.pbLine.innerHTML = pb > 0 ? `<span>最好单圈 · ${spec.name} @ ${course.name}</span><span class="num">${formatTime(pb)}</span>` : `<span>${spec.name} 还没在${course.name}跑过</span><span class="num">-:--.--</span>`;
     this.refreshHow();
+  }
+
+  /** The feel preset row: one button per preset in src/physics/feelPresets.ts; the choice is remembered. */
+  private feelRow(parent: HTMLElement, onPick?: () => void, label = '手感方案'): void {
+    el('span', '', parent, label);
+    const o = el('div', 'opt', parent);
+    for (const p of FEEL_PRESETS) {
+      const b = el('button', '', o, p.name);
+      b.dataset.feel = p.id;
+      b.classList.toggle('sel', this.s.feel === p.id);
+      b.addEventListener('click', () => {
+        this.cb.onUi();
+        const note = choosePreset(this.s, p.id);
+        this.cb.onChange();
+        for (const x of this.root.querySelectorAll<HTMLButtonElement>('button[data-feel]')) x.classList.toggle('sel', x.dataset.feel === this.s.feel);
+        this.toast(`手感方案「${p.name}」：${note}`);
+        onPick?.();
+      });
+    }
+  }
+
+  /** A short message over whatever is showing. */
+  toast(text: string, seconds = 3.2): void {
+    this.toastEl.textContent = text;
+    this.toastEl.classList.add('on');
+    clearTimeout(this.toastTimer);
+    this.toastTimer = window.setTimeout(() => this.toastEl.classList.remove('on'), seconds * 1000);
+  }
+
+  /** "Loading" over the garage while a course is being built (the build blocks the page for up to ~1.5 s). */
+  busy(on: boolean): void {
+    this.busyEl.classList.toggle('on', on);
   }
 
   private all(f: (c: CarSpec) => number): number {
@@ -315,30 +391,47 @@ export class Menu {
     const d = this.dialog();
     el('h2', '', d, '暂停');
     this.audioLines(d);
+    const o = el('div', 'opts', d);
+    this.feelRow(o);
     this.buttons(d, [
       ['继续', () => this.cb.onResume(), true],
       ['重新开始', () => this.cb.onRestart()],
       ['回车库', () => this.cb.onQuit()],
+      ['设置', () => this.showSettings(true)],
     ]);
-    el('div', 'small', d, '键盘：空格 手刹 · R 复位到路上 · C 拉远镜头 · Esc 暂停');
+    const touch = 'ontouchstart' in window || navigator.maxTouchPoints > 0;
+    if (!touch) el('div', 'small', d, '键盘：← → 或 A D 甩尾 · R 复位到路上 · C 拉远镜头 · Esc 暂停');
   }
 
-  showResults(position: number, total: number, rows: ResultRow[], drift: number, bestLap: string, record: boolean): void {
+  /**
+   * `bestLap`/`pbBefore` in seconds (0 = none). A first run on this car and course has nothing to beat, so it is
+   * never called a record. With no rivals there is no position to show: the time is the result.
+   */
+  showResults(position: number, total: number, rows: ResultRow[], drift: number, bestLap: number, pbBefore: number, finish: string, driftBest = 0): void {
     this.garage.style.display = 'none';
     const d = this.dialog();
-    const word = position === 1 ? '冠军!' : position <= 3 ? '登上领奖台' : '完赛';
-    el('h2', '', d, `<em>P${position}</em><span>${word} <small style="font-size:13px;opacity:.7">/ ${total} 台</small></span>`);
-    const t = el('table', '', d);
-    for (const r of rows) {
-      const tr = el('tr', r.me ? 'me' : '', t);
-      el('td', 'n', tr, String(r.pos));
-      el('td', '', tr, r.code);
-      el('td', '', tr, r.car);
-      el('td', 'n', tr, r.time);
-      el('td', 'n', tr, r.best);
+    if (total <= 1) {
+      el('h2', '', d, `<span>完赛</span><em style="font-size:40px">${finish}</em>`);
+    } else {
+      const word = position === 1 ? '冠军!' : position <= 3 ? '登上领奖台' : '完赛';
+      el('h2', '', d, `<em>P${position}</em><span>${word} <small style="font-size:13px;opacity:.7">/ ${total} 台</small></span>`);
+      const t = el('table', '', d);
+      for (const r of rows) {
+        const tr = el('tr', r.me ? 'me' : '', t);
+        el('td', 'n', tr, String(r.pos));
+        el('td', '', tr, r.code);
+        el('td', '', tr, r.car);
+        el('td', 'n', tr, r.time);
+        el('td', 'n', tr, r.best);
+      }
     }
-    el('div', 'line', d, `<span>最快单圈${record ? ' <b style="color:var(--hot)">新纪录!</b>' : ''}</span><span class="num">${bestLap}</span>`);
-    el('div', 'line', d, `<span>漂移总分</span><span class="num">${Math.round(drift)}</span>`);
+    const record = bestLap > 0 && pbBefore > 0 && bestLap < pbBefore;
+    el('div', 'line', d, `<span>最快单圈${record ? ' <b style="color:var(--hot)">新纪录!</b>' : pbBefore > 0 ? '' : ' <small style="opacity:.7">（第一次跑，记为最好）</small>'}</span><span class="num">${formatTime(bestLap)}</span>`);
+    if (pbBefore > 0 && bestLap > 0) {
+      const dt = bestLap - pbBefore;
+      el('div', 'line', d, `<span>之前最好 ${formatTime(pbBefore)}</span><span class="num" style="color:${dt < 0 ? '#16806f' : '#c0301a'}">${dt < 0 ? '−' : '+'}${Math.abs(dt).toFixed(2)}</span>`);
+    }
+    el('div', 'line', d, `<span>漂移总分${driftBest > 0 && drift > driftBest ? ' <b style="color:var(--hot)">新高!</b>' : ''}</span><span class="num">${Math.round(drift)}${driftBest > 0 ? ` <small style="opacity:.6">/ 最高 ${Math.round(Math.max(drift, driftBest))}</small>` : ''}</span>`);
     this.buttons(d, [
       ['再来一局', () => this.cb.onRestart(), true],
       ['换车', () => this.cb.onQuit()],
@@ -371,15 +464,66 @@ export class Menu {
     });
   }
 
+  private toggle(parent: HTMLElement, label: string, key: 'vibrate' | 'flash' | 'chassis' | 'thumbGuide'): void {
+    el('span', '', parent, label);
+    const o = el('div', 'opt', parent);
+    for (const [text, v] of [
+      ['开', true],
+      ['关', false],
+    ] as [string, boolean][]) {
+      const b = el('button', this.s[key] === v ? 'sel' : '', o, text);
+      b.addEventListener('click', () => {
+        this.s[key] = v;
+        this.cb.onUi();
+        this.cb.onChange();
+        for (const x of o.children) x.classList.toggle('sel', x === b);
+      });
+    }
+  }
+
   showSettings(inRace: boolean): void {
     const d = this.dialog();
     el('h2', '', d, '设置');
     this.audioLines(d);
-    el('div', 'small', d, '下面是手感参数，拖动立刻生效（比赛中也可以在暂停里调）。数值会记在这台设备上。');
+    el('div', 'sec', d, '反馈');
+    const fb = el('div', 'opts', d);
+    this.toggle(fb, canVibrate() ? '震动' : '震动（苹果：试验）', 'vibrate');
+    this.toggle(fb, '边缘闪光', 'flash');
+    this.toggle(fb, '底盘小仪表', 'chassis');
+    this.toggle(fb, '拇指轨迹', 'thumbGuide');
+    el('div', 'small', d, canVibrate() ? '换挡（升挡轻、降挡重）、擦墙、完美漂移、助推会震一下。' : '苹果网页没有震动接口，这里用的是变通办法，未必有感觉；“边缘闪光”是不靠震动的替代：屏幕边缘短闪一下，降挡和擦墙时转速表抖一下。');
+    this.buttons(d, [['试一下震动和闪光', () => buzz('test')]]);
+    el('div', 'sec', d, '手感');
+    const fo = el('div', 'opts', d);
+    const note = el('div', 'feelnote', d);
+    const sync = (): void => {
+      const p = FEEL_PRESETS.find((x) => x.id === this.s.feel);
+      note.textContent = p ? `「${p.name}」：${p.note}` : '还没选手感方案：现在用的是滑杆的默认值。点上面的按钮切换，同一条路连跑几次比较。';
+    };
     const tune = el('div', 'tune', d);
+    const rows: { id: string; input: HTMLInputElement; val: HTMLElement; mark: HTMLElement }[] = [];
+    const syncRows = (): void => {
+      const base = baseValues(this.s);
+      for (const r of rows) {
+        const t = TUNABLES.find((x) => x.id === r.id);
+        if (!t) continue;
+        r.input.value = String(t.value);
+        r.val.textContent = String(t.value);
+        r.mark.textContent = r.id in this.s.tuning ? `（默认 ${base[r.id] ?? ''}）` : '';
+      }
+    };
+    this.feelRow(fo, () => {
+      sync();
+      syncRows();
+    });
+    sync();
+    el('div', 'small', d, '下面是手感参数，拖动立刻生效（比赛中也可以在暂停里调）。只有改过的才会记在这台设备上。');
+    d.appendChild(tune);
     for (const t of TUNABLES) {
       const row = el('div', 't', tune);
       const label = el('label', '', row, `<span>${t.label}</span>`);
+      const mark = el('small', '', label.firstElementChild as HTMLElement);
+      mark.style.opacity = '.6';
       const val = el('b', '', label, String(t.value));
       const input = el('input', '', row);
       input.type = 'range';
@@ -388,11 +532,23 @@ export class Menu {
       input.step = String(t.step);
       input.value = String(t.value);
       input.addEventListener('input', () => {
-        this.cb.onTune(t.id, Number(input.value));
-        val.textContent = String(t.value);
+        setTunable(this.s, t.id, Number(input.value));
+        this.cb.onChange();
+        syncRows();
       });
+      rows.push({ id: t.id, input, val, mark });
     }
+    syncRows();
     this.buttons(d, [
+      [
+        '恢复默认',
+        () => {
+          resetTuning(this.s);
+          this.cb.onChange();
+          syncRows();
+          this.toast(this.s.feel ? '滑杆已恢复为所选手感方案的数值' : '滑杆已恢复默认值');
+        },
+      ],
       [
         '好了',
         () => {

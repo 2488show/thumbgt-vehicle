@@ -6,6 +6,7 @@
  */
 import { CONTROL_PRESETS } from '../core/controls';
 import { ARC, PILOT } from '../physics/CarSim';
+import { FEEL_PRESETS, type FeelPreset } from '../physics/feelPresets';
 
 export interface Settings {
   carId: string;
@@ -19,13 +20,26 @@ export interface Settings {
   /** Render scale 0.6..1 (multiplies the device pixel ratio, itself capped at 2). */
   quality: number;
   best: Record<string, number>;
+  /** Only the sliders that differ from the chosen feel preset (see `baseValues`). */
   tuning: Record<string, number>;
   seenHelp: boolean;
+  /** Id of the chosen feel preset (src/physics/feelPresets.ts); '' = none chosen, the sliders' own defaults. */
+  feel: string;
+  /** Buzz the phone (Android vibrate; the iPhone switch trick). */
+  vibrate: boolean;
+  /** A short flash at the screen edge and a jolt of the gauge in place of (or with) the buzz. */
+  flash: boolean;
+  /** The little chassis gauge (suspension, tyre loads, weight). */
+  chassis: boolean;
+  /** The thumb guide: where the thumb landed, where it is, the steering and sweet stretches. */
+  thumbGuide: boolean;
+  /** Best drift total per course:car. */
+  driftBest: Record<string, number>;
 }
 
 const KEY = 'thumb-gt.v5';
 
-export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'brands-touge', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false });
+export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'brands-touge', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, flash: true, chassis: true, thumbGuide: true, driftBest: {} });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();
@@ -180,19 +194,76 @@ export const applyTunable = (id: string, value: number, targets: TuningTargets |
 
 /** Expose the tunables the way the ohmygame tuning panel expects, and re-apply anything saved earlier. */
 export const installTuning = (settings: Settings, targets: TuningTargets, onChange: () => void): void => {
-  for (const [id, v] of Object.entries(settings.tuning)) applyTunable(id, v, targets);
-  for (const t of TUNABLES) applyTunable(t.id, t.value, targets);
+  targetsRef = targets;
+  // Nothing is applied until the player picks a preset: the game starts as the sliders' defaults say.
+  if (!presetOf(settings.feel)) settings.feel = '';
+  prune(settings);
+  applyAll(settings, targets);
   (window as unknown as { __OHMYGAME_TUNING__: unknown }).__OHMYGAME_TUNING__ = {
     schemaVersion: 1,
     values: TUNABLES,
     set(id: string, value: number): void {
-      applyTunable(id, value, targets);
-      const t = TUNABLES.find((x) => x.id === id);
-      if (t) settings.tuning[id] = t.value;
+      setTunable(settings, id, value, targets);
       onChange();
     },
     get(id: string): number | undefined {
       return TUNABLES.find((x) => x.id === id)?.value;
     },
   };
+};
+
+/* ───────────── [丁] storage, presets and "restore defaults" ───────────── */
+
+/** The slider values as shipped (read before anything is applied). public/tuning.json is generated from TUNABLES. */
+export const TUNABLE_DEFAULTS: Readonly<Record<string, number>> = Object.freeze(Object.fromEntries(TUNABLES.map((t) => [t.id, t.value])));
+
+let targetsRef: TuningTargets | null = null;
+
+export const presetOf = (id: string): FeelPreset | undefined => FEEL_PRESETS.find((p) => p.id === id);
+
+/** What every slider is with no change of the player's own: the defaults, overlaid by the chosen feel preset. */
+export const baseValues = (s: Settings): Record<string, number> => ({ ...TUNABLE_DEFAULTS, ...(presetOf(s.feel)?.values ?? {}) });
+
+const same = (t: Tunable, a: number, b: number): boolean => Math.abs(a - b) < t.step * 0.5;
+
+/** Drop stored sliders that equal the baseline, so a later change of a default reaches this player too. */
+const prune = (s: Settings): void => {
+  const base = baseValues(s);
+  for (const [id, v] of Object.entries(s.tuning)) {
+    const t = TUNABLES.find((x) => x.id === id);
+    if (!t || !Number.isFinite(v) || (id in base && same(t, v, base[id]))) delete s.tuning[id];
+  }
+};
+
+/** Apply baseline + the player's own changes to every slider. */
+export const applyAll = (s: Settings, targets: TuningTargets | null = targetsRef): void => {
+  const base = baseValues(s);
+  for (const t of TUNABLES) applyTunable(t.id, s.tuning[t.id] ?? base[t.id] ?? t.value, targets);
+};
+
+/** One slider moved: apply it, and keep it in storage only if it differs from the baseline. */
+export const setTunable = (s: Settings, id: string, value: number, targets: TuningTargets | null = targetsRef): void => {
+  applyTunable(id, value, targets);
+  const t = TUNABLES.find((x) => x.id === id);
+  if (!t) return;
+  const base = baseValues(s)[id] ?? t.value;
+  if (same(t, t.value, base)) delete s.tuning[id];
+  else s.tuning[id] = t.value;
+};
+
+/** Switch feel preset: the preset's numbers win over the player's own changes to the same sliders. */
+export const choosePreset = (s: Settings, id: string, targets: TuningTargets | null = targetsRef): string => {
+  const p = presetOf(id);
+  if (!p) return '';
+  s.feel = p.id;
+  for (const k of Object.keys(p.values)) delete s.tuning[k];
+  for (const q of FEEL_PRESETS) for (const k of Object.keys(q.values)) delete s.tuning[k];
+  applyAll(s, targets);
+  return p.note;
+};
+
+/** Every slider back to the chosen preset (or the shipped default where the preset says nothing). */
+export const resetTuning = (s: Settings, targets: TuningTargets | null = targetsRef): void => {
+  s.tuning = {};
+  applyAll(s, targets);
 };

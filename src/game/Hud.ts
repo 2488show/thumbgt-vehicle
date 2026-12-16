@@ -2,13 +2,46 @@
  * Race HUD, drawn like a comic page: paper panels with ink borders, slanted numbers, a rev counter in the middle.
  * DOM for text, two small canvases for the gauge cluster and the course map.
  */
-import { LOOK } from './settings';
+import { LOOK, type Settings } from './settings';
 import { specOf } from '../core/cars';
+import { CONTROL_PRESETS } from '../core/controls';
+import { ARC, PILOT } from '../physics/CarSim';
 import type { CarState, World } from '../core/types';
 import type { ControlsView } from './Controls';
+import { HAPTIC, buzz, type Buzz } from './haptic';
+
+const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, x));
+
+/**
+ * The thumb → angle curve of the feel model, as a share of the car's full angle, for a thumb share `ax` (0..1).
+ * Mirrors the curve in CarSim.prepareCar (arcade branch) and reads only its exported numbers (ARC.steerAngle,
+ * PILOT.gripZone), so a change of those numbers moves the guide with it. If the feel model is moved to
+ * src/physics/Feel.ts and exports its curve, call that here instead (one place).
+ */
+export const askShare = (ax: number, full: number): number => {
+  const a = clamp(ax, 0, 1);
+  const k = clamp(ARC.steerAngle / (full * Math.max(PILOT.gripZone, 0.1)), 0.05, 0.9);
+  return k * a + (1 - k) * a * a * a;
+};
+
+/** Inverse of askShare: the thumb share that asks for `share` of the full angle (1 if out of reach). */
+const thumbFor = (share: number, full: number): number => {
+  if (askShare(1, full) <= share) return 1;
+  let lo = 0;
+  let hi = 1;
+  for (let i = 0; i < 24; i++) {
+    const m = (lo + hi) / 2;
+    if (askShare(m, full) < share) lo = m;
+    else hi = m;
+  }
+  return (lo + hi) / 2;
+};
+
+/** The car's full slide angle (rad), the way the feel model works it out. */
+const fullAngle = (car: CarState): number => Math.max(ARC.steerAngle + 0.05, (CONTROL_PRESETS.thumb.driftMax ?? 0.7) * (specOf(car.specId).slide ?? 1));
 
 export const HUD_CSS = /* css */ `
-.hud{position:absolute;inset:0;pointer-events:none;color:var(--ink);font-family:var(--zh);user-select:none;-webkit-user-select:none;overflow:hidden}
+.hud{position:absolute;inset:0;pointer-events:none;color:var(--ink);font-family:var(--zh);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden}
 .hud .panel{position:absolute;background:var(--paper);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);transform:skewX(-8deg);padding:4px 12px 4px 10px}
 .hud .panel>*{transform:skewX(8deg)}
 .hud .num{font-family:var(--num);font-style:italic;font-weight:900;letter-spacing:-.02em;line-height:1}
@@ -17,22 +50,34 @@ export const HUD_CSS = /* css */ `
 .hud .pos .of{font-size:18px;opacity:.75}
 .hud .lap{position:absolute;top:calc(68px + env(safe-area-inset-top));left:calc(16px + env(safe-area-inset-left));font-size:12px;font-weight:900;display:flex;gap:6px;align-items:baseline;background:var(--ink);color:var(--paper);padding:3px 10px 3px 8px;transform:skewX(-8deg)}
 .hud .lap .num{font-size:19px}
+.hud.solo .pos{display:none}
+.hud.solo .lap{top:calc(12px + env(safe-area-inset-top))}
 .hud .time{top:calc(10px + env(safe-area-inset-top));right:calc(64px + env(safe-area-inset-right));text-align:right;min-width:118px}
 .hud .time .now{font-size:26px}
-.hud .time .sub{font-size:12px;font-weight:800;display:flex;justify-content:space-between;gap:10px;opacity:.85}
+.hud .time .sub{font-size:11.5px;font-weight:800;display:flex;justify-content:space-between;gap:8px;opacity:.9;white-space:nowrap}
 .hud .time .sub .num{font-size:14px}
-.hud .pause{position:absolute;top:calc(10px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:40px;height:40px;pointer-events:auto;background:var(--paper);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:50%;font:900 15px var(--num);color:var(--ink);padding:0;cursor:pointer}
-.hud .pause:active,.hud .reset:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
-.hud .reset{position:absolute;top:calc(58px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:40px;height:40px;pointer-events:auto;background:var(--sun);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:50%;font:900 11px var(--zh);color:var(--ink);padding:0;cursor:pointer;line-height:1}
-.hud.port .reset{top:calc(10px + env(safe-area-inset-top));right:calc(60px + env(safe-area-inset-right))}
-.hud.port .time{right:calc(108px + env(safe-area-inset-right));min-width:100px}
+.hud .time .dl{display:none}
+.hud .time .dl.on{display:flex}
+.hud .time .dl .up{color:#c0301a}
+.hud .time .dl .dn{color:#16806f}
+.hud .pause{position:absolute;top:calc(10px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:42px;height:42px;pointer-events:auto;background:var(--paper);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:50%;font:900 15px var(--num);color:var(--ink);padding:0;cursor:pointer}
+.hud .pause:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+.hud .reset{position:absolute;left:calc(14px + env(safe-area-inset-left));top:calc(104px + env(safe-area-inset-top));width:56px;height:56px;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;background:conic-gradient(var(--hot) calc(var(--p,0)*1turn),var(--sun) 0);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:50%;font:900 11px/1.15 var(--zh);color:var(--ink);padding:0;cursor:pointer}
+.hud .reset span{display:block;font-size:9px;opacity:.75}
+.hud.solo .reset{top:calc(52px + env(safe-area-inset-top))}
+.hud.port .time{right:calc(66px + env(safe-area-inset-right));min-width:112px}
 .hud.port .time .now{font-size:22px}
 .hud canvas.gauge{position:absolute;left:50%;bottom:calc(8px + env(safe-area-inset-bottom));transform:translateX(-50%);transform-origin:50% 100%}
 .hud canvas.gauge.pop{animation:gpop .22s ease-out}
-@keyframes gpop{0%{transform:translateX(-50%) scale(1.2) translateY(5px)}100%{transform:translateX(-50%) scale(1)}}
+.hud canvas.gauge.shake{animation:gshake .26s linear}
+@keyframes gpop{0%{transform:translateX(-50%) scale(1.12) translateY(4px)}100%{transform:translateX(-50%) scale(1)}}
+@keyframes gshake{0%{transform:translateX(-50%) translateY(6px) rotate(-1.5deg)}25%{transform:translateX(calc(-50% + 5px)) rotate(1.4deg)}50%{transform:translateX(calc(-50% - 4px)) rotate(-1deg)}75%{transform:translateX(calc(-50% + 2px))}100%{transform:translateX(-50%)}}
 .hud canvas.map{position:absolute}
 .hud.land canvas.map{left:calc(12px + env(safe-area-inset-left));bottom:calc(10px + env(safe-area-inset-bottom));width:132px;height:132px}
-.hud.port canvas.map{right:calc(10px + env(safe-area-inset-right));top:calc(74px + env(safe-area-inset-top));width:104px;height:104px}
+.hud.port canvas.map{right:calc(10px + env(safe-area-inset-right));top:calc(84px + env(safe-area-inset-top));width:100px;height:100px}
+.hud canvas.chassis{position:absolute;left:calc(6px + env(safe-area-inset-left));bottom:calc(10px + env(safe-area-inset-bottom));width:64px;height:96px;opacity:.92}
+.hud.land canvas.chassis{left:calc(152px + env(safe-area-inset-left))}
+.hud canvas.chassis.off{display:none}
 .hud .tow{left:50%;top:calc(64px + env(safe-area-inset-top));transform:translateX(-50%) skewX(-8deg);background:#fff;display:flex;align-items:center;gap:8px;font-weight:900;font-size:13px;opacity:0;transition:opacity .15s}
 .hud .tow.on{opacity:1}
 .hud .tow .bar{width:84px;height:10px;border:2px solid var(--ink);background:var(--paper)}
@@ -40,6 +85,9 @@ export const HUD_CSS = /* css */ `
 .hud .arc{position:absolute;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));width:230px;height:74px;transform:translateX(-50%);opacity:0;pointer-events:none}
 .hud .drift{left:50%;top:calc(104px + env(safe-area-inset-top));transform:translateX(-50%) skewX(-8deg) rotate(-2deg);background:var(--hot);color:#fff;border-color:var(--ink);opacity:0;transition:opacity .2s;text-align:center;white-space:nowrap}
 .hud .drift.on{opacity:1}
+.hud .drift.bank{background:var(--teal)}
+.hud .drift.lost{background:#6b6177}
+.hud .drift.lost .num{text-decoration:line-through}
 .hud .drift .lbl{font-size:12px;font-weight:900;letter-spacing:.1em}
 .hud .drift .num{font-size:26px;-webkit-text-stroke:1px var(--ink)}
 .hud .big{position:absolute;left:50%;top:38%;transform:translate(-50%,-50%);font:italic 900 120px var(--num);color:var(--sun);-webkit-text-stroke:5px var(--ink);paint-order:stroke fill;text-shadow:7px 7px 0 var(--ink);opacity:0;white-space:nowrap}
@@ -50,18 +98,15 @@ export const HUD_CSS = /* css */ `
 @keyframes hudPopHold{0%{opacity:0;transform:translate(-50%,-50%) scale(2.2) rotate(-8deg)}12%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(-4deg)}85%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(.95) rotate(-4deg)}}
 .hud .note{position:absolute;left:50%;top:22%;transform:translateX(-50%) skewX(-8deg);background:var(--ink);color:var(--paper);font-weight:900;font-size:15px;padding:5px 14px;opacity:0;transition:opacity .2s;white-space:nowrap}
 .hud .note.on{opacity:1}
-.hud .ring{position:absolute;width:124px;height:124px;margin:-62px 0 0 -62px;border:3px solid rgba(244,236,216,.55);border-radius:50%;opacity:0;transition:opacity .12s}
-.hud .knob{position:absolute;width:46px;height:46px;margin:-23px 0 0 -23px;border-radius:50%;background:var(--paper);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);opacity:0;transition:opacity .12s}
-.hud .ring.on,.hud .knob.on{opacity:.9}
-.hud .pad{position:absolute;right:calc(18px + env(safe-area-inset-right));width:112px;height:min(84px,calc(50vh - 70px));border:3px solid var(--ink);background:rgba(244,236,216,.82);box-shadow:4px 4px 0 var(--ink);transform:skewX(-8deg);display:flex;flex-direction:column;align-items:center;justify-content:center;font-weight:900;font-size:12px;line-height:1.15}
-.hud .pad b{font:italic 900 30px var(--num)}
-.hud .pad.up{bottom:calc(50% - 22px)}
-.hud .pad.down{top:calc(50% + 34px);background:rgba(255,198,90,.86)}
-.hud .pad.held{transform:skewX(-8deg) translate(3px,3px);box-shadow:1px 1px 0 var(--ink);background:var(--hot);color:#fff}
-.hud.port .pad{display:none}
-.hud .hint{position:absolute;left:50%;top:calc(96px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(26,20,32,.78);color:var(--paper);font-size:13px;font-weight:700;padding:6px 14px;border-radius:4px;opacity:0;transition:opacity .4s;white-space:nowrap;max-width:92vw;text-align:center}
+.hud .hint{position:absolute;left:50%;top:calc(196px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(26,20,32,.8);color:var(--paper);font-size:13px;font-weight:700;line-height:1.45;padding:6px 14px;border-radius:4px;opacity:0;transition:opacity .4s;width:max-content;max-width:min(300px,80vw);text-align:center}
+.hud.land .hint{top:calc(96px + env(safe-area-inset-top))}
 .hud .hint.on{opacity:1}
-@media (max-height:430px){.hud .lap{top:calc(58px + env(safe-area-inset-top))}.hud .pos .p{font-size:32px}.hud .big{font-size:90px}}
+.hud canvas.thumb{position:absolute;left:0;top:0;opacity:0;transition:opacity .15s;will-change:transform}
+.hud canvas.thumb.on{opacity:.62}
+.hud .edge{position:absolute;inset:0;opacity:0;box-shadow:inset 0 0 0 var(--w,10px) var(--c,#fff)}
+.hud .edge.go{animation:eflash var(--t,.2s) ease-out}
+@keyframes eflash{0%{opacity:var(--o,.85)}100%{opacity:0}}
+@media (max-height:430px){.hud .lap{top:calc(58px + env(safe-area-inset-top))}.hud .pos .p{font-size:32px}.hud .big{font-size:90px}.hud .reset{top:auto;left:auto;right:calc(12px + env(safe-area-inset-right));bottom:calc(14px + env(safe-area-inset-bottom))}}
 `;
 
 const fmt = (t: number): string => {
@@ -83,6 +128,7 @@ const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent: 
 export class Hud {
   private readonly arc: HTMLCanvasElement;
   private arcAlpha = 0;
+  private arcKey = '';
   readonly root: HTMLDivElement;
   onPause: (() => void) | null = null;
   onReset: (() => void) | null = null;
@@ -95,6 +141,9 @@ export class Hud {
   private readonly timeLast: HTMLElement;
   private readonly gauge: HTMLCanvasElement;
   private readonly map: HTMLCanvasElement;
+  private readonly chassis: HTMLCanvasElement;
+  private readonly thumb: HTMLCanvasElement;
+  private readonly edge: HTMLElement;
   private readonly tow: HTMLElement;
   private readonly towBar: HTMLElement;
   private readonly drift: HTMLElement;
@@ -113,8 +162,32 @@ export class Hud {
   private mapPts: { x: number; z: number }[] = [];
   private mapBox = { x0: 0, z0: 0, scale: 1, ox: 0, oz: 0 };
   private mapBase: HTMLCanvasElement | null = null;
-  private last = { pos: -1, of: -1, lap: -1, laps: -1, best: -1, lastLap: -1 };
+  private last = { pos: -1, of: -1, lap: -1, laps: -1, pb: -2, lastLap: -1 };
   private frame = 0;
+  /** Gauge face drawn once per car and size; only the needle, lamps and numbers are drawn each frame. */
+  private dial: HTMLCanvasElement | null = null;
+  private dialKey = '';
+  private gaugeKey = '';
+  // Personal best of this car on this course, before and during this race (s; 0 = none yet).
+  private pb = 0;
+  // Drift readout: what is written now (so text is only touched on a change) and the "banked" display.
+  private driftShown = '';
+  private bankTimer = 0;
+  private bankText = '';
+  private bankLost = false;
+  // Gear changes are read from the car, not from the sound.
+  private lastGear = -1;
+  // Settings that change what is drawn.
+  private showChassis = true;
+  private showThumb = true;
+  // Chassis gauge: travel scale that grows at once and shrinks slowly, and the smoothed weight ball.
+  private travelSpan = 0.05;
+  private ball = { x: 0, y: 0 };
+  private thumbKey = '';
+  private full = 0.72;
+  private steerAsk = 0;
+  private resetHold = 0;
+  private resetTimer = 0;
 
   constructor(parent: HTMLElement) {
     this.root = el('div', 'hud', parent);
@@ -125,30 +198,56 @@ export class Hud {
     this.lapN = el('span', 'num', lap, '1/3');
     const time = el('div', 'panel time', this.root);
     this.timeNow = el('div', 'num now', time, '0:00.00');
-    const sub = el('div', 'sub', time);
-    this.timeBest = el('span', '', sub, '最快 <span class="num">-:--.--</span>');
-    this.timeLast = el('span', '', sub, '');
+    this.timeBest = el('div', 'sub', time, '');
+    this.timeLast = el('div', 'sub dl', time, '');
     const pause = el('button', 'pause', this.root, 'II');
     pause.setAttribute('aria-label', '暂停');
     pause.addEventListener('pointerdown', (e) => e.stopPropagation());
     pause.addEventListener('click', () => this.onPause?.());
-    const reset = el('button', 'reset', this.root, '复位');
-    reset.setAttribute('aria-label', '把车拖回路上');
-    reset.addEventListener('pointerdown', (e) => e.stopPropagation());
-    reset.addEventListener('click', () => this.onReset?.());
+    // Reset is a long press (0.6 s, the ring fills): a brush of the thumb in a race must not throw a lap away.
+    const reset = el('button', 'reset', this.root, '复位<span>长按</span>');
+    reset.setAttribute('aria-label', '长按把车拖回路上');
+    const cancel = (): void => {
+      clearTimeout(this.resetTimer);
+      cancelAnimationFrame(this.resetHold);
+      this.resetHold = 0;
+      reset.style.setProperty('--p', '0');
+    };
+    reset.addEventListener('pointerdown', (e) => {
+      e.stopPropagation();
+      e.preventDefault();
+      cancel();
+      const t0 = performance.now();
+      const tick = (): void => {
+        reset.style.setProperty('--p', Math.min(1, (performance.now() - t0) / 600).toFixed(3));
+        this.resetHold = requestAnimationFrame(tick);
+      };
+      tick();
+      this.resetTimer = window.setTimeout(() => {
+        cancel();
+        buzz('boost');
+        this.onReset?.();
+      }, 600);
+    });
+    for (const type of ['pointerup', 'pointercancel', 'pointerleave']) reset.addEventListener(type, cancel);
+    reset.addEventListener('contextmenu', (e) => e.preventDefault());
     this.gauge = el('canvas', 'gauge', this.root);
     this.map = el('canvas', 'map', this.root);
+    this.chassis = el('canvas', 'chassis', this.root);
     this.tow = el('div', 'panel tow', this.root, '<span>尾流</span><span class="bar"><i></i></span><span class="num pct">0%</span>');
     this.towBar = this.tow.querySelector('i') as HTMLElement;
     this.arc = document.createElement('canvas');
     this.arc.className = 'arc';
     this.root.appendChild(this.arc);
+    this.thumb = el('canvas', 'thumb', this.root);
     this.drift = el('div', 'panel drift', this.root);
     this.driftLbl = el('div', 'lbl', this.drift, '漂移');
     this.driftNum = el('div', 'num', this.drift, '0');
     this.big = el('div', 'big', this.root);
     this.note = el('div', 'note', this.root);
     this.hint = el('div', 'hint', this.root);
+    this.edge = el('div', 'edge', this.root);
+    HAPTIC.onFlash = (kind, k) => this.flash(kind, k);
     this.layout();
   }
 
@@ -158,6 +257,28 @@ export class Hud {
 
   setVisible(v: boolean): void {
     this.root.style.display = v ? '' : 'none';
+  }
+
+  /** What the settings switch on or off here (and on the buzz). */
+  prefs(s: Settings): void {
+    this.showChassis = s.chassis;
+    this.showThumb = s.thumbGuide;
+    this.chassis.classList.toggle('off', !s.chassis);
+    HAPTIC.vibrate = s.vibrate;
+    HAPTIC.flash = s.flash;
+  }
+
+  /** A new race: the personal best of this car on this course (0 = never run), and a clean slate. */
+  begin(pb: number, solo: boolean): void {
+    this.pb = pb > 0 ? pb : 0;
+    this.last = { pos: -1, of: -1, lap: -1, laps: -1, pb: -2, lastLap: -1 };
+    this.lastGear = -1;
+    this.bankTimer = 0;
+    this.driftShown = '';
+    this.root.classList.toggle('solo', solo);
+    this.timeLast.classList.remove('on');
+    this.gaugeKey = '';
+    this.arcKey = '';
   }
 
   layout(): void {
@@ -173,10 +294,16 @@ export class Hud {
     this.gauge.height = Math.round(this.gaugeH * this.dpr);
     this.gauge.style.width = `${this.gaugeW}px`;
     this.gauge.style.height = `${this.gaugeH}px`;
-    const ms = this.portrait ? 104 : 132;
+    const ms = this.portrait ? 100 : 132;
     this.map.width = Math.round(ms * this.dpr);
     this.map.height = Math.round(ms * this.dpr);
+    this.chassis.width = Math.round(64 * this.dpr);
+    this.chassis.height = Math.round(96 * this.dpr);
     this.mapBase = null;
+    this.dial = null;
+    this.gaugeKey = '';
+    this.arcKey = '';
+    this.thumbKey = '';
   }
 
   setCourse(points: { x: number; z: number }[]): void {
@@ -185,16 +312,28 @@ export class Hud {
   }
 
   /**
-   * The angle arc under the car: where the tail is, where the sweet zone is, and how full the push is.
-   * `f` is the slide angle as a share of the car's full angle (signed, + = nose left).
+   * The angle arc under the car: where the slide is, where the sweet zone is, and how full the push is.
+   * `f` is the slide angle as a share of the car's full angle (signed, + = nose left of the direction of travel).
+   *
+   * Direction (B7): the dot sits on the side the thumb pulls. A left pull swings the nose left (and the tail right);
+   * the old arc showed the tail, so the dot ran against the thumb and a beginner read it as "wrong way". Now the arc
+   * reads as an echo of the thumb: pull left, the dot goes left, as far as the car has actually got. A small hollow
+   * mark shows what the thumb is asking for, so "asked" and "got" sit on the same scale.
    */
   angle(f: number, lo: number, hi: number, charge: number, show: boolean): void {
     const c = this.arc;
     const want = show ? 1 : 0;
+    const was = this.arcAlpha;
     this.arcAlpha += (want - this.arcAlpha) * 0.2;
-    c.style.opacity = this.arcAlpha.toFixed(2);
+    if (Math.abs(this.arcAlpha - want) < 0.01) this.arcAlpha = want;
+    if (this.arcAlpha !== was) c.style.opacity = this.arcAlpha.toFixed(2);
     if (this.arcAlpha < 0.02) return;
-    const dpr = Math.min(2, window.devicePixelRatio || 1);
+    const ask = this.steerAsk;
+    // Redraw only when something visible has moved (about a third of a degree).
+    const key = `${Math.round(f * 160)}|${Math.round(ask * 80)}|${Math.round(charge * 40)}|${lo}|${hi}`;
+    if (key === this.arcKey) return;
+    this.arcKey = key;
+    const dpr = this.dpr;
     const W = 230;
     const H = 74;
     if (c.width !== W * dpr) {
@@ -209,6 +348,7 @@ export class Hud {
     const cy = -108;
     const R = 168;
     const span = 0.62;
+    // x > 0 is screen left (the angle runs clockwise from straight down).
     const at = (x: number): number => Math.PI / 2 + x * span;
     const arc = (a: number, b: number, col: string, w: number): void => {
       g.beginPath();
@@ -218,7 +358,6 @@ export class Hud {
       g.lineCap = 'round';
       g.stroke();
     };
-    // (Screen left is positive angle: the arc is drawn mirrored so the dot moves the way the tail swings.)
     arc(-1, 1, 'rgba(20,16,30,.55)', 9);
     arc(-1, 1, 'rgba(244,236,216,.9)', 4);
     const a = Math.abs(f);
@@ -227,14 +366,20 @@ export class Hud {
     const zone = inZone ? '#2bd3b3' : 'rgba(43,179,163,.55)';
     arc(lo, hi, zone, 7);
     arc(-lo, -hi, zone, 7);
+    const sgn = f >= 0 ? 1 : -1;
     // Charge: fills the zone on the side being used.
-    if (charge > 0.02 && a > 0.2) {
-      const sgn = f > 0 ? -1 : 1;
-      arc(sgn * lo, sgn * (lo + (hi - lo) * Math.min(1, charge)), '#ffc65a', 7);
+    if (charge > 0.02 && a > 0.2) arc(sgn * lo, sgn * (lo + (hi - lo) * Math.min(1, charge)), '#ffc65a', 7);
+    const dot = (x: number): [number, number] => [cx + Math.cos(at(x)) * R, cy + Math.sin(at(x)) * R];
+    // What the thumb asks for: a hollow ring.
+    if (Math.abs(ask) > 0.02) {
+      const [qx, qy] = dot(clamp(ask, -1.08, 1.08));
+      g.beginPath();
+      g.arc(qx, qy, 6, 0, Math.PI * 2);
+      g.lineWidth = 2.5;
+      g.strokeStyle = 'rgba(244,236,216,.95)';
+      g.stroke();
     }
-    const x = Math.max(-1.08, Math.min(1.08, -f));
-    const px = cx + Math.cos(at(x)) * R;
-    const py = cy + Math.sin(at(x)) * R;
+    const [px, py] = dot(clamp(f, -1.08, 1.08));
     g.beginPath();
     g.arc(px, py, inZone ? 9 : 7, 0, Math.PI * 2);
     g.fillStyle = over ? '#ff5a36' : inZone ? '#2bd3b3' : '#f4ecd8';
@@ -244,12 +389,35 @@ export class Hud {
     g.stroke();
   }
 
-  /** A gear went in: the gauge jumps. */
-  gearPop(): void {
+  /** A gear went in: the gauge jumps (a downshift shakes it). */
+  gearPop(down = false): void {
     const g = this.gauge;
-    g.classList.remove('pop');
+    g.classList.remove('pop', 'shake');
     void g.offsetWidth;
-    g.classList.add('pop');
+    g.classList.add(down ? 'shake' : 'pop');
+  }
+
+  /** The visual stand-in for a buzz: a short flash at the screen edge; heavier events also jolt the gauge. */
+  private flash(kind: Buzz, k: number): void {
+    const look: Record<Buzz, [string, number, number, number]> = {
+      // colour, edge width (px), peak opacity, length (s)
+      shiftUp: ['#f4ecd8', 6, 0.55, 0.14],
+      shiftDown: ['#ffc65a', 12, 0.8, 0.22],
+      wall: ['#ff3b30', 10 + 10 * Math.min(1, k), 0.85, 0.3],
+      perfect: ['#2bd3b3', 16, 0.9, 0.4],
+      boost: ['#ffc65a', 8, 0.6, 0.2],
+      test: ['#2bd3b3', 14, 0.9, 0.35],
+    };
+    const [c, w, o, t] = look[kind];
+    const e = this.edge;
+    e.classList.remove('go');
+    e.style.setProperty('--c', c);
+    e.style.setProperty('--w', `${w}px`);
+    e.style.setProperty('--o', String(o));
+    e.style.setProperty('--t', `${t}s`);
+    void e.offsetWidth;
+    e.classList.add('go');
+    if (kind === 'wall') this.gearPop(true);
   }
 
   /** Big centre call-out. `zh` picks the Chinese face; `hold` keeps it up a little longer. */
@@ -273,7 +441,16 @@ export class Hud {
     this.hintTimer = seconds;
   }
 
-  update(world: World, car: CarState, dt: number, _view: ControlsView, driftScore: number, driftLive: number): void {
+  /** A drift chain ended: its points go into the total (or are lost, on a crash or off the road). Shown either way. */
+  bank(points: number, lost = false): void {
+    if (!(points > 0.5)) return;
+    this.bankTimer = 1.1;
+    this.bankLost = lost;
+    this.bankText = `${lost ? '' : '+'}${Math.round(points)}`;
+    this.driftShown = '';
+  }
+
+  update(world: World, car: CarState, dt: number, view: ControlsView, driftScore: number, driftLive: number): void {
     this.frame++;
     if (this.noteTimer > 0 && (this.noteTimer -= dt) <= 0) this.note.classList.remove('on');
     if (this.hintTimer > 0 && (this.hintTimer -= dt) <= 0) this.hint.classList.remove('on');
@@ -295,13 +472,19 @@ export class Hud {
         L.laps = race.totalLaps;
       }
       if (this.frame % 3 === 0) this.timeNow.textContent = fmt(race.phase === 'racing' || race.phase === 'green' || race.phase === 'finished' ? e.currentLapTime : 0);
-      if (e.bestLap !== L.best) {
-        this.timeBest.innerHTML = `最快 <span class="num">${fmt(e.bestLap)}</span>`;
-        L.best = e.bestLap;
-      }
       if (e.lastLap !== L.lastLap) {
-        this.timeLast.innerHTML = e.lastLap > 0 ? `上圈 <span class="num">${fmt(e.lastLap)}</span>` : '';
+        // A lap is done: how it compares with the best before it, then the best moves on.
+        if (e.lastLap > 0) {
+          const d = this.pb > 0 ? e.lastLap - this.pb : 0;
+          this.timeLast.innerHTML = this.pb > 0 ? `<span>上圈</span><span class="num ${d < 0 ? 'dn' : 'up'}">${d < 0 ? '−' : '+'}${Math.abs(d).toFixed(2)}</span>` : `<span>上圈</span><span class="num">${fmt(e.lastLap)}</span>`;
+          this.timeLast.classList.add('on');
+          if (!(this.pb > 0) || e.lastLap < this.pb) this.pb = e.lastLap;
+        }
         L.lastLap = e.lastLap;
+      }
+      if (this.pb !== L.pb) {
+        this.timeBest.innerHTML = `<span>最好</span><span class="num">${this.pb > 0 ? fmt(this.pb) : '首次'}</span>`;
+        L.pb = this.pb;
       }
     }
     // Slipstream.
@@ -311,37 +494,237 @@ export class Hud {
       this.towBar.style.width = `${Math.min(100, (tow / 0.34) * 100).toFixed(0)}%`;
       (this.tow.lastElementChild as HTMLElement).textContent = `-${Math.round(tow * 100)}%`;
     }
-    // Drift.
-    const showDrift = driftLive > 0;
-    this.drift.classList.toggle('on', showDrift);
-    if (showDrift) {
-      this.driftNum.textContent = `+${Math.round(driftLive)}`;
-      this.driftLbl.textContent = `漂移 · 总分 ${Math.round(driftScore)}`;
+    // Drift: the live chain, or for a moment after it ends, what it was worth. Text only on a change.
+    if (this.bankTimer > 0) this.bankTimer -= dt;
+    const banking = this.bankTimer > 0 && !(driftLive > 0);
+    const showDrift = driftLive > 0 || banking;
+    let shown = '';
+    if (driftLive > 0) shown = `L|+${Math.round(driftLive)}|${Math.round(driftScore)}`;
+    else if (banking) shown = `B|${this.bankText}|${Math.round(driftScore)}|${this.bankLost}`;
+    if (shown !== this.driftShown) {
+      this.driftShown = shown;
+      this.drift.classList.toggle('on', showDrift);
+      this.drift.classList.toggle('bank', banking && !this.bankLost);
+      this.drift.classList.toggle('lost', banking && this.bankLost);
+      if (driftLive > 0) {
+        this.driftNum.textContent = `+${Math.round(driftLive)}`;
+        this.driftLbl.textContent = `漂移 · 总分 ${Math.round(driftScore)}`;
+      } else if (banking) {
+        this.driftNum.textContent = this.bankText;
+        this.driftLbl.textContent = this.bankLost ? '撞了 · 这段作废' : `入账 · 总分 ${Math.round(driftScore)}`;
+      }
     }
+    // Gear changes, read from the car: upshift light, downshift heavy.
+    const gear = car.engine.gear;
+    if (gear !== this.lastGear) {
+      if (this.lastGear > 0 && gear > 0) {
+        const down = gear < this.lastGear;
+        this.gearPop(down);
+        buzz(down ? 'shiftDown' : 'shiftUp');
+      }
+      this.lastGear = gear;
+    }
+    this.full = fullAngle(car);
+    this.steerAsk = Math.sign(view.drag) * askShare(Math.abs(view.drag), this.full);
     this.drawGauge(car);
     if (this.frame % 2 === 0) this.drawMap(world, car);
+    if (this.showChassis && this.frame % 2 === 1) this.drawChassis(car);
+    this.drawThumb(view);
   }
 
-  private drawGauge(car: CarState): void {
-    const g = this.gauge.getContext('2d');
+  /**
+   * The thumb guide: a faint bar above the thumb. Its middle is where the thumb landed; the light stretch is
+   * "steering only", the teal stretches are the sweet zone of the slide, the knob is where the thumb is now.
+   * Stretches come from the feel model's own curve (askShare), so they move when its numbers move.
+   */
+  private drawThumb(view: ControlsView): void {
+    const c = this.thumb;
+    const on = this.showThumb && view.held;
+    c.classList.toggle('on', on);
+    if (!on) return;
+    const px = view.px;
+    const d = clamp((view.x - view.x0) / px, -1, 1);
+    const steerEnd = thumbFor(ARC.steerAngle / this.full, this.full);
+    const sLo = thumbFor(ARC.sweetLo, this.full);
+    const sHi = thumbFor(ARC.sweetHi, this.full);
+    const W = Math.round(px * 2 + 28);
+    const H = 40;
+    const top = Math.max(70, view.y - 78);
+    c.style.transform = `translate(${Math.round(view.x0 - W / 2)}px,${Math.round(top)}px)`;
+    const key = `${W}|${Math.round(d * 100)}|${steerEnd.toFixed(3)}|${sLo.toFixed(3)}|${sHi.toFixed(3)}`;
+    if (key === this.thumbKey) return;
+    this.thumbKey = key;
+    const dpr = this.dpr;
+    if (c.width !== W * dpr) {
+      c.width = W * dpr;
+      c.height = H * dpr;
+      c.style.width = `${W}px`;
+      c.style.height = `${H}px`;
+    }
+    const g = c.getContext('2d');
+    if (!g) return;
+    g.setTransform(dpr, 0, 0, dpr, 0, 0);
+    g.clearRect(0, 0, W, H);
+    const cx = W / 2;
+    const y = 26;
+    const seg = (a: number, b: number, col: string, w: number): void => {
+      g.beginPath();
+      g.moveTo(cx + a * px, y);
+      g.lineTo(cx + b * px, y);
+      g.strokeStyle = col;
+      g.lineWidth = w;
+      g.lineCap = 'round';
+      g.stroke();
+    };
+    seg(-1, 1, 'rgba(20,16,30,.6)', 9);
+    seg(-1, 1, 'rgba(244,236,216,.35)', 4);
+    seg(-steerEnd, steerEnd, 'rgba(244,236,216,.95)', 4);
+    seg(sLo, sHi, '#2bd3b3', 6);
+    seg(-sHi, -sLo, '#2bd3b3', 6);
+    // Where the thumb landed.
+    g.fillStyle = '#f4ecd8';
+    g.fillRect(cx - 1.5, y - 9, 3, 18);
+    g.font = '800 10px "PingFang SC","Microsoft YaHei",sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'alphabetic';
+    g.lineWidth = 3;
+    g.strokeStyle = 'rgba(20,16,30,.85)';
+    const label = (t: string, x: number): void => {
+      g.strokeText(t, x, 11);
+      g.fillText(t, x, 11);
+    };
+    g.fillStyle = '#f4ecd8';
+    label('转向', cx + steerEnd * px * 0.55);
+    label('转向', cx - steerEnd * px * 0.55);
+    g.fillStyle = '#7ff0da';
+    label('甜区', cx + ((sLo + sHi) / 2) * px);
+    label('甜区', cx - ((sLo + sHi) / 2) * px);
+    const a = Math.abs(d);
+    g.beginPath();
+    g.arc(cx + d * px, y, 7, 0, Math.PI * 2);
+    g.fillStyle = a > sHi + 0.01 ? '#ff5a36' : a >= sLo ? '#2bd3b3' : a > steerEnd ? '#ffc65a' : '#f4ecd8';
+    g.fill();
+    g.lineWidth = 2.5;
+    g.strokeStyle = '#14101e';
+    g.stroke();
+  }
+
+  /**
+   * The chassis gauge (seen from above, nose up): a bar beside each wheel for its suspension travel (up from the
+   * middle = compressed), a dot on each wheel coloured by its load (grey hollow = in the air, cream = its share
+   * at rest, red = twice that), and a ball for where the weight is pressing (from the four loads).
+   */
+  private drawChassis(car: CarState): void {
+    const g = this.chassis.getContext('2d');
     if (!g) return;
     const d = this.dpr;
-    const W = this.gaugeW;
-    const H = this.gaugeH;
+    const W = 64;
+    const H = 96;
     g.setTransform(d, 0, 0, d, 0, 0);
     g.clearRect(0, 0, W, H);
-    const eng = car.engine;
     const spec = specOf(car.specId);
+    const ws = car.wheels;
+    let total = 0;
+    let maxT = 0;
+    for (const w of ws) {
+      total += w.contact ? w.load : 0;
+      maxT = Math.max(maxT, Math.abs(w.suspensionTravel));
+    }
+    this.travelSpan = Math.max(0.05, maxT * 1.1, this.travelSpan * 0.995);
+    const share = (spec.mass + spec.fuel) * 9.81;
+    // Body.
+    const bx = 18;
+    const by = 12;
+    const bw = 28;
+    const bh = 72;
+    g.fillStyle = 'rgba(26,20,32,.72)';
+    g.strokeStyle = '#f4ecd8';
+    g.lineWidth = 2;
+    g.beginPath();
+    g.roundRect(bx, by, bw, bh, 7);
+    g.fill();
+    g.stroke();
+    g.fillStyle = 'rgba(244,236,216,.35)';
+    g.fillRect(bx + 6, by + 14, bw - 12, 9);
+    // Wheels FL FR RL RR: left of the car is screen left.
+    const spots: [number, number][] = [
+      [bx, by + 14],
+      [bx + bw, by + 14],
+      [bx, by + bh - 14],
+      [bx + bw, by + bh - 14],
+    ];
+    for (let i = 0; i < 4; i++) {
+      const w = ws[i];
+      if (!w) continue;
+      const [x, y] = spots[i];
+      const left = i % 2 === 0;
+      // Travel bar, outside the wheel.
+      const tx = left ? x - 15 : x + 11;
+      const half = 13;
+      g.fillStyle = 'rgba(26,20,32,.7)';
+      g.fillRect(tx, y - half, 4, half * 2);
+      const v = clamp(w.suspensionTravel / this.travelSpan, -1, 1);
+      g.fillStyle = v > 0 ? '#ffc65a' : '#7ff0da';
+      if (v > 0) g.fillRect(tx, y - v * half, 4, v * half);
+      else g.fillRect(tx, y, 4, -v * half);
+      g.fillStyle = '#f4ecd8';
+      g.fillRect(tx - 1, y - 0.5, 6, 1);
+      // Tyre dot by load.
+      const r = 6;
+      g.beginPath();
+      g.arc(x, y, r, 0, Math.PI * 2);
+      if (!w.contact || w.load <= 1) {
+        g.fillStyle = 'rgba(26,20,32,.9)';
+        g.fill();
+        g.lineWidth = 1.5;
+        g.strokeStyle = '#8a8296';
+        g.stroke();
+      } else {
+        const k = clamp(w.load / (share / 4) - 1, -1, 1);
+        g.fillStyle = k >= 0 ? `rgb(${244 + (255 - 244) * k | 0},${236 - (236 - 74) * k | 0},${216 - (216 - 44) * k | 0})` : `rgb(${244 + (90 - 244) * -k | 0},${236 + (120 - 236) * -k | 0},${216 + (150 - 216) * -k | 0})`;
+        g.fill();
+        g.lineWidth = 1.5;
+        g.strokeStyle = '#14101e';
+        g.stroke();
+      }
+    }
+    // Weight ball: lateral from left − right loads, fore-aft from the front share against its value at rest.
+    let tx = 0;
+    let ty = 0;
+    if (total > share * 0.2 && ws.length >= 4) {
+      const l = (ws[0].contact ? ws[0].load : 0) + (ws[2].contact ? ws[2].load : 0);
+      const f = (ws[0].contact ? ws[0].load : 0) + (ws[1].contact ? ws[1].load : 0);
+      tx = clamp(-((2 * l) / total - 1) / 0.5, -1, 1);
+      ty = clamp(-(f / total - spec.frontWeight) / 0.2, -1, 1);
+    }
+    this.ball.x += (tx - this.ball.x) * 0.3;
+    this.ball.y += (ty - this.ball.y) * 0.3;
+    const cx = bx + bw / 2 + this.ball.x * (bw / 2 - 4);
+    const cy = by + bh / 2 + this.ball.y * (bh / 2 - 8);
+    g.beginPath();
+    g.arc(cx, cy, 5, 0, Math.PI * 2);
+    g.fillStyle = '#ff5a36';
+    g.fill();
+    g.lineWidth = 2;
+    g.strokeStyle = '#14101e';
+    g.stroke();
+  }
+
+  /** The face of the rev counter for this car at this size: drawn once, then copied each frame. */
+  private dialFor(car: CarState, maxK: number, ang: (rpm: number) => number, cx: number, cy: number, r: number): HTMLCanvasElement {
+    const spec = specOf(car.specId);
+    const key = `${car.specId}|${this.gaugeW}|${this.dpr}|${maxK}|${car.engine.maxRpm}`;
+    if (this.dial && this.dialKey === key) return this.dial;
+    const c = this.dial ?? document.createElement('canvas');
+    c.width = this.gauge.width;
+    c.height = this.gauge.height;
+    const g = c.getContext('2d') as CanvasRenderingContext2D;
+    const d = this.dpr;
+    g.setTransform(d, 0, 0, d, 0, 0);
+    g.clearRect(0, 0, this.gaugeW, this.gaugeH);
+    const eng = car.engine;
     const ink = '#1a1420';
     const paper = '#f4ecd8';
-    const cx = W * 0.5;
-    const cy = H * 0.98;
-    const r = H * 0.9;
-    const a0 = Math.PI * 1.08;
-    const a1 = Math.PI * 1.92;
-    const maxK = Math.ceil((eng.maxRpm + 400) / 1000);
-    const ang = (rpm: number): number => a0 + (a1 - a0) * Math.min(1, rpm / (maxK * 1000));
-    // Dial.
     g.beginPath();
     g.arc(cx, cy, r, Math.PI, Math.PI * 2);
     g.closePath();
@@ -352,7 +735,7 @@ export class Hud {
     g.stroke();
     // Red zone.
     g.beginPath();
-    g.arc(cx, cy, r * 0.9, ang(eng.maxRpm - 500), a1);
+    g.arc(cx, cy, r * 0.9, ang(eng.maxRpm - 500), Math.PI * 1.92);
     g.lineWidth = r * 0.11;
     g.strokeStyle = '#ff5a36';
     g.stroke();
@@ -364,14 +747,14 @@ export class Hud {
     g.font = `italic 900 ${Math.round(r * 0.13)}px "DIN Condensed","Bahnschrift","Arial Narrow",Impact,sans-serif`;
     for (let k = 0; k <= maxK; k++) {
       const a = ang(k * 1000);
-      const c = Math.cos(a);
-      const s = Math.sin(a);
+      const co = Math.cos(a);
+      const si = Math.sin(a);
       g.lineWidth = 2.5;
       g.beginPath();
-      g.moveTo(cx + c * r * 0.84, cy + s * r * 0.84);
-      g.lineTo(cx + c * r * 0.96, cy + s * r * 0.96);
+      g.moveTo(cx + co * r * 0.84, cy + si * r * 0.84);
+      g.lineTo(cx + co * r * 0.96, cy + si * r * 0.96);
       g.stroke();
-      g.fillText(String(k), cx + c * r * 0.72, cy + s * r * 0.72);
+      g.fillText(String(k), cx + co * r * 0.72, cy + si * r * 0.72);
       if (k < maxK) {
         const am = ang(k * 1000 + 500);
         g.lineWidth = 1.4;
@@ -381,20 +764,75 @@ export class Hud {
         g.stroke();
       }
     }
-    // Boost gauge for turbo engines: a short bar under the numbers on the left.
     if (spec.engine.turbo) {
       const bx = cx - r * 0.5;
       const by = cy - r * 0.2;
-      const bw = r * 0.34;
       g.lineWidth = 2;
-      g.strokeRect(bx, by, bw, r * 0.07);
-      g.fillStyle = '#2aa7a0';
-      g.fillRect(bx + 1, by + 1, (bw - 2) * Math.min(1, Math.max(0, eng.boost)), r * 0.07 - 2);
+      g.strokeRect(bx, by, r * 0.34, r * 0.07);
       g.fillStyle = ink;
       g.font = `900 ${Math.round(r * 0.085)}px "PingFang SC","Microsoft YaHei",sans-serif`;
       g.textAlign = 'left';
       g.fillText('增压', bx, by - r * 0.06);
     }
+    this.dial = c;
+    this.dialKey = key;
+    return c;
+  }
+
+  private drawGauge(car: CarState): void {
+    const eng = car.engine;
+    const braking = eng.brake > 0.05 || eng.autoBrake;
+    const pending = eng.targetGear < eng.gear && eng.targetGear > 0;
+    const kmhN = Math.round(car.speedAbs * 3.6 * LOOK.timeScale);
+    // Nothing visible changed (needle within ~0.2°, same gear, speed, lamps): keep last frame's picture.
+    const key = `${Math.round(eng.rpm / 12)}|${eng.gear}|${eng.targetGear}|${kmhN}|${braking}|${eng.handbrake}|${eng.limiter}|${Math.round((eng.boost ?? 0) * 40)}`;
+    if (key === this.gaugeKey) return;
+    this.gaugeKey = key;
+    const g = this.gauge.getContext('2d');
+    if (!g) return;
+    const d = this.dpr;
+    const W = this.gaugeW;
+    const H = this.gaugeH;
+    const spec = specOf(car.specId);
+    const ink = '#1a1420';
+    const paper = '#f4ecd8';
+    const cx = W * 0.5;
+    const cy = H * 0.98;
+    const r = H * 0.9;
+    const a0 = Math.PI * 1.08;
+    const a1 = Math.PI * 1.92;
+    const maxK = Math.ceil((eng.maxRpm + 400) / 1000);
+    const ang = (rpm: number): number => a0 + (a1 - a0) * Math.min(1, rpm / (maxK * 1000));
+    g.setTransform(1, 0, 0, 1, 0, 0);
+    g.clearRect(0, 0, this.gauge.width, this.gauge.height);
+    g.drawImage(this.dialFor(car, maxK, ang, cx, cy, r), 0, 0);
+    g.setTransform(d, 0, 0, d, 0, 0);
+    if (spec.engine.turbo) {
+      const bx = cx - r * 0.5;
+      const by = cy - r * 0.2;
+      g.fillStyle = '#2aa7a0';
+      g.fillRect(bx + 1, by + 1, (r * 0.34 - 2) * Math.min(1, Math.max(0, eng.boost)), r * 0.07 - 2);
+    }
+    // Lamps (B3): small pills in the middle of the face, clear of the numbers, drawn under the needle.
+    const lamp = (x: number, on: boolean, colour: string, label: string): void => {
+      const w = r * 0.25;
+      const h = r * 0.115;
+      const y = cy - r * 0.535;
+      g.beginPath();
+      g.roundRect(x - w / 2, y - h / 2, w, h, h / 2);
+      g.fillStyle = on ? colour : 'rgba(26,20,32,.12)';
+      g.fill();
+      g.lineWidth = 1.5;
+      g.strokeStyle = on ? ink : 'rgba(26,20,32,.35)';
+      g.stroke();
+      g.fillStyle = on ? ink : 'rgba(26,20,32,.45)';
+      g.font = `900 ${Math.max(8, Math.round(r * 0.075))}px "PingFang SC","Microsoft YaHei",sans-serif`;
+      g.textAlign = 'center';
+      g.textBaseline = 'middle';
+      g.fillText(label, x, y + 0.5);
+    };
+    lamp(cx - r * 0.15, braking, '#ff3b30', '刹车');
+    lamp(cx + r * 0.15, eng.handbrake, '#ffb020', '手刹');
     // Needle.
     const an = ang(eng.rpm);
     g.strokeStyle = '#d8442a';
@@ -412,8 +850,7 @@ export class Hud {
     const gap = r * 0.035;
     const gx = cx - (gw + gap + sw) / 2;
     const by = cy - bh - 2;
-    const pending = eng.targetGear < eng.gear && eng.targetGear > 0;
-    const braking = eng.brake > 0.05 || eng.autoBrake;
+    g.textBaseline = 'middle';
     g.fillStyle = eng.limiter ? '#ff5a36' : pending ? '#ffc65a' : paper;
     g.fillRect(gx, by, gw, bh);
     g.lineWidth = 3;
@@ -433,28 +870,12 @@ export class Hud {
     g.fillStyle = paper;
     g.font = `italic 900 ${Math.round(bh * 0.78)}px "DIN Condensed","Bahnschrift","Arial Narrow",Impact,sans-serif`;
     g.textAlign = 'right';
-    const kmh = String(Math.round(car.speedAbs * 3.6 * LOOK.timeScale));
+    const kmh = String(kmhN);
     if (kmh.length > 2) g.font = `italic 900 ${Math.round(bh * 0.66)}px "DIN Condensed","Bahnschrift","Arial Narrow",Impact,sans-serif`;
     g.fillText(kmh, sx + sw * 0.7, by + bh * 0.54);
     g.font = `900 ${Math.round(bh * 0.19)}px sans-serif`;
     g.textAlign = 'left';
     g.fillText('km/h', sx + sw * 0.69, by + bh * 0.74);
-    // Lamps: brake (red) and handbrake (amber).
-    const lamp = (x: number, on: boolean, colour: string, label: string): void => {
-      g.beginPath();
-      g.arc(x, cy - r * 0.6, r * 0.055, 0, Math.PI * 2);
-      g.fillStyle = on ? colour : '#cfc6b2';
-      g.fill();
-      g.lineWidth = 2;
-      g.strokeStyle = ink;
-      g.stroke();
-      g.fillStyle = ink;
-      g.font = `900 ${Math.round(r * 0.075)}px "PingFang SC","Microsoft YaHei",sans-serif`;
-      g.textAlign = 'center';
-      g.fillText(label, x, cy - r * 0.47);
-    };
-    lamp(cx + r * 0.3, braking, '#ff3b30', '刹车');
-    lamp(cx + r * 0.52, eng.handbrake, '#ffb020', '手刹');
   }
 
   private drawMap(world: World, player: CarState): void {

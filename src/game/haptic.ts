@@ -1,6 +1,11 @@
 /**
- * A buzz in the hand. Android has navigator.vibrate. iPhones do not: there the only thing a web page can do is
- * toggle a native switch control, which the system answers with a light tap (Safari 17.4+). Best effort on both.
+ * A buzz in the hand, and a flash for when there is no buzz.
+ *
+ * Android has navigator.vibrate. iPhones do not: there the only thing a web page can do is toggle a native switch
+ * control, which the system answers with a light tap (Safari 17.4+ / iOS 18). Whether that tap also fires inside the
+ * Claude app's web view, and whether it fires outside a tap of the finger (a gear change comes from the game loop,
+ * not from a touch), is NOT verified: 待真机确认. That is why every event also has a visual stand-in (`HAPTIC.onFlash`:
+ * a short flash at the screen edge and a jolt of the gauge), which the settings can switch on or off separately.
  */
 let label: HTMLLabelElement | null = null;
 
@@ -17,9 +22,13 @@ const iosTick = (): void => {
   label.click();
 };
 
+/** True where the page has a real vibration interface (Android Chrome and friends). */
+export const canVibrate = (): boolean => typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+
+/** Raw buzz: a pattern in ms (on, off, on…). On an iPhone each "on" becomes one tap, 70 ms apart. */
 export const haptic = (pattern: number | number[] = 12): void => {
   try {
-    if (typeof navigator.vibrate === 'function') {
+    if (canVibrate()) {
       navigator.vibrate(pattern);
       return;
     }
@@ -28,4 +37,30 @@ export const haptic = (pattern: number | number[] = 12): void => {
   } catch {
     /* no haptics here */
   }
+};
+
+/** The events the hand should feel. */
+export type Buzz = 'shiftUp' | 'shiftDown' | 'wall' | 'perfect' | 'boost' | 'test';
+
+/** Upshift light, downshift heavy (two knocks), wall long and scaled by the hit, perfect slide a rising triple. */
+const PATTERN: Record<Buzz, (k: number) => number | number[]> = {
+  shiftUp: () => 14,
+  shiftDown: () => [28, 34, 28],
+  wall: (k) => Math.round(25 + 45 * Math.min(1, k)),
+  perfect: () => [16, 28, 24, 28, 44],
+  boost: () => 18,
+  test: () => [20, 60, 20],
+};
+
+export const HAPTIC = {
+  vibrate: true,
+  flash: true,
+  /** Set by the HUD: draws the visual stand-in. `k` 0..1 is the strength. */
+  onFlash: null as ((kind: Buzz, k: number) => void) | null,
+};
+
+/** One game event: buzz and/or flash, as the settings say. */
+export const buzz = (kind: Buzz, k = 1): void => {
+  if (HAPTIC.vibrate) haptic(PATTERN[kind](k));
+  if (HAPTIC.flash) HAPTIC.onFlash?.(kind, k);
 };
