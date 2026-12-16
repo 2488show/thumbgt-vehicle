@@ -9,8 +9,8 @@ export type Medal = 'gold' | 'silver' | 'bronze' | null;
 
 /** 机器人原地起步一次的成绩（秒）。 */
 export const BOT_STAGE_TIME: Record<string, Record<string, number>> = {
-  'rally-test': { jifeng: 50.17, shanque: 53.57, xuexian: 50.07, zhiyuan: 54.43, fengniao: 48.48, chisun: 47.01 },
-  'alpine-snow': { jifeng: 58.52, shanque: 60.32, xuexian: 54.72, zhiyuan: 62.53, fengniao: 56.51, chisun: 54.63 },
+  'rally-test': { jifeng: 56.42, shanque: 58.67, xuexian: 55.40, zhiyuan: 60.05, fengniao: 54.87, chisun: 53.16 },
+  'alpine-snow': { jifeng: 53.95, shanque: 55.42, xuexian: 50.79, zhiyuan: 57.32, fengniao: 52.32, chisun: 50.62 },
   'brands-touge': { jifeng: 57.30, shanque: 60.83, xuexian: 57.32, zhiyuan: 61.96, fengniao: 56.17, chisun: 55.28 },
   'noris': { jifeng: 36.66, shanque: 41.07, xuexian: 36.95, zhiyuan: 41.66, fengniao: 35.86, chisun: 34.95 },
   'spiel': { jifeng: 61.87, shanque: 66.49, xuexian: 62.23, zhiyuan: 67.82, fengniao: 60.77, chisun: 59.10 },
