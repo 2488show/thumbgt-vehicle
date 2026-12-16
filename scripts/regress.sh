@@ -29,7 +29,7 @@ mkdir -p .tmp
   echo "## 驱动形式：同一台疾风改成后驱/四驱/前驱，0-100 和起步 15 秒的距离"
   (cd .tmp/rt && timeout 120 node roadtests.js drive 2>&1 | grep -vE "^===|^   " | head -10)
   echo "## 脚本拇指跑圈：最快圈、最高/平均/最低时速、出界次数/秒、车碰车、碰护栏次数/秒、自旋、最大侧倾、硬弯离地占比"
-  for t in rally-test brands-touge noris buda; do
+  for t in rally-test snow-test brands-touge noris buda; do
     for c in jifeng shanque xuexian zhiyuan; do
       printf '%-13s %-8s ' "$t" "$c"
       (cd .tmp/race && timeout 200 node race.js "$t" 2 pilot ai=0 car="$c" session=practice max=600 eager=1.5 lag=9 | tail -1 | sed -E 's/^P1 ... [^ ]+ +[^ ]* *\* //; s/ latErr.*//; s/laps 2 //')

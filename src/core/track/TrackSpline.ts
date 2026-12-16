@@ -9,14 +9,14 @@
 import * as THREE from 'three';
 import { GRID_SIZE, TRACK } from '../constants';
 import { angleDelta, clamp, lerp, loopDelta, smoothstep, wrap } from '../math';
-import type { DrsZoneDef, LooseZone, ReliefFeature, SurfaceType, TrackControlPoint, TrackDefinition, TrackTheme } from '../types';
+import type { DrsZoneDef, LooseSurface, LooseZone, ReliefFeature, SurfaceType, TrackControlPoint, TrackDefinition, TrackTheme } from '../types';
 
 /**
  * [戊] Surface type returned on loose (gravel) road. Physics has no 'dirt' type yet (its friction table lives in
  * src/physics/Tyres.ts), so loose road reads as asphalt to the tyres until that table gains an entry; then change
  * this one constant. Scenery, effects and sound can ask looseAt() today.
  */
-export const LOOSE_ROAD_SURFACE: SurfaceType = 'dirt';
+export const LOOSE_ROAD_SURFACE: LooseSurface = 'dirt';
 
 /** A relief feature resolved to arc length. */
 interface Relief {
@@ -30,6 +30,7 @@ interface Loose {
   s0: number;
   len: number;
   side: number;
+  surface: LooseSurface;
 }
 const ease = (x: number): number => (x <= 0 ? 0 : x >= 1 ? 1 : x * x * (3 - 2 * x));
 
@@ -130,6 +131,9 @@ const SURFACE_RUNOFF_BY_THEME: Record<TrackTheme, SurfaceType> = {
   forest: 'grass',
   coastal: 'runoff',
   touge: 'grass',
+  'autumn-dirt': 'grass',
+  // Snow banks: deep, soft, slow. Treated like grass (off the racing surface) so leaving the road still costs.
+  'alpine-snow': 'grass',
 };
 
 const _v = new THREE.Vector3();
@@ -206,7 +210,7 @@ export class TrackSpline {
       if (f.kind === 'crossfall' || f.kind === 'sidebump') this.lateralRelief.push(r);
       else along.push(r);
     }
-    for (const z of def.looseZones ?? []) this.loose.push({ s0: resolveS(z.cp, z.at), len: z.len, side: z.side });
+    for (const z of def.looseZones ?? []) this.loose.push({ s0: resolveS(z.cp, z.at), len: z.len, side: z.side, surface: z.surface ?? LOOSE_ROAD_SURFACE });
     this.hasLateralRelief = this.lateralRelief.length > 0;
     this.washboards = along.filter((r) => r.kind === 'washboard').map((r) => ({ s0: r.s0, len: r.len, wavelength: r.side || 2 }));
     if (along.length) {
@@ -487,13 +491,19 @@ export class TrackSpline {
 
   /** [戊] 1 on loose road (gravel), 0 on tarmac. Only the road itself; verges keep their own surface. */
   looseAt(s: number, lateral: number): number {
-    if (!this.loose.length) return 0;
+    return this.looseSurfaceAt(s, lateral) ? 1 : 0;
+  }
+
+  /** Which loose road covers this spot, or null on tarmac. Overlapping zones: the one listed last wins. */
+  looseSurfaceAt(s: number, lateral: number): LooseSurface | null {
+    if (!this.loose.length) return null;
     s = this.wrapS(s);
+    let hit: LooseSurface | null = null;
     for (const z of this.loose) {
       if (wrap(s - z.s0, this.length) >= z.len) continue;
-      if (z.side === 0 || lateral * z.side > 0) return 1;
+      if (z.side === 0 || lateral * z.side > 0) hit = z.surface;
     }
-    return 0;
+    return hit;
   }
 
   /**
@@ -694,7 +704,7 @@ export class TrackSpline {
       if (kerb && a <= hw + TRACK.kerbWidth) return 'kerb';
       return 'wall';
     }
-    if (a <= hw) return this.loose.length && this.looseAt(s, lateral) ? LOOSE_ROAD_SURFACE : 'asphalt';
+    if (a <= hw) return (this.loose.length && this.looseSurfaceAt(s, lateral)) || 'asphalt';
     const kerb = lateral > 0 ? sm.kerbL : sm.kerbR;
     if (kerb && a <= hw + TRACK.kerbWidth) return 'kerb';
     const barrier = lateral > 0 ? sm.barrierL : sm.barrierR;

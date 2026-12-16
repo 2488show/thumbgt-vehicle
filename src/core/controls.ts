@@ -7,8 +7,6 @@ import type { Assists } from './types';
 export type ControlMode = 'thumb' | 'pedals';
 
 // Every optional aid is spelled out, so that switching from one preset to another leaves nothing of the old one behind.
-// (Fields of Assists that no longer do anything — selfAlign, driftAngle, spinGuard, yawAssist, slideComp, driftGrip,
-// flickHandbrake, shiftBrake — belonged to the steering-wheel and old drift-pilot schemes and are left at their off value.)
 const BASE: Assists = {
   tractionControl: 'off',
   abs: true,

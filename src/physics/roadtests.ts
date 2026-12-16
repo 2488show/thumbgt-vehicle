@@ -194,8 +194,7 @@ if (want('accel')) {
       for (let k = 0; k < 120 * 60; k++) {
         inp.throttle = 1;
         inp.brake = 0;
-        inp.steer = clamp(aimAt(car, s.track, 0) / 0.44, -1, 1) * (assists.selfAlign ? 0.5 : 1);
-        if (assists.shiftBrake && k - lastShiftK > 50 && car.engine.gear === car.engine.targetGear && car.engine.gear < t.gears && car.engine.rpm > t.upRpm[car.engine.gear] - 60) inp.gearUp = true;
+        inp.steer = clamp(aimAt(car, s.track, 0) / 0.44, -1, 1);
         stepAll(s);
         const tt = (k + 1) / 120;
         const v = car.speed;

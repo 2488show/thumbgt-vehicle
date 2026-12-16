@@ -71,7 +71,7 @@ export class PhysCar {
   launchCap = false;
   brakeHold = 0;
   reverseLatch = false;
-  /** Gear requested by a sequential-shift driver (see Assists.shiftBrake). */
+  /** Gear the gearbox is heading for (sequential shifts are queued). */
   targetGear = 1;
   /** Smoothed automatic pedals (0..1). */
   autoBrakeLevel = 0;

@@ -54,7 +54,9 @@ export interface DriverDef {
 }
 
 export type SurfaceType = 'asphalt' | 'kerb' | 'grass' | 'gravel' | 'runoff' | 'pit' | 'wall' | 'dirt' | 'mud' | 'snow' | 'ice';
-export type TrackTheme = 'permanent' | 'street' | 'desert' | 'forest' | 'coastal' | 'touge';
+export type TrackTheme = 'permanent' | 'street' | 'desert' | 'forest' | 'coastal' | 'touge' | 'autumn-dirt' | 'alpine-snow';
+/** Loose road kinds a rally stage can lay over its centreline. */
+export type LooseSurface = 'dirt' | 'mud' | 'snow' | 'ice';
 export type WeatherPreset = 'dry' | 'light-rain' | 'heavy-rain' | 'dynamic';
 
 export interface TrackControlPoint {
@@ -160,6 +162,8 @@ export interface LooseZone {
   at: number;
   len: number;
   side: 0 | 1 | -1;
+  /** What the loose road is (default 'dirt'). Where zones overlap the one listed last wins (an ice patch inside snow). */
+  surface?: LooseSurface;
 }
 
 /* ────────────────────────────────────────────────────────────────────────────────────────────
@@ -190,30 +194,10 @@ export interface Assists {
   drsAssist: boolean;
   /** The throttle is held wide open by the car; the driver never touches a pedal. */
   autoThrottle?: boolean;
-  /** Sequential shifts are queued: a downshift that would over-rev brakes the car until the gear fits ("downshift = braking point"). */
-  shiftBrake?: boolean;
   /** No neutral and no reverse: the car only ever drives forward (reset instead of backing up). */
   forwardOnly?: boolean;
-  /** A hard, fast steering flick pulls the handbrake for a moment (one-thumb drift initiation). */
-  flickHandbrake?: boolean;
-  /** 0..1 caster self-alignment: with hands light on the wheel the front wheels follow the direction of travel. */
-  selfAlign?: number;
-  /**
-   * Rear slide angle (rad) at which the automatic right foot starts to ease off, the way a driver feathers the
-   * throttle to hold a drift instead of spinning. 0 or undefined = the throttle stays pinned whatever the car does.
-   */
-  driftAngle?: number;
   /** With the braking assist: corner entry speed as a multiple of the grip-limited speed (1 = tidy, above 1 = arrives hot and slides). */
   entryHeat?: number;
-  /**
-   * Slide angle (rad) beyond which steering further INTO the slide is progressively ignored, so a held thumb cannot
-   * wind the car into a spin. 0 or undefined = no guard: hold the lock and the car will go round.
-   */
-  spinGuard?: number;
-  /** Steering input speed (full locks per second) above which a flick counts as a handbrake pull (default 3.5). */
-  flickRate?: number;
-  /** With selfAlign: how far full steering input reaches, as a multiple of the tyre's peak slip angle (default 1.7). */
-  steerReach?: number;
   /**
    * The driver's hands and feet are automatic. The steering input is no longer a wheel position: it is the attitude
    * the player wants, as a rear slide angle from 0 (straight) to ±driftMax. A controller steers, counter-steers,
@@ -222,14 +206,8 @@ export interface Assists {
   driftPilot?: boolean;
   /** Rear slide angle (rad) asked for by a full input. */
   driftMax?: number;
-  /** 0..1: how much invisible help the pilot gets in rotating the car (0 = tyres only). */
-  yawAssist?: number;
-  /** 0..1: share of the speed a slide scrubs off that is given back (0 = real, 0.5 = half the loss). */
-  slideComp?: number;
   /** 0..1: a slide stores a push that is released when the car straightens, so the speed comes back quickly. */
   exitBoost?: number;
-  /** 0..1: in a slide, extra sideways grip that swings the direction of travel round towards where the nose points. */
-  driftGrip?: number;
   /** 0..1: near the edge of the road and still heading out, a pull back towards the middle. */
   edgeHelp?: number;
   /**

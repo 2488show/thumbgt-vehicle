@@ -188,28 +188,36 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
   const racing = st.status === 'racing' || st.status === 'finished';
 
   /* ── steering ── */
-  const steerIn = clamp(input.steer, -1, 1);
+  let steerIn = clamp(input.steer, -1, 1);
   const vel = st.velocity;
   const angVel = st.angularVelocity;
   const yawRate = angVel.x * car.up.x + angVel.y * car.up.y + angVel.z * car.up.z;
   const vLatCom = vel.x * car.left.x + vel.y * car.left.y + vel.z * car.left.z;
   const vLong = vel.x * car.fwd.x + vel.y * car.fwd.y + vel.z * car.fwd.z;
   /* ── backing out: no reverse gear for the player, so a car pinned nose-first against a barrier backs out by itself ── */
-  // (Backs out for up to 2.5 s, until the nose points within 20° of the road.)
+  // (Backs out for up to 4 s, until the nose points within 20° of the road.)
   if (car.backTimer > 0) {
     car.backTimer -= dt;
     const road = Math.atan2(car.fwd.x * car.frameTz - car.fwd.z * car.frameTx, car.fwd.x * car.frameTx + car.fwd.z * car.frameTz);
-    if (Math.abs(road) < 0.35 && car.backTimer < 2.1) car.backTimer = 0;
+    if (Math.abs(road) < 0.35 && car.backTimer < 3.6) car.backTimer = 0;
   } else if (racing && !car.frozen && assists.forwardOnly && wallTouch && speedAbs < 1.5 && car.backTries < 2) {
     car.pinT += dt;
     if (car.pinT > 0.5) {
-      car.backTimer = 2.5;
+      car.backTimer = 4;
       car.backTries++;
       car.pinT = 0;
     }
   } else car.pinT = Math.max(0, car.pinT - dt);
   if (speedAbs > 8) car.backTries = 0;
   const backing = car.backTimer > 0;
+  // Hands off and pointing the wrong way at low speed (swung round off a barrier, backed out still crooked): the
+  // car turns itself back onto the road. Only below 12 m/s, only past 45° off the road, and only while the thumb is
+  // nearly centred, so it never fights a player who is steering.
+  if (assists.forwardOnly && racing && !car.frozen && !backing && speedAbs > 1 && speedAbs < 12 && Math.abs(steerIn) < 0.2) {
+    const travel = Math.atan2(vel.x * car.frameTz - vel.z * car.frameTx, vel.x * car.frameTx + vel.z * car.frameTz);
+    const off = smoothstep(0.6, 1.1, Math.abs(travel)) * (1 - smoothstep(9, 12, speedAbs)) * (1 - Math.abs(steerIn) / 0.2);
+    if (off > 0) steerIn = clamp(steerIn + off * clamp(-travel * 1.5, -1, 1), -1, 1);
+  }
   // 手感模型（拇指模式）：输入是想要的甩尾角，不是方向盘角度。
   const arcade = !!assists.arcade && !car.frozen && racing && !backing;
   car.arcBlend = arcade ? feelBlend(speedAbs) : 0;

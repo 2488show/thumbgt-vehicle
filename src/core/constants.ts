@@ -20,7 +20,7 @@ export const GRAVITY = 9.81;
 
 /**
  * 路面摩擦系数（相对干柏油）。轮胎纵向抓地和手感模型的转弯能力都乘它。归工作包甲（手感核心）。
- * 参考：柏油 1.0、压实砂石 0.68、泥 0.52、雪冰 0.35。键是 SurfaceType；表里没有的路面类型按 0.7 算。
+ * 参考：柏油 1.0、压实砂石 0.68、泥 0.52、压实雪道（拉力钉胎）0.5、冰 0.3。键是 SurfaceType；表里没有的路面类型按 0.7 算。
  * 'gravel' 现在既是路边的砂石缓冲区也可当砂石路面用；'dirt'、'mud'、'snow'、'ice' 留给起伏试验路。
  */
 export const SURFACE_FRICTION: Record<string, number> = {
@@ -33,8 +33,8 @@ export const SURFACE_FRICTION: Record<string, number> = {
   mud: 0.52,
   grass: 0.5,
   wall: 0.5,
-  snow: 0.35,
-  ice: 0.35,
+  snow: 0.5,
+  ice: 0.3,
 };
 
 export const surfaceFriction = (surface: string): number => SURFACE_FRICTION[surface] ?? 0.7;
@@ -87,7 +87,7 @@ export const TRACK = {
   defaultWidth: 13, // full asphalt width
   kerbWidth: 1.6,
   /** Default distance from track edge (outer edge of kerb) to barrier by theme. */
-  runoffWidth: { street: 2.5, permanent: 14, desert: 18, forest: 10, coastal: 8, touge: 2.6 } as Record<string, number>,
+  runoffWidth: { street: 2.5, permanent: 14, desert: 18, forest: 10, coastal: 8, touge: 2.6, 'autumn-dirt': 2.6, 'alpine-snow': 2.6 } as Record<string, number>,
   /** Lateral distance of the pit lane centreline from the track centreline. */
   pitLaneOffset: 16,
   pitLaneWidth: 9,

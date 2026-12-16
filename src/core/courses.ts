@@ -119,7 +119,7 @@ const rallyTest = (): TrackDefinition => {
     poleSide: 1,
     defaultLaps: 2,
     referenceLapTime: Math.round(built.length / 22),
-    environment: { theme: 'touge', timeOfDay: 18.6, weather: 'dry', vibe: 'rally test loop at dusk, crests, a jump, gravel' },
+    environment: { theme: 'autumn-dirt', timeOfDay: 18.6, weather: 'dry', vibe: 'rally test loop at dusk, crests, a jump, gravel' },
     description: `给悬挂的试验路：上坡、盲坡顶、小跳台、搓板路、半边砂石、砂石发卡和连续弯。一圈约 ${(built.length / 1000).toFixed(1)} 公里，路宽 ${RALLY_W} 米。`,
     noPit: true,
     flat: false,
@@ -130,5 +130,72 @@ const rallyTest = (): TrackDefinition => {
   };
 };
 
+/**
+ * 雪地试验路: an alpine loop on compacted snow end to end, with two ice patches where it hurts (the braking zone into
+ * the hairpin, and the middle of the fast back straight). Wider radii than the gravel loop: on snow the car carries
+ * less speed through a corner, so the corners open up to keep the rhythm.
+ */
+const SNOW_W = 9.5;
+const SNOW_SEGS: CourseSeg[] = [
+  /* 0 */ { len: 150, rise: 0, left: 'trees', right: 'trees' },
+  /* 1 */ { r: 70, deg: 86, rise: 3, kerb: false, name: '林间左', left: 'trees', right: 'trees' },
+  /* 2 */ { len: 140, free: true, rise: 5, left: 'cliff', right: 'rail' },
+  /* 3 */ { r: 45, deg: -59, rise: 0, kerb: false, name: '木屋右', left: 'rail', right: 'trees' },
+  /* 4 */ { len: 96, rise: -2, left: 'trees', right: 'trees' },
+  /* 5 */ { r: 30, deg: 193, rise: -1, kerb: false, name: '雪地发卡', left: 'trees', right: 'rail' },
+  /* 6 */ { len: 150, free: true, rise: -2, left: 'trees', right: 'trees' },
+  /* 7 */ { r: 57, deg: -43, rise: 0, kerb: false, name: '松林一', left: 'trees', right: 'trees' },
+  /* 8 */ { r: 59, deg: 73, rise: 0, kerb: false, name: '松林二', left: 'trees', right: 'trees' },
+  /* 9 */ { len: 160, rise: -1, left: 'open', right: 'trees' },
+  /* 10 */ { r: 85, deg: 110, rise: -2, kerb: false, name: '回场大弯', left: 'trees', right: 'rail' },
+];
+const SNOW_RELIEF: (Omit<ReliefFeature, 'cp'> & { seg: number })[] = [
+  { seg: 2, kind: 'hump', at: 120, len: 60, amp: 0.25 },
+  { seg: 6, kind: 'washboard', at: 60, len: 80, amp: 0.03, side: 2.5 },
+  { seg: 5, kind: 'crossfall', at: 0, len: 100, amp: 0.02 },
+];
+
+const snowTest = (): TrackDefinition => {
+  const built = buildCourse(SNOW_SEGS, SNOW_W);
+  const controlPoints: TrackControlPoint[] = built.points.map((p) => ({
+    ...p,
+    kerbL: false,
+    kerbR: false,
+    barrierL: (p.width ?? SNOW_W) / 2 + 1.3,
+    barrierR: (p.width ?? SNOW_W) / 2 + 1.3,
+  }));
+  const n = controlPoints.length;
+  const cpOf = (seg: number): number => built.segStart[seg];
+  return {
+    id: 'snow-test',
+    name: '雪地试验路',
+    grandPrixName: '雪地试验路',
+    country: 'XX',
+    location: '阿尔卑斯林间',
+    controlPoints,
+    defaultWidth: SNOW_W,
+    sectorEndCps: [built.segStart[4], built.segStart[9]],
+    pitLane: { entryCp: n - 2, exitCp: 1, side: 1 },
+    drsZones: [],
+    corners: built.corners,
+    poleSide: 1,
+    defaultLaps: 2,
+    referenceLapTime: Math.round(built.length / 18),
+    environment: { theme: 'alpine-snow', timeOfDay: 16.8, weather: 'dry', vibe: 'alpine forest stage on packed snow, snowy pines, warm cabin lights' },
+    description: `压实雪道一整圈，发卡前和回场前的直道中段各有一块冰。弯更开，车速更低，靠甩尾带过去。一圈约 ${(built.length / 1000).toFixed(1)} 公里，路宽 ${SNOW_W} 米。`,
+    noPit: true,
+    flat: false,
+    credit: '自建线形',
+    sampleSpacing: 0.5,
+    relief: SNOW_RELIEF.map(({ seg, ...f }) => ({ ...f, cp: cpOf(seg) })),
+    looseZones: [
+      { cp: 0, at: 0, len: built.length + 1, side: 0, surface: 'snow' },
+      // Ice: the last 45 m of braking into the hairpin, and 35 m in the middle of the back straight.
+      { cp: cpOf(5), at: -45, len: 45, side: 0, surface: 'ice' },
+      { cp: cpOf(9), at: 60, len: 35, side: 0, surface: 'ice' },
+    ],
+  };
+};
+
 const brands = TRACK_DATA.find((d) => d.id === 'brands');
-export const COURSES: TrackDefinition[] = [rallyTest(), ...(brands ? [make(brands, 10)] : []), ...TRACK_DATA.map((d) => make(d))];
+export const COURSES: TrackDefinition[] = [rallyTest(), snowTest(), ...(brands ? [make(brands, 10)] : []), ...TRACK_DATA.map((d) => make(d))];
