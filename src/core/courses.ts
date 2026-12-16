@@ -49,45 +49,56 @@ const make = (d: TrackData, narrow = 0): TrackDefinition => {
 };
 
 /**
- * [戊] 起伏试验路: a closed loop (so the race code runs it unchanged) with everything a rally stage throws at the
- * suspension — a climb to a blind crest, a kicker, washboard, a split-grip straight, loose gravel, a hairpin and
- * esses. Tightest corner 27 m. Features are placed by segment: `seg` is the index into SEGS, `at` metres into it.
+ * 秋林砂石（rally-test）：闭合环线，整条压实砂石，最小弯半径 27 米。特征按段放：`seg` 是 SEGS 的序号，`at` 是进这段多少米。
+ *
+ * [赛] 节奏：舒展 → 技术（连续弯攒能量）→ 释放（加速带 → 长直道 → 坡顶/跳台飞出去）→ 惊喜，一圈两轮：
+ *   第一轮：起步直道、入山弯、爬坡和坡顶（舒展）→ 坡顶右、三连起伏、砂石左（技术，起伏处会小跳）→
+ *           林间长直道入口加速带 → 盲坡顶（约 130 km/h 起飞）→ 搓板刹车 → 发卡。
+ *   第二轮：发卡、短直、三连弯（技术，攒满）→ 出弯跳台（任何速度都会起跳）→ 落地正好压上加速带 →
+ *           460 米长直道 → 大盲坡顶（约 140 km/h 起飞，满速时飞得最远）→ 半边碎石刹车 → 回场长左弯。
  */
 const RALLY_W = 9.5;
+/** 每条自建赛段各段起点的控制点序号（开发脚本用来把 s 对回 SEGS）。 */
+export const SEG_STARTS: Record<string, number[]> = {};
 const SEGS: CourseSeg[] = [
-  /* 0 */ { len: 150, rise: 0, left: 'trees', right: 'trees' },
-  /* 1 */ { r: 60, deg: 70, rise: 2, kerb: false, name: '入山', left: 'trees', right: 'rail' },
-  /* 2 */ { len: 100, rise: 6, left: 'cliff', right: 'rail' },
-  /* 3 */ { len: 70, rise: -2.5, left: 'trees', right: 'rail' },
-  /* 4 */ { r: 45, deg: -65, rise: -2, kerb: false, name: '坡顶右', left: 'rail', right: 'trees' },
-  /* 5 */ { len: 120, rise: -1, left: 'trees', right: 'trees' },
-  /* 6 */ { r: 70, deg: 85, rise: -2, kerb: false, name: '砂石左', left: 'trees', right: 'open' },
-  /* 7 */ { len: 130, free: true, rise: -2, left: 'trees', right: 'trees' },
-  /* 8 */ { r: 27, deg: 170, rise: 0, kerb: false, name: '发卡', left: 'trees', right: 'rail' },
-  /* 9 */ { len: 120, rise: 1, left: 'trees', right: 'trees' },
-  /* 10 */ { r: 40, deg: -60, rise: 0, kerb: false, name: '连续弯一', left: 'trees', right: 'trees' },
-  /* 11 */ { r: 40, deg: 60, rise: 1, kerb: false, name: '连续弯二', left: 'trees', right: 'trees' },
-  /* 12 */ { r: 45, deg: -45, rise: 0, kerb: false, name: '连续弯三', left: 'trees', right: 'trees' },
-  /* 13 */ { len: 140, free: true, rise: -2, left: 'open', right: 'trees' },
-  /* 14 */ { r: 60, deg: 145, rise: 0, kerb: false, name: '回场', left: 'trees', right: 'rail' },
+  /* 0 舒展 */ { len: 150, rise: 0, left: 'trees', right: 'trees' },
+  /* 1 舒展 */ { r: 60, deg: 70, rise: 2, kerb: false, name: '入山', left: 'trees', right: 'rail' },
+  /* 2 舒展 */ { len: 100, rise: 6, left: 'cliff', right: 'rail' },
+  /* 3 惊喜（轻）*/ { len: 70, rise: -2.5, left: 'trees', right: 'rail' },
+  /* 4 技术 */ { r: 45, deg: -65, rise: -2, kerb: false, name: '坡顶右', left: 'rail', right: 'trees' },
+  /* 5 技术 */ { len: 120, rise: -1, left: 'trees', right: 'trees' },
+  /* 6 技术 */ { r: 70, deg: 85, rise: -2, kerb: false, name: '砂石左', left: 'trees', right: 'open' },
+  /* 7 释放 */ { len: 130, free: true, rise: -2, left: 'trees', right: 'trees' },
+  /* 8 技术 */ { r: 27, deg: 170, rise: 0, kerb: false, name: '发卡', left: 'trees', right: 'rail' },
+  /* 9 舒展 */ { len: 120, rise: 1, left: 'trees', right: 'trees' },
+  /* 10 技术 */ { r: 40, deg: -60, rise: 0, kerb: false, name: '连续弯一', left: 'trees', right: 'trees' },
+  /* 11 技术 */ { r: 40, deg: 60, rise: 1, kerb: false, name: '连续弯二', left: 'trees', right: 'trees' },
+  /* 12 技术 */ { r: 45, deg: -45, rise: 0, kerb: false, name: '连续弯三', left: 'trees', right: 'trees' },
+  /* 13 释放 */ { len: 140, free: true, rise: -2, left: 'open', right: 'trees' },
+  /* 14 技术 */ { r: 60, deg: 145, rise: 0, kerb: false, name: '回场', left: 'trees', right: 'rail' },
 ];
 const RELIEF: (Omit<ReliefFeature, 'cp'> & { seg: number })[] = [
-  // The climb ends in a blind crest just before a right-hander: light over the top, not airborne.
+  // 爬坡尽头的盲坡顶，紧接右弯：只发飘，不飞（临界速度远高于这里的车速）。
   { seg: 3, kind: 'hump', at: 0, len: 60, amp: 0.3 },
-  // Two long whoops on the fast straight after it: the car rises and settles on its springs.
-  { seg: 5, kind: 'hump', at: 20, len: 50, amp: 0.3 },
-  { seg: 5, kind: 'hump', at: 70, len: 50, amp: 0.25 },
-  // Washboard on the gravel straight: 4 cm ripples every 2 m.
-  { seg: 7, kind: 'washboard', at: 40, len: 150, amp: 0.04, side: 2 },
-  // The hairpin is banked a little (outside, the right, higher); the esses lean into each turn.
+  // 三连起伏：每个 28 米、高 0.3 米，约 130 km/h 以上会一个接一个地小跳。
+  { seg: 5, kind: 'hump', at: 25, len: 28, amp: 0.3 },
+  { seg: 5, kind: 'hump', at: 55, len: 28, amp: 0.3 },
+  { seg: 5, kind: 'hump', at: 85, len: 28, amp: 0.28 },
+  // 林间长直道：加速带（自动，入口）后的盲坡顶，约 130 km/h 起飞；落地后是平路，再进搓板刹车。
+  { seg: 7, kind: 'hump', at: 95, len: 44, amp: 0.7 },
+  { seg: 7, kind: 'washboard', at: 175, len: 70, amp: 0.04, side: 2 },
+  // 发卡略带外高的横坡，三连弯顺着弯倾斜。
   { seg: 8, kind: 'crossfall', at: 0, len: 125, amp: -0.025 },
   { seg: 10, kind: 'crossfall', at: 0, len: 42, amp: 0.02 },
   { seg: 11, kind: 'crossfall', at: 0, len: 42, amp: -0.02 },
-  // A small kicker at the start of the long straight: a hop of about 0.4 s and 15 m.
-  { seg: 13, kind: 'kicker', at: 25, len: 30, amp: 0.4 },
-  // Split grip: the right half of the long straight is broken gravel with lumps in it.
-  { seg: 13, kind: 'sidebump', at: 80, len: 170, amp: 0.07, side: -1 },
+  // 出三连弯的跳台：唇口有折角，任何速度都会起跳；落地是一段平缓下坡接平路，落地处放加速带。
+  { seg: 13, kind: 'kicker', at: 45, len: 46, amp: 0.55 },
+  // 长直道后段的大盲坡顶：约 140 km/h 起飞，满速时飞得最远；落地后半边碎石，刹车进回场弯。
+  { seg: 13, kind: 'hump', at: 290, len: 56, amp: 1.0 },
+  { seg: 13, kind: 'sidebump', at: 360, len: 70, amp: 0.06, side: -1 },
 ];
+// 手放加速带：跳台落地处（自动查找不会再在这条直道入口放一条）。
+const BOOST: { seg: number; at: number; len: number }[] = [{ seg: 13, at: 100, len: 32 }];
 // [合并] 秋林砂石赛段：画面是整条砂石路，物理也跟着整条是压实砂石（以前只有中段和半边是砂石，其余是柏油）。
 const LOOSE: (Omit<LooseZone, 'cp'> & { seg: number })[] = [{ seg: 0, at: 0, len: 4000, side: 0, surface: 'dirt' }];
 
@@ -102,6 +113,7 @@ const rallyTest = (): TrackDefinition => {
   }));
   const n = controlPoints.length;
   const cpOf = (seg: number): number => built.segStart[seg];
+  SEG_STARTS['rally-test'] = built.segStart;
   return {
     id: 'rally-test',
     name: '秋林砂石',
@@ -118,41 +130,55 @@ const rallyTest = (): TrackDefinition => {
     defaultLaps: 2,
     referenceLapTime: Math.round(built.length / 22),
     environment: { theme: 'autumn-dirt', timeOfDay: 18.6, weather: 'dry', vibe: 'rally test loop at dusk, crests, a jump, gravel' },
-    description: `秋林砂石赛段：整条压实砂石路，上坡、盲坡顶、小跳台、搓板路、发卡和连续弯。一圈约 ${(built.length / 1000).toFixed(1)} 公里，路宽 ${RALLY_W} 米。`,
+    description: `秋林砂石赛段：整条压实砂石路，上坡、三连起伏、两个能飞的盲坡顶、出弯跳台、搓板路、发卡和连续弯。一圈约 ${(built.length / 1000).toFixed(1)} 公里，路宽 ${RALLY_W} 米。`,
     noPit: true,
     flat: false,
     credit: '自建线形',
     sampleSpacing: 0.5,
     relief: RELIEF.map(({ seg, ...f }) => ({ ...f, cp: cpOf(seg) })),
     looseZones: LOOSE.map(({ seg, ...z }) => ({ ...z, cp: cpOf(seg) })),
+    boostZones: BOOST.map(({ seg, ...z }) => ({ ...z, cp: cpOf(seg) })),
   };
 };
 
+/**
+ * 阿尔卑斯雪林（alpine-snow）：压实雪道，抓地低，车速比砂石慢两成，所以飞跃按雪地车速设计（约 115 km/h 起飞）。
+ *
+ * [赛] 节奏，一圈两轮：
+ *   第一轮：终点长左弯（技术，攒）→ 起步直道入口加速带 → 雪林入弯（高速舒展）→ 爬坡 → 盲坡顶飞出去 → 平路落地 → 木屋发卡。
+ *   第二轮：雪壁左弯 → 松林回头（冰上刹车）（技术，攒满）→ 松林直道入口加速带 → 跳台 → 平路落地 →
+ *           村口右弯 → 两连起伏小跳 → 冰 → 终点长左弯。
+ */
 const SNOW_SEGS: CourseSeg[] = [
-  /* 0 */ { len: 165, rise: 1, left: 'trees', right: 'trees' },
-  /* 1 */ { r: 62, deg: 70, rise: 3, kerb: false, name: '雪林入弯', left: 'trees', right: 'trees' },
-  /* 2 */ { len: 120, rise: 5, left: 'trees', right: 'open' },
-  /* 3 */ { r: 46, deg: -70, rise: -2, kerb: false, name: '木屋发卡', left: 'trees', right: 'trees' },
-  /* 4 */ { len: 140, free: true, rise: -3, left: 'trees', right: 'trees' },
-  /* 5 */ { r: 52, deg: 110, rise: -1, kerb: false, name: '雪壁左弯', left: 'cliff', right: 'trees' },
-  /* 6 */ { len: 130, rise: 2, left: 'trees', right: 'trees' },
-  /* 7 */ { r: 36, deg: 130, rise: 0, kerb: false, name: '松林回头', left: 'trees', right: 'rail' },
-  /* 8 */ { len: 135, free: true, rise: -2, left: 'trees', right: 'trees' },
-  /* 9 */ { r: 48, deg: -45, rise: -2, kerb: false, name: '村口右弯', left: 'trees', right: 'trees' },
-  /* 10 */ { len: 140, rise: 0, left: 'trees', right: 'trees' },
-  /* 11 */ { r: 58, deg: 165, rise: 0, kerb: false, name: '终点雪直道', left: 'trees', right: 'trees' },
+  /* 0 释放 */ { len: 165, rise: 1, left: 'trees', right: 'trees' },
+  /* 1 舒展 */ { r: 62, deg: 70, rise: 3, kerb: false, name: '雪林入弯', left: 'trees', right: 'trees' },
+  /* 2 舒展 */ { len: 80, rise: 5, left: 'trees', right: 'open' },
+  /* 3 惊喜 */ { len: 75, rise: 0, left: 'trees', right: 'open' },
+  /* 4 技术 */ { r: 46, deg: -70, rise: -2, kerb: false, name: '木屋发卡', left: 'trees', right: 'trees' },
+  /* 5 舒展 */ { len: 140, free: true, rise: -3, left: 'trees', right: 'trees' },
+  /* 6 技术 */ { r: 52, deg: 110, rise: -1, kerb: false, name: '雪壁左弯', left: 'cliff', right: 'trees' },
+  /* 7 舒展 */ { len: 130, rise: 2, left: 'trees', right: 'trees' },
+  /* 8 技术 */ { r: 36, deg: 130, rise: 0, kerb: false, name: '松林回头', left: 'trees', right: 'rail' },
+  /* 9 释放 */ { len: 135, free: true, rise: -2, left: 'trees', right: 'trees' },
+  /* 10 舒展 */ { r: 48, deg: -45, rise: -2, kerb: false, name: '村口右弯', left: 'trees', right: 'trees' },
+  /* 11 惊喜 */ { len: 140, rise: 0, left: 'trees', right: 'trees' },
+  /* 12 技术 */ { r: 58, deg: 165, rise: 0, kerb: false, name: '终点雪直道', left: 'trees', right: 'trees' },
 ];
 const SNOW_RELIEF: (Omit<ReliefFeature, 'cp'> & { seg: number })[] = [
-  { seg: 2, kind: 'hump', at: 20, len: 55, amp: 0.28 },
-  { seg: 4, kind: 'hump', at: 30, len: 50, amp: 0.24 },
-  { seg: 5, kind: 'crossfall', at: 0, len: 65, amp: -0.02 },
-  { seg: 8, kind: 'kicker', at: 25, len: 30, amp: 0.35 },
+  // 爬坡顶上的盲坡顶（坡道收平处再加一个鼓包）：约 110 km/h 起飞，落地后 60 米平路再刹车进木屋发卡。
+  { seg: 3, kind: 'hump', at: -6, len: 30, amp: 0.5 },
+  { seg: 6, kind: 'crossfall', at: 0, len: 65, amp: -0.02 },
+  // 松林直道上的跳台：加速带之后，唇口有折角，任何速度都会起跳；落地是平路。
+  { seg: 9, kind: 'kicker', at: 70, len: 36, amp: 0.6 },
+  // 村口直道两连起伏：约 110 km/h 以上会小跳两下，落地后才是冰。
+  { seg: 11, kind: 'hump', at: 12, len: 26, amp: 0.35 },
+  { seg: 11, kind: 'hump', at: 40, len: 26, amp: 0.35 },
 ];
-// [合并] 整条压实雪道；松林回头弯的刹车段和村口直道中段各有一块冰（排在后面的路面覆盖前面的）。
+// [合并] 整条压实雪道；松林回头弯的刹车段和村口直道后段各有一块冰（排在后面的路面覆盖前面的）。
 const SNOW_LOOSE: (Omit<LooseZone, 'cp'> & { seg: number })[] = [
   { seg: 0, at: 0, len: 4000, side: 0, surface: 'snow' },
-  { seg: 7, at: -45, len: 45, side: 0, surface: 'ice' },
-  { seg: 10, at: 55, len: 35, side: 0, surface: 'ice' },
+  { seg: 8, at: -45, len: 45, side: 0, surface: 'ice' },
+  { seg: 11, at: 78, len: 32, side: 0, surface: 'ice' },
 ];
 
 const alpineSnow = (): TrackDefinition => {
@@ -166,6 +192,7 @@ const alpineSnow = (): TrackDefinition => {
   }));
   const n = controlPoints.length;
   const cpOf = (seg: number): number => built.segStart[seg];
+  SEG_STARTS['alpine-snow'] = built.segStart;
   return {
     id: 'alpine-snow',
     name: '阿尔卑斯雪林',
@@ -174,7 +201,7 @@ const alpineSnow = (): TrackDefinition => {
     location: '阿尔卑斯雪谷',
     controlPoints,
     defaultWidth: RALLY_W,
-    sectorEndCps: [built.segStart[4], built.segStart[8]],
+    sectorEndCps: [built.segStart[5], built.segStart[9]],
     pitLane: { entryCp: n - 2, exitCp: 1, side: 1 },
     drsZones: [],
     corners: built.corners,
@@ -205,6 +232,9 @@ const BIOME_SURFACE: Record<HighwayBiome, LooseSurface | null> = {
   meadow: 'dirt',
   snow: 'snow',
 };
+
+/** [赛] 塞拉隆达三处飞跃坡顶的起点（沿路米数）。 */
+const SELLA_JUMPS = [5380, 6722, 17110];
 
 const sellaRonda = (): TrackDefinition => {
   const width = 10.0;
@@ -253,12 +283,25 @@ const sellaRonda = (): TrackDefinition => {
     biome: BIOME_LIST[lm.biome] ?? 'forest',
   }));
 
-  // Gentle rally suspension features at pass crests, valley washboard, and sweeping hairpins
+  // [赛] 按沿路距离（米，控制点折线累计，和样条弧长差不到 1%）放特征：换算成「最近的前一个控制点 + 米数」。
+  const atS = (s: number): { cp: number; at: number } => {
+    let i = 0;
+    while (i < n - 1 && cum[i + 1] <= s) i++;
+    return { cp: i, at: s - cum[i] };
+  };
+  // 垭口上的坡顶只发飘（紧接着就是弯，不让飞）；谷底搓板。
   const relief: ReliefFeature[] = [
     { cp: landmarks[1]?.cp ?? 64, kind: 'hump', at: -25, len: 55, amp: 0.24 },
     { cp: landmarks[3]?.cp ?? 209, kind: 'washboard', at: -90, len: 110, amp: 0.032, side: 2.2 },
     { cp: landmarks[5]?.cp ?? 300, kind: 'hump', at: -20, len: 55, amp: 0.28 },
     { cp: landmarks[6]?.cp ?? 469, kind: 'hump', at: -20, len: 50, amp: 0.25 },
+    // [赛] 三条长直道上的盲坡顶（都在加速带之后，落地后一两百米内没有急弯）：按那里的车速设计，飞得起来。
+    // 约 5.4 km 的上坡直道（脚本拇指约 145 km/h，约 120 km/h 起飞）。
+    { ...atS(SELLA_JUMPS[0]), kind: 'hump', len: 44, amp: 0.86 },
+    // 约 6.8 km 的长直道（约 180 km/h，约 160 km/h 起飞）。
+    { ...atS(SELLA_JUMPS[1]), kind: 'hump', len: 60, amp: 0.95 },
+    // 约 17.2 km 的下坡长直道（约 165 km/h，约 135 km/h 起飞）。
+    { ...atS(SELLA_JUMPS[2]), kind: 'hump', len: 56, amp: 0.85 },
   ];
 
   const lenKm = (SELLA_RONDA_DATA.length / 1000).toFixed(1);

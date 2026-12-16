@@ -9,9 +9,9 @@ export type Medal = 'gold' | 'silver' | 'bronze' | null;
 
 /** 机器人原地起步一次的成绩（秒）。 */
 export const BOT_STAGE_TIME: Record<string, Record<string, number>> = {
-  'rally-test': { jifeng: 57.72, shanque: 59.84, xuexian: 56.56, zhiyuan: 61.24, fengniao: 56.09, chisun: 54.41 },
-  'alpine-snow': { jifeng: 54.75, shanque: 56.23, xuexian: 51.67, zhiyuan: 58.07, fengniao: 53.10, chisun: 51.42 },
-  'sella-ronda': { jifeng: 680.65, shanque: 708.81, xuexian: 673.47, zhiyuan: 733.25, fengniao: 661.99, chisun: 646.62 },
+  'rally-test': { jifeng: 57.45, shanque: 59.55, xuexian: 56.40, zhiyuan: 60.98, fengniao: 55.57, chisun: 54.04 },
+  'alpine-snow': { jifeng: 56.87, shanque: 58.49, xuexian: 53.76, zhiyuan: 60.38, fengniao: 55.12, chisun: 53.44 },
+  'sella-ronda': { jifeng: 681.05, shanque: 709.24, xuexian: 674.09, zhiyuan: 733.49, fengniao: 662.48, chisun: 647.05 },
   'brands-touge': { jifeng: 58.13, shanque: 61.59, xuexian: 58.12, zhiyuan: 62.57, fengniao: 56.74, chisun: 55.45 },
   'noris': { jifeng: 37.87, shanque: 41.69, xuexian: 37.97, zhiyuan: 42.31, fengniao: 37.00, chisun: 35.45 },
   'spiel': { jifeng: 63.67, shanque: 67.99, xuexian: 63.93, zhiyuan: 69.03, fengniao: 62.25, chisun: 60.71 },
