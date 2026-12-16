@@ -171,7 +171,17 @@ export interface BodyFrame {
   /** Left A pillar, inner face: foot at the cowl and top at the roof front. */
   aFoot: THREE.Vector3;
   aTop: THREE.Vector3;
+  /** 左侧视镜：外壳中心、镜面中心（镜面朝后 −z）、镜面半宽半高。右侧把 x 取反。 */
+  mirrorHousing: THREE.Vector3;
+  mirrorGlass: THREE.Vector3;
+  mirrorHalf: [number, number];
 }
+
+/** 侧视镜镜面网格的名字（驾驶舱按名字找到它，车内视角时换成实时镜像）。 */
+export const SIDE_MIRROR_LENS = 'sideMirrorLens';
+
+/** 侧视镜外壳尺寸（米）：参考视频里是很大的一只红色圆角壳。 */
+const MIRROR_BOX = { w: 0.17, h: 0.1, d: 0.085 };
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, x));
@@ -489,6 +499,12 @@ function makeShape(spec: CarSpec): Shape {
   const eye = V(driverX - 0.02, roofTop - 0.23, wheel.z - 0.38);
   const floorY = ride + 0.04;
   const inset = (p: THREE.Vector3, t: number, v: number): THREE.Vector3 => p.addScaledVector(N(t, v, 1), -0.045);
+  // 侧视镜：装在侧窗前角的腰线上，向外伸一截。
+  const tMirror = st.cowl + st.sideStart * (st.roofF - st.cowl) + 0.012;
+  const mBase = S(tMirror, vOfPhi(0.12), 1);
+  const mArm = mBase.clone().addScaledVector(N(tMirror, vOfPhi(0.12), 1), 0.075).add(V(0, 0.03, 0));
+  const mirrorHousing = mArm.clone().add(V(0.06, 0.03, -0.01));
+  const mirrorGlass = mirrorHousing.clone().add(V(0, 0, -MIRROR_BOX.d / 2 - 0.002));
   const frame: BodyFrame = {
     hw,
     zFront,
@@ -509,6 +525,9 @@ function makeShape(spec: CarSpec): Shape {
     eye,
     aFoot: inset(S(st.cowl + 0.01, vOfPhi(PHI.rail), 1), st.cowl + 0.01, vOfPhi(PHI.rail)),
     aTop: inset(S(st.roofF - 0.004, vOfPhi(PHI.rail), 1), st.roofF - 0.004, vOfPhi(PHI.rail)),
+    mirrorHousing,
+    mirrorGlass,
+    mirrorHalf: [MIRROR_BOX.w * 0.43, MIRROR_BOX.h * 0.36],
   };
 
   return { st, L, H, hw, WB, R, ride, lift, zFront, archR, archTop, zOf, tOfZ, top: fTop, section, S, N, frame };
@@ -712,6 +731,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
   const glass = new Batch();
   const interior = new Batch();
   const crew = new Batch();
+  const mirrorLens = new Batch();
 
   /* ── station grid ── */
   const tB = st.roofF + st.bPillar * (st.roofR - st.roofF);
@@ -1265,13 +1285,26 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
   /* ── mirrors, scoops, vents, louvres, side intakes ── */
   {
     for (const side of [1, -1]) {
+      // 侧视镜：大号圆角壳（主角车红色），黑色支杆，镜面是一块朝后的椭圆（车内视角由驾驶舱盖上实时镜面）。
       const base = S(tS0 + 0.012, vOfPhi(0.12), side);
-      const n = N(tS0 + 0.012, vOfPhi(0.12), side);
-      const arm = base.clone().addScaledVector(n, 0.07).add(V(0, 0.03, 0));
-      tube(trim, base, arm, 0.012, DARK_COLOR, 6);
-      const housing = new RoundedBoxGeometry(0.11, 0.075, 0.075, 2, 0.025);
-      paint.geo(housing, isHero ? cCoral : cBase, mat(arm.clone().add(V(side * 0.04, 0.02, -0.01))));
-      disc(trim, false, arm.x + side * 0.04, arm.y + 0.02, arm.z - 0.049, 0.03, 0x1a1f28, 10);
+      const hc = F.mirrorHousing.clone();
+      hc.x *= side;
+      const gc = F.mirrorGlass.clone();
+      gc.x *= side;
+      const stalkEnd = V(hc.x - side * 0.05, hc.y - 0.03, hc.z);
+      tube(trim, base, stalkEnd, 0.014, DARK_COLOR, 6);
+      const housing = new RoundedBoxGeometry(MIRROR_BOX.w, MIRROR_BOX.h, MIRROR_BOX.d, 3, 0.04);
+      paint.geo(housing, isHero ? cCoral : cBase, mat(hc));
+      // 镜框（黑色）和镜面（暗色，外部视角靠环境反射发亮）。
+      const rim = new THREE.CircleGeometry(1, 20);
+      rim.scale(F.mirrorHalf[0] + 0.008, F.mirrorHalf[1] + 0.008, 1);
+      rim.rotateY(Math.PI);
+      trim.geo(rim, DARK_COLOR, mat(V(gc.x, gc.y, gc.z + 0.0005)));
+      const lens = new THREE.CircleGeometry(1, 24);
+      lens.scale(F.mirrorHalf[0], F.mirrorHalf[1], 1);
+      lens.rotateY(Math.PI);
+      // （圆片的 uv 本来就是 0..1；车内视角时驾驶舱把这块镜面换成实时画面。）
+      mirrorLens.geo(lens, 0xffffff, mat(V(gc.x, gc.y, gc.z - 0.001)));
     }
     if (st.scoop === 'roof') {
       const t = st.roofF + (st.roofR - st.roofF) * 0.22;
@@ -1569,6 +1602,17 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
   ];
   body.add(cabinHidden);
   root.add(body);
+  // 侧视镜镜面：单独一个网格（外部视角是亮金属镜面；车内视角由 CockpitRig 换成实时镜像材质）。
+  const lensMat = new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x9aa6b4, roughness: 0.05, metalness: 1 });
+  const lensMesh = mk(mirrorLens, lensMat, body, false);
+  lensMesh.name = SIDE_MIRROR_LENS;
+  {
+    const anchor = new THREE.Object3D();
+    anchor.position.copy(F.mirrorGlass).add(V(0, 0, -0.004));
+    body.add(anchor);
+    lensMesh.userData.anchor = anchor;
+  }
+  meshes.push(lensMesh);
 
   /* ── wheels ── */
   const wf = buildWheelGeos(R, spec.frontTyreWidth, rimCol, st.spokes);
@@ -1778,7 +1822,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
       for (const g of [wf.tyre, wf.rim]) g.dispose();
       if (wr !== wf) for (const g of [wr.tyre, wr.rim]) g.dispose();
       dyn.geo.dispose();
-      for (const m of [paintMat, trimMat, chromeMat, decalMat, lampFMat, lampRMat, glassMat, interiorMat, crewMat, tyreMat, rimMat, suspMat]) m.dispose();
+      for (const m of [paintMat, trimMat, chromeMat, decalMat, lampFMat, lampRMat, glassMat, interiorMat, crewMat, tyreMat, rimMat, suspMat, lensMat]) m.dispose();
     },
   };
 };
