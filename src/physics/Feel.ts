@@ -73,6 +73,18 @@ export const ARC = {
   lineShare: 0.5,
   /** 参考轮胎摩擦系数：轮胎 μ 比它高的车转弯能力按比例高。 */
   muRef: 1.32,
+  /**
+   * 拇指模式的“看得懂”的刹车（feelPedals）：按前方弯算出“现在开始刹、匀减速刚好够用”的减速度 aReq，
+   * 占这条路面最大刹车减速度的比例 r = aReq / aB。r 到 liftAt 开始收油，到 brakeAt 开始轻踩，
+   * 踩多重按需要的减速度给（r = 1 就是原来那条“最后一刻满刹”的线，仍然保留作兜底）。
+   */
+  liftAt: 0.5,
+  brakeAt: 0.6,
+  /** 车身对路面方向的角度上限（rad，拇指模式）和行进方向偏离路面多少以后不再往外拽（rad，再过 0.4 rad 完全不拽）。 */
+  roadCap: 1.25,
+  roadTurn: 1.0,
+  /** 刹车往前看多远（m）。 */
+  brakeLook: 240,
 };
 
 /** 拇指输入的映射、出弯助推和路边救险。 */
@@ -176,13 +188,26 @@ export function feelPrepare(car: PhysCar, track: TrackSample | null, dt: number)
   const mu = meanGrip(car);
   const contact = car.anyContact && mu > 0;
 
+  // 0. 车身对路的角度上限（拇指模式）：满舵久按时，行进方向本身已经转离路面，再加上甩尾角，车身会横到 90° 以上
+  // 撞向护栏（试玩报告：低速满舵 1.8 s 横甩到 108°–154°）。拇指要的甩尾角收窄到“车身对路不超过 roadCap”，
+  // 行进方向已经偏离路面 roadTurn 以上时，不再把行进方向往更偏的那边拽。平常的弯（车身对路三四十度）碰不到。
+  let travelRel = 0;
+  // （只在两边有护栏的窄路上：开阔场地上没有东西可撞，满舵画圈就让它画。）
+  const walled = track ? Math.min(track.barrierL > 0 ? track.barrierL : 999, track.barrierR > 0 ? track.barrierR : 999) < 20 : false;
+  if (track && walled && assists.forwardOnly && speed > 4) {
+    travelRel = Math.atan2(v.x * track.left.x + v.z * track.left.z, v.x * track.tangent.x + v.z * track.tangent.z);
+    const hi = Math.max(0, ARC.roadCap - travelRel);
+    const lo = Math.min(0, -ARC.roadCap - travelRel);
+    car.pilotTarget = clamp(car.pilotTarget, lo, hi);
+  }
   // 1. 车头去拇指要的角度：角加速度指令 × 参考惯量 = 偏航力矩。惯量大的车自然转得慢。
   const err = wrapAngle(car.pilotTarget - bC);
   const alpha = clamp(err * ARC.kb - car.betaSRate * ARC.kd, -ARC.yawMax, ARC.yawMax);
   car.feelTau = contact ? alpha * ARC.inertiaRef * blend : 0;
 
   // 2. 行进方向追着车头转：横向加速度随角度增长，随路面变化。
-  const aLat = Math.sign(bC) * GRAVITY * ARC.grip * mu * Math.tanh((ab / ARC.steerAngle) * 1.15) * (1 + ARC.gripDrift * dr) * blend;
+  let aLat = Math.sign(bC) * GRAVITY * ARC.grip * mu * Math.tanh((ab / ARC.steerAngle) * 1.15) * (1 + ARC.gripDrift * dr) * blend;
+  if (aLat * travelRel > 0) aLat *= 1 - smoothstep(ARC.roadTurn, ARC.roadTurn + 0.4, Math.abs(travelRel));
   car.feelLat = contact ? aLat : 0;
   car.feelCap = GRAVITY * ARC.grip * (1 + ARC.gripDrift) * ARC.headroom;
 
@@ -467,12 +492,14 @@ export const lineSpeed = (track: TrackSpline, s: number, g: number): number => {
  * 自动油门和刹车（拇指模式）：看前方最慢的弯，按“可行驶的线”和当前路面能转的速度刹车。
  * 打着方向不减刹车力，也不惩罚提前摆车。返回 { throttle, brake, auto }。
  */
-export const feelPedals = (car: PhysCar, track: TrackSpline, assists: Assists, throttleIn: number, brakeIn: number, out: { throttle: number; brake: number; auto: boolean }, pace = 1): void => {
+export const feelPedals = (car: PhysCar, track: TrackSpline, assists: Assists, throttleIn: number, brakeIn: number, out: { throttle: number; brake: number; auto: boolean; hard?: boolean }, pace = 1): void => {
   const st = car.state;
   const v = st.track.forwardSpeed;
   out.throttle = throttleIn;
   out.brake = brakeIn;
   out.auto = false;
+  out.hard = false;
+  car.brakePlan = 0;
   if (v <= 6) {
     car.feelRoom = 1;
     return;
@@ -482,18 +509,69 @@ export const feelPedals = (car: PhysCar, track: TrackSpline, assists: Assists, t
   const aB = Math.max(3, (car.tune.ASSIST.brakeG * Math.min(1.1, mu) + Math.min(0, _sm.grade) * 1.5) * GRAVITY);
   const heat = (assists.entryHeat ?? 1) * pace;
   const g = ARC.grip * mu * ARC.entry;
+  // 拇指模式（自动油门）才用渐进刹车；对手自己踩踏板，这里只给他们留原来的兜底。
+  const soft = !!assists.autoThrottle;
   let vAllow = 1e9;
+  let aReq = 0;
   const early = 9;
-  for (let dd = 0; dd <= 160; dd += 5) {
-    const vc = lineSpeed(track, st.track.s + dd, g) * heat;
-    const va = Math.sqrt(vc * vc + 2 * aB * Math.max(0, dd - early));
-    if (va < vAllow) vAllow = va;
+  const look = soft ? ARC.brakeLook : 160;
+  // 拇指模式按“弯所在那段路”的摩擦算弯速（车下的摩擦 = 轮胎 × 车下路面）：车压过一小块冰、或两个轮子蹭到草，
+  // 不该把前面雪地/砂石弯的弯速一起算低（那样会在直道上无缘无故重刹）。前面的路比脚下滑时仍按脚下算（和原来一样）。
+  let tyreK = mu;
+  let roadNow = 1;
+  let latC = 0;
+  if (soft) {
+    let lw = 0;
+    let l = 0;
+    const W = st.wheels;
+    for (let i = 0; i < 4; i++) {
+      if (!W[i].contact) continue;
+      lw += W[i].load * surfaceFriction(car.wheelSurface[i]);
+      l += W[i].load;
+    }
+    roadNow = l > 1 ? Math.max(0.2, lw / l) : 1;
+    tyreK = mu / roadNow;
+    latC = clamp(st.track.lateral, -1.5, 1.5);
+  }
+  let rMax = 0;
+  for (let dd = 0; dd <= look; dd += 5) {
+    const road = soft ? surfaceFriction(track.surfaceAt(st.track.s + dd, latC)) : 1;
+    const vc = lineSpeed(track, st.track.s + dd, soft ? ARC.grip * ARC.entry * Math.max(0.3, tyreK * Math.max(road, roadNow)) : g) * heat;
+    if (dd <= 160) {
+      const va = Math.sqrt(vc * vc + 2 * aB * Math.max(0, dd - early));
+      if (va < vAllow) vAllow = va;
+    }
+    // 匀减速刚好在弯前降到弯速需要的减速度。弯里（很近的点）交给下面的兜底和油门上限，不在这里算。
+    if (soft && vc < v && dd >= early + 3) {
+      const need = (v * v - vc * vc) / (2 * (dd - early));
+      const rr = need / aB;
+      if (rr > rMax) {
+        rMax = rr;
+        aReq = need;
+      }
+    }
   }
   const over = v - vAllow;
   // 余量：离前方最慢的弯允许的速度还差多少（5 m/s 以上算充足）。
   car.feelRoom = clamp01(-over / 5);
   out.throttle = Math.min(out.throttle, clamp01(0.15 - (over + 0.6) * 0.5));
-  const b = clamp01((over - 0.2) * 0.45);
+  let b = clamp01((over - 0.2) * 0.45);
+  // 兜底（已经超过“最后一刻满刹”那条线）：快脚。
+  out.hard = b > 0.02 || over > -0.6;
+  if (soft) {
+    // 渐进：先收油，再轻踩，需要的减速度越大踩得越重；刹到够用（需要的减速度降下来）就自己松开。
+    const r = rMax;
+    car.brakePlan = r;
+    out.throttle = Math.min(out.throttle, 1 - smoothstep(ARC.liftAt, ARC.brakeAt, r));
+    // 踏板 → 减速度：四个刹车的力矩 / 轮半径 / 质量（不算抱死；ABS 会兜着）。按需要的减速度直接给踏板，
+    // 起刹的一小段（brakeAt 往上 0.12）从零渐入，不会从全油门一下跳到重刹。
+    const Bk = car.tune.BRAKES;
+    const aPedal = Math.max(5, (2 * (Bk.torqueF + Bk.torqueR)) / (car.tune.R * car.mass));
+    const bs = clamp01((aReq - 0.08 * GRAVITY) / aPedal) * smoothstep(ARC.brakeAt, ARC.brakeAt + 0.12, r);
+    b = Math.max(b, bs);
+    // 准备刹车的时候不再给甜区推力和出弯助推（它们会和刹车顶着干）。
+    car.feelRoom = Math.min(car.feelRoom, 1 - smoothstep(ARC.liftAt * 0.8, ARC.brakeAt, r));
+  }
   if (b > 0.02) {
     out.brake = Math.max(out.brake, b);
     out.throttle = 0;

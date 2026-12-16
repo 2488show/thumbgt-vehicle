@@ -310,7 +310,13 @@ export const COLLISION = {
   restitutionCar: 0.15,
   frictionCar: 0.5,
   restitutionWall: 0.1,
-  frictionWall: 0.45,
+  /**
+   * 护栏摩擦：撞击冲量的多少倍可以用来拖慢沿墙的速度。原来 0.45：车以 45° 擦墙只剩约 40% 的速度，60° 就停死，
+   * 试玩时“稍微贴墙就掉到 0–3 km/h 触发倒车”。0.2：15° 留约 90%，30° 约 77%，45° 约 58%，正面撞照样停。
+   */
+  frictionWall: 0.2,
+  /** 撞墙时偏航按几倍的转动惯量算（1 = 真实）：角上一撞车身被弹得打转（满舵撞墙后横到 150° 以上）就是这个。 */
+  wallYawInertia: 3,
   eventImpulse: 400,
   pairCooldown: 0.4,
   /** Δv (m/s) below which no damage is taken and Δv at which a part is destroyed. */

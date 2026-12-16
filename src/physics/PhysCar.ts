@@ -117,6 +117,8 @@ export class PhysCar {
    * carry the car past what the next corner allows.
    */
   feelRoom = 1;
+  /** 拇指模式的刹车计划：前方弯需要的匀减速度占最大刹车的比例（feelPedals；0 = 不用刹）。 */
+  brakePlan = 0;
   boostTimer = 0;
   boostLevel = 0;
   /** Seconds spent stuck / facing the wrong way (forward-only cars reset themselves). */

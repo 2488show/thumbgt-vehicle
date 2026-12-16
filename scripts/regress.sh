@@ -26,6 +26,10 @@ mkdir -p .tmp
   (cd .tmp/rt && timeout 300 node roadtests.js pilot 2>&1 | grep -E "hold @|switch @|steer @" | head -24)
   echo "## 低速回正：满舵 1.3 秒冲进草地擦墙再松手（倒滑秒数、几秒后回正、复位）"
   (cd .tmp/rt && timeout 300 node roadtests.js recover 2>&1 | grep -E "recover:|FAIL" | head -12)
+  echo "## 擦墙：不转向以 5°/15°/30°/45°/90° 撞直墙（路边救险关掉），撞后 1.5 s 内最低速度占撞前的比例"
+  (cd .tmp/rt && timeout 120 node roadtests.js scrape edge=0 2>&1 | grep -E "^scrape")
+  echo "## 满舵久按：直道上 40/60/80 km/h 满舵 1.8 s 再松手，车身对路最大角度、撞墙后剩下的速度"
+  (cd .tmp/rt && timeout 120 node roadtests.js lockroad 2>&1 | grep -E "^lockroad")
   echo "## 驱动形式：同一台疾风改成后驱/四驱/前驱，0-100 和起步 15 秒的距离"
   (cd .tmp/rt && timeout 120 node roadtests.js drive 2>&1 | grep -vE "^===|^   " | head -10)
   echo "## 脚本拇指跑圈：最快圈、最高/平均/最低时速、出界次数/秒、车碰车、碰护栏次数/秒、自旋、最大侧倾、硬弯离地占比"
@@ -34,6 +38,11 @@ mkdir -p .tmp
       printf '%-13s %-8s ' "$t" "$c"
       (cd .tmp/race && timeout 200 node race.js "$t" 2 pilot ai=0 car="$c" session=practice max=600 eager=1.5 lag=9 | tail -1 | sed -E 's/^P1 ... [^ ]+ +[^ ]* *\* //; s/ latErr.*//; s/laps 2 //')
     done
+  done
+  echo "## 松手不转向（只在离护栏 1.5 m 内才像脚本拇指那样转一下）：疾风一圈，看自动刹车/擦墙"
+  for t in rally-test alpine-snow brands-touge noris; do
+    printf '%-13s hands    ' "$t"
+    (cd .tmp/race && timeout 200 node race.js "$t" 1 hands wall=1.5 ai=0 car=jifeng session=practice max=300 | tail -1 | sed -E 's/^P1 ... [^ ]+ +[^ ]* *\* //; s/ latErr.*//; s/laps 1 //')
   done
   echo "## 手感方案（physics/feelPresets.ts）：键都是滑杆、默认是哪一套；每套在两条路上的疾风"
   (cd .tmp/rt && timeout 60 node roadtests.js presets 2>&1 | tail -1)

@@ -27,7 +27,9 @@ import {
 import { MISC, type CarTune } from './tuning';
 import { PILOT, bodySlip, feelApply, feelBlend, feelFoot, feelPedals, feelPrepare, feelSteer } from './Feel';
 
-const _pedals = { throttle: 0, brake: 0, auto: false };
+const _pedals = { throttle: 0, brake: 0, auto: false, hard: false };
+/** 拇指模式自动踏板的脚速（每秒踏板行程）：渐进刹车时踩下、松开刹车和收油的最快速度。兜底满刹时用 9、12 和 14。 */
+export const AUTO_FOOT = { brakeIn: 2.5, brakeOut: 5, liftOff: 4 };
 
 export interface SimContext {
   track: TrackSpline;
@@ -210,6 +212,9 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
   } else car.pinT = Math.max(0, car.pinT - dt);
   if (speedAbs > 8) car.backTries = 0;
   const backing = car.backTimer > 0;
+  // 给界面读的“正在自动倒车脱困”（CarState 的类型不归物理包改，挂在 engine 上一个可选字段）：
+  //   (car.engine as { backing?: boolean }).backing
+  (eng as { backing?: boolean }).backing = backing;
   // Hands off and pointing the wrong way at low speed (swung round off a barrier, backed out still crooked): the
   // car turns itself back onto the road. Only below 12 m/s, only past 45° off the road, and only while the thumb is
   // nearly centred, so it never fights a player who is steering.
@@ -319,6 +324,8 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
   let throttle = clamp01(input.throttle);
   let brake = clamp01(input.brake);
   let autoBrake = false;
+  // 拇指模式的渐进刹车：脚动得慢一些（收油、踩刹车都不一下到底）；只有兜底的“最后一刻满刹”才用快脚。
+  let softPedals = false;
   if (autoThr) {
     // The right foot is automatic: flat unless the driver is on the brake.
     throttle = brake > 0.05 ? 0 : 1;
@@ -338,6 +345,7 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
     brake = speedAbs > 3.5 ? 0.4 : 0;
   }
   car.feelRoom = 1;
+  car.brakePlan = 0;
   if (assists.brakingAssist && racing && !car.frozen && st.track.forwardSpeed > 9) {
     if (arcade) {
       // The feel model's foot: brakes for the slowest corner in reach on the line the car can actually drive.
@@ -345,6 +353,7 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
       throttle = Math.min(_pedals.throttle, feelFoot(car));
       brake = _pedals.brake;
       autoBrake = _pedals.auto;
+      softPedals = !_pedals.hard;
     } else {
       // Plain braking assist for the tyre model (pedals preset).
       const v = st.track.forwardSpeed;
@@ -428,9 +437,9 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
       car.autoThrottleLevel = throttle;
       car.autoBrakeLevel = 0;
     } else {
-      car.autoBrakeLevel += clamp(brake - car.autoBrakeLevel, -12 * dt, 9 * dt);
+      car.autoBrakeLevel += clamp(brake - car.autoBrakeLevel, -(softPedals ? AUTO_FOOT.brakeOut : 12) * dt, (softPedals ? AUTO_FOOT.brakeIn : 9) * dt);
       const thrTarget = car.autoBrakeLevel > 0.04 || handbrake > 0 ? 0 : throttle;
-      car.autoThrottleLevel += clamp(thrTarget - car.autoThrottleLevel, -14 * dt, 5.5 * dt);
+      car.autoThrottleLevel += clamp(thrTarget - car.autoThrottleLevel, -(softPedals ? AUTO_FOOT.liftOff : 14) * dt, 5.5 * dt);
       brake = car.autoBrakeLevel;
       throttle = car.autoThrottleLevel;
     }
