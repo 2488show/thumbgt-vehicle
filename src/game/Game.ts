@@ -204,6 +204,10 @@ export class Game {
       if (!down && this.chase.accFeel > 0.25) this.exhaustPop(true); // [丙]
     };
     this.sound.onPop = (big) => this.exhaustPop(big);
+    // A hard landing is felt in the hand (front axle only, so it buzzes once per landing).
+    this.sound.onLand = (strength, rear) => {
+      if (!rear && strength > 0.35) buzz('wall', Math.min(1, strength));
+    };
     this.sound.onBlowOff = () => {
       const car = this.player();
       if (car) this.fx.word(SPRITE.hiss, car.position, 1.2, 0.6);
@@ -570,6 +574,7 @@ export class Game {
       // The ghost: the same car, see-through, on the line of the best run.
       const spec = specOf(s.carId);
       const ghostView = buildCarMesh(spec, 0xffffff, 0xffffff, 0xffffff);
+      ghostView.setInteriorView?.(true); // the ghost needs no crew or cabin
       this.ghost = new GhostCar(ghostView.root);
       this.ghost.setRun(this.stageBest?.frames ?? null);
       this.sessionGroup.add(this.ghost.root);
@@ -597,11 +602,6 @@ export class Game {
     // [乙] end
     this.phase = 'grid';
     race.startProcedure();
-    if (!this.settings.seenHelp) {
-      this.hud.tip('按住屏幕任意处，左右拉 = 车尾甩多少 · 松手回正', 8);
-      this.settings.seenHelp = true;
-      saveSettings(this.settings);
-    }
   }
 
   private subscribe(world: World): void {
