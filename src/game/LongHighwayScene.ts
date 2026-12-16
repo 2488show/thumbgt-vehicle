@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import type { TrackSpline, TrackSample } from '../core/track/TrackSpline';
 import type { HighwayBiome, TrackDefinition } from '../core/types';
+import { makeRoadMaterial } from './vis/road';
 import { getChaletWindowTex, getPassSignTex, getRallyTapeTex, getRoadTextures } from './RallyMaterials';
 import { INK, PAL, Soup, lin, noise2, rng } from './toon';
 import { buildStageFeatures, stageFeatureSignature, tickStageFeatures, type StageFeatures } from './TrackScene';
@@ -318,14 +319,13 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     startSm.tangent.z * 0.85 + startSm.left.z * 0.52,
   ).normalize();
 
-  const texDirt = getRoadTextures('dirt');
-  const texAlpine = getRoadTextures('alpine');
-  const texSnow = getRoadTextures('snow');
+  // [④ 路] 路面材质：0 森林砂石、1 悬崖柏油、2 草甸砂石、3 雪（vis/road）。
+  const roadW = startSm.width;
   const roadMats = [
-    new THREE.MeshStandardMaterial({ map: texDirt.map, normalMap: texDirt.normalMap, normalScale: new THREE.Vector2(0.55, 0.55), roughnessMap: texDirt.roughnessMap, roughness: 0.96, metalness: 0.01 }),
-    new THREE.MeshStandardMaterial({ map: texAlpine.map, normalMap: texAlpine.normalMap, normalScale: new THREE.Vector2(0.45, 0.45), roughnessMap: texAlpine.roughnessMap, roughness: 0.82, metalness: 0.02 }),
-    new THREE.MeshStandardMaterial({ map: texDirt.map, normalMap: texDirt.normalMap, normalScale: new THREE.Vector2(0.52, 0.52), roughnessMap: texDirt.roughnessMap, roughness: 0.95, metalness: 0.01 }),
-    new THREE.MeshStandardMaterial({ map: texSnow.map, normalMap: texSnow.normalMap, normalScale: new THREE.Vector2(0.58, 0.58), roughnessMap: texSnow.roughnessMap, roughness: 0.84, metalness: 0.01 }),
+    makeRoadMaterial('dirt', { width: roadW }),
+    makeRoadMaterial('tarmac', { width: roadW }),
+    makeRoadMaterial('dirt', { width: roadW }),
+    makeRoadMaterial('snow', { track, width: roadW }),
   ];
   const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.02 });
   const propVColMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02 });
