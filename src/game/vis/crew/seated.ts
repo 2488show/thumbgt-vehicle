@@ -13,10 +13,10 @@
  * - 两人：上身随横向加速度往弯外晃（弹簧，有滞后），过坎时头和上身往下一沉；
  * - 领航员：大部分时间低头看路书，隔几秒抬头看一眼路，急弯里抬头。
  *
- * 三角形：每人约 2.1k，两人约 4.2k（见 `SeatedCrewKit.triangles`）。
+ * 三角形：两人合计约 4.8k（原来约 2.9k），见 `SeatedCrewKit.triangles`。
  */
 import * as THREE from 'three';
-import { Acc, V, between, bentPath, clamp, eul, lin, loft, mat, mix, rotAbout, sweep, type RGB } from './geom';
+import { Acc, V, between, clamp, eul, lin, loft, mat, mix, rotAbout, sweep, type RGB } from './geom';
 
 /** CarMesh 的 BodyFrame 里我们用到的那几项（不直接引用 CarMesh，免得循环依赖）。 */
 export interface CrewFrame {
@@ -304,9 +304,9 @@ export function crewPalette(hero: boolean, teal: number, coral: number, base?: n
 export function sleeveStripe(pal: CrewPalette, u: number, w: number, base: RGB): RGB {
   let d = u - Math.round(u);
   d /= w;
-  if (d >= -0.5 && d < 0.05) return pal.teal;
-  if (d >= 0.05 && d < 0.17) return pal.navy;
-  if (d >= 0.17 && d < 0.5) return pal.coral;
+  if (d >= -0.5 && d < -0.15) return pal.teal;
+  if (d >= -0.15 && d < 0.25) return pal.navy;
+  if (d >= 0.25 && d < 0.5) return pal.coral;
   return base;
 }
 
@@ -325,7 +325,7 @@ export function addHelmet(acc: Acc, pal: CrewPalette, at: THREE.Matrix4, part: n
   lip.scale(S.x, 1, S.z);
   acc.geo(lip, pal.black, at.clone().multiply(mat(V(0, R * Math.cos(Math.PI * 0.8) * S.y + 0.002, 0))), part);
   // 下巴护罩：往前下方鼓出来。
-  const chin = new THREE.SphereGeometry(R * 0.72, Math.round(12 * detail), Math.round(7 * detail), 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.65);
+  const chin = new THREE.SphereGeometry(R * 0.72, Math.round(10 * detail), Math.round(5 * detail), 0, Math.PI * 2, Math.PI * 0.35, Math.PI * 0.65);
   chin.scale(0.92, 0.7, 0.95);
   acc.geo(chin, (p) => (p.y < -R * 0.4 ? pal.carbon : pal.helmet), at.clone().multiply(mat(V(0, -0.055, 0.045))), part, true);
   // 护目镜：深色，上沿一道天空反光。
@@ -354,7 +354,7 @@ export function addHelmet(acc: Acc, pal: CrewPalette, at: THREE.Matrix4, part: n
 
 /** 一只简化手套（车外远看用）：黑色，手背白色护片。out = 手背朝向。 */
 function addMitt(acc: Acc, pal: CrewPalette, at: THREE.Vector3, out: THREE.Vector3, part: number): void {
-  const g = new THREE.SphereGeometry(0.044, 8, 6);
+  const g = new THREE.SphereGeometry(0.044, 7, 5);
   g.scale(1, 0.85, 1.25);
   const q = new THREE.Quaternion().setFromUnitVectors(V(0, 1, 0), out.clone().normalize());
   acc.geo(g, (_p, n) => (n.y > 0.45 ? pal.gloveBack : pal.glove), mat(at, q), part, true);
@@ -418,7 +418,7 @@ function buildSeated(acc: Acc, o: SeatedCrewOpts, x: number, driver: boolean): P
   for (const s of [1, -1]) {
     const c = V(x + s * 0.17, shY - 0.025, shZ);
     shoulders.push(c);
-    const g = new THREE.SphereGeometry(0.078, 10, 8);
+    const g = new THREE.SphereGeometry(0.078, 9, 6);
     g.scale(1.0, 0.92, 1.0);
     acc.geo(g, (p) => (p.x * s > 0.035 && p.y > -0.03 && p.y < 0.02 ? pal.teal : suit), mat(c), BODY, true);
   }
@@ -472,12 +472,12 @@ function buildSeated(acc: Acc, o: SeatedCrewOpts, x: number, driver: boolean): P
     const up = [sh0, elbow];
     const fore = [elbow, hand];
     const col = (_p: THREE.Vector3, _n: THREE.Vector3, uv: THREE.Vector2): RGB => sleeveStripe(pal, uv.x, 0.22, suit);
-    const p1 = bentPath(up[0], up[0].clone().lerp(up[1], 0.5), up[1], 2, 2, 0.001);
-    acc.geo(sweep(p1, p1.map((_, i) => 0.056 - (i / (p1.length - 1)) * 0.01), 10, out, false, true), col, undefined, BODY, true);
+    const p1 = [up[0], up[0].clone().lerp(up[1], 0.5), up[1]];
+    acc.geo(sweep(p1, [0.056, 0.052, 0.046], 10, out, false, true), col, undefined, BODY, true);
     const p2 = [fore[0], fore[0].clone().lerp(fore[1], 0.5), fore[0].clone().lerp(fore[1], 0.82), fore[1]];
     acc.geo(sweep(p2, [0.047, 0.044, 0.04, 0.038], 10, out, true, false), (p, n, uv) => (uv.y > p2[0].distanceTo(p2[2]) - 0.005 ? pal.navy : col(p, n, uv)), undefined, P_STATIC, true);
     // 肘：圆顶（盖住两段管子的接缝）。
-    acc.geo(new THREE.SphereGeometry(0.048, 8, 6), suit, mat(elbow), P_STATIC);
+    acc.geo(new THREE.SphereGeometry(0.048, 7, 5), suit, mat(elbow), P_STATIC);
     addMitt(acc, pal, hand, handOut, P_STATIC);
   };
   if (driver) {
@@ -505,8 +505,8 @@ function buildSeated(acc: Acc, o: SeatedCrewOpts, x: number, driver: boolean): P
     const h0 = V(x + s * 0.09, hip.y + 0.03, hip.z + 0.06);
     const knee = V(x + s * 0.11, hip.y + 0.13, hip.z + 0.45);
     const foot = V(x + s * 0.1, F.floorY + 0.07, hip.z + 0.78);
-    const p = bentPath(h0, knee, foot, 2, 2, 0.05);
-    acc.geo(sweep(p, p.map((_, i) => 0.072 - (i / (p.length - 1)) * 0.024), 8, V(s, 0, 0)), (pp, n, uv) => sleeveStripe(pal, uv.x, 0.2, mix(suit, pal.suitShade, 0.4)), undefined, P_STATIC, true);
+    const p = [h0, knee, foot];
+    acc.geo(sweep(p, [0.072, 0.062, 0.048], 6, V(s, 0, 0)), (_pp, _n, uv) => sleeveStripe(pal, uv.x, 0.3, mix(suit, pal.suitShade, 0.4)), undefined, P_STATIC, true);
     acc.geo(new THREE.BoxGeometry(0.08, 0.07, 0.2), pal.black, mat(foot.clone().add(V(0, -0.02, 0.06))), P_STATIC);
   }
 

@@ -12,7 +12,7 @@
  *
  * 坐标：原点在两脚中间的地面，+y 向上，面朝 +z，身高约 1.72 m（seed 会在 ±5% 内变化）。
  * 几何体带 position / normal / color / uv（uv 全 0），非索引，材质只用顶点色（MeshStandardMaterial，无描边）。
- * 三角形：站立约 560，举旗约 620（`figureTriangles` 可查）。
+ * 三角形：约 490（抱臂便装）到 840（冬装举旗），工作人员站立约 670（`figureTriangles` 可查）。
  *
  * outfit：
  *   'vest'   工作人员：深色外套 + 荧光黄绿反光背心（两道银色反光条），棒球帽；

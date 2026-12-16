@@ -7,7 +7,7 @@
  *   长护腕带一条魔术贴。
  * - 两条胳膊 + 两只手套是一个网格、一次绘制（原来是 8 个网格）：袖子用贴图，手套用顶点色（贴图里留了一块纯白）。
  *
- * 三角形：每条胳膊约 1.0k，每只手套约 1.1k，合计约 4.2k。
+ * 三角形：每条胳膊约 0.9k，每只手套约 1.35k，合计约 4.5k（原来约 1.8k、8 个网格）。
  *
  * 用法（CockpitRig 里）：
  *   const arms = new CockpitArms({ teal, coral });  group.add(arms.mesh);
@@ -82,12 +82,14 @@ function makeArmTex(teal: number, coral: number): THREE.CanvasTexture {
     g.fillStyle = col;
     for (const off of [-1, 0, 1]) g.fillRect((u0 + off) * W, y0 - 6, (u1 - u0) * W, y1 - y0 + 12);
   };
-  band(-0.085, 0.0, toCss(teal));
-  band(0.0, 0.018, '#1c2840');
-  band(0.018, 0.075, toCss(coral));
+  // 参考帧里袖子顶上的条纹很宽（约占看得见的一面的四成）：深蓝宽带，两边青绿和红。
+  band(-0.135, -0.055, toCss(teal));
+  band(-0.055, 0.045, '#1c2840');
+  band(0.045, 0.1, toCss(coral));
+  band(0.1, 0.112, '#1c2840');
   // 条纹边上的车缝线。
   g.fillStyle = 'rgba(20,26,36,0.28)';
-  for (const u of [-0.085, 0.075]) for (const off of [0, 1]) g.fillRect((u + off) * W - 1, y0, 2, y1 - y0);
+  for (const u of [-0.135, 0.112]) for (const off of [0, 1]) g.fillRect((u + off) * W - 1, y0, 2, y1 - y0);
   // 内侧接缝。
   g.fillStyle = 'rgba(20,26,36,0.18)';
   g.fillRect(0.5 * W - 1, y0, 2, y1 - y0);
@@ -312,7 +314,7 @@ export class CockpitArms {
       return 0.056 - ((t - 0.7) / 0.3) * 0.014;
     };
     // 外侧（条纹）方向：朝外、朝上。
-    _q.set(side * 0.45, 1, -0.3).normalize();
+    _q.set(side * 0.35, 1, -0.2).normalize();
     const all = [...path, cuffA, wrist.clone().lerp(cuffB, 0.4), cuffB];
     const radii = [...path.map((_, k) => radius(k)), 0.046, 0.047, 0.046];
     // 褶皱：肘弯内侧和前臂靠腕处布料堆起来（只在背着条纹的一侧，幅度几毫米）。
