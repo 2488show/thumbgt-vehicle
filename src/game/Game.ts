@@ -222,6 +222,7 @@ export class Game {
   private applySettings(): void {
     this.sound.setVolume(this.settings.volume);
     this.sound.setMuted(this.settings.muted);
+    this.sound.setRinger(this.settings.loud === false ? 'mix' : 'loud');
     this.setPixelRatio();
     this.hud.prefs(this.settings); // [丁] 震动、闪光、底盘仪表、拇指轨迹的开关
     // A feel slider takes effect at once, even mid-race.

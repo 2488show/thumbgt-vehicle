@@ -464,7 +464,7 @@ export class Menu {
     });
   }
 
-  private toggle(parent: HTMLElement, label: string, key: 'vibrate' | 'flash' | 'chassis' | 'thumbGuide'): void {
+  private toggle(parent: HTMLElement, label: string, key: 'vibrate' | 'flash' | 'chassis' | 'thumbGuide' | 'loud'): void {
     el('span', '', parent, label);
     const o = el('div', 'opt', parent);
     for (const [text, v] of [
@@ -485,6 +485,9 @@ export class Menu {
     const d = this.dialog();
     el('h2', '', d, '设置');
     this.audioLines(d);
+    const lo = el('div', 'opts', d);
+    this.toggle(lo, '静音键打开时也出声', 'loud');
+    el('div', 'small', d, '开：苹果手机拨到静音也有声音，但会暂停你在听的音乐。关：和别的音乐一起放，静音键打开时没有声音。');
     el('div', 'sec', d, '反馈');
     const fb = el('div', 'opts', d);
     this.toggle(fb, canVibrate() ? '震动' : '震动（苹果：试验）', 'vibrate');

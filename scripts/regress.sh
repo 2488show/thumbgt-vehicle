@@ -13,6 +13,8 @@ mkdir -p .tmp
   echo "# 回归 $LABEL  $(date '+%F %T')  $(git rev-parse --short HEAD 2>/dev/null)"
   echo "## 类型检查"
   npx tsc --noEmit 2>&1 | head -20 && echo "通过"
+  echo "## 调参清单"
+  node tools/gen-tuning.mjs --check 2>&1 | tail -1
   echo "## 构建"
   npx vite build 2>&1 | grep -E "built in|error|Error" | head -5
   rm -rf .tmp/rt .tmp/race

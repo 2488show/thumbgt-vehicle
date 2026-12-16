@@ -27,6 +27,8 @@ export interface Settings {
   feel: string;
   /** Buzz the phone (Android vibrate; the iPhone switch trick). */
   vibrate: boolean;
+  /** Sound with the iPhone's silent switch on (true), at the cost of pausing other apps' music; or mix with it (false). */
+  loud: boolean;
   /** A short flash at the screen edge and a jolt of the gauge in place of (or with) the buzz. */
   flash: boolean;
   /** The little chassis gauge (suspension, tyre loads, weight). */
@@ -39,7 +41,7 @@ export interface Settings {
 
 const KEY = 'thumb-gt.v5';
 
-export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'brands-touge', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, flash: true, chassis: true, thumbGuide: true, driftBest: {} });
+export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'brands-touge', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {} });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();

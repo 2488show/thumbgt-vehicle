@@ -6,6 +6,7 @@ import { LOOK, type Settings } from './settings';
 import { specOf } from '../core/cars';
 import { CONTROL_PRESETS } from '../core/controls';
 import { ARC, PILOT } from '../physics/CarSim';
+import { askShare } from '../physics/Feel';
 import type { CarState, World } from '../core/types';
 import type { ControlsView } from './Controls';
 import { HAPTIC, buzz, type Buzz } from './haptic';
@@ -18,11 +19,7 @@ const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(
  * PILOT.gripZone), so a change of those numbers moves the guide with it. If the feel model is moved to
  * src/physics/Feel.ts and exports its curve, call that here instead (one place).
  */
-export const askShare = (ax: number, full: number): number => {
-  const a = clamp(ax, 0, 1);
-  const k = clamp(ARC.steerAngle / (full * Math.max(PILOT.gripZone, 0.1)), 0.05, 0.9);
-  return k * a + (1 - k) * a * a * a;
-};
+export { askShare };
 
 /** Inverse of askShare: the thumb share that asks for `share` of the full angle (1 if out of reach). */
 const thumbFor = (share: number, full: number): number => {

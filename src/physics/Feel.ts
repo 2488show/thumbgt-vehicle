@@ -125,13 +125,17 @@ export const bodySlip = (car: PhysCar): number => {
   return Math.atan2(-vLat, vLong);
 };
 
+/** 拇指横拉量（0..1）→ 想要的角度占满角度的比例。界面和录制器也用这一条，别处不要再抄一份。 */
+export const askShare = (ax: number, full: number): number => {
+  const a = clamp(ax, 0, 1);
+  const k = clamp(ARC.steerAngle / (full * Math.max(PILOT.gripZone, 0.1)), 0.05, 0.9);
+  return k * a + (1 - k) * a * a * a;
+};
+
 /** 拇指 → 想要的甩尾角：一条连续曲线，中间平缓（转向），往外变陡（甩尾），再按速率限制让车尾“甩过去”。 */
 export const feelSteer = (car: PhysCar, steerIn: number, dt: number): number => {
-  const ax = Math.abs(steerIn);
   const full = fullAngle(car);
-  const z = PILOT.gripZone;
-  const k = clamp(ARC.steerAngle / (full * Math.max(z, 0.1)), 0.05, 0.9);
-  const want = Math.sign(steerIn) * full * (k * ax + (1 - k) * ax * ax * ax);
+  const want = Math.sign(steerIn) * full * askShare(Math.abs(steerIn), full);
   const d = want - car.pilotEase;
   const back = Math.abs(want) < Math.abs(car.pilotEase);
   const lim = (back ? ARC.easeBack : ARC.easeOut) * dt;

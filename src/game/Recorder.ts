@@ -36,6 +36,7 @@ import { CONTROL_PRESETS } from '../core/controls';
 import { specOf } from '../core/cars';
 import type { CarState, DriverInput, SurfaceType, World } from '../core/types';
 import { ARC, PILOT } from '../physics/CarSim';
+import { askShare } from '../physics/Feel';
 import { LOOK, TUNABLES, type Settings } from './settings';
 import type { ControlsView } from './Controls';
 
@@ -364,9 +365,7 @@ const fullAngle = (car: CarState): number => Math.max(ARC.steerAngle + 0.05, (CO
 
 /** The angle the thumb asks for (rad, signed), on the feel model's input curve, before the tail's swing limit. */
 const wantAngle = (steer: number, full: number): number => {
-  const ax = Math.min(1, Math.abs(steer));
-  const k = clamp(ARC.steerAngle / (full * Math.max(PILOT.gripZone, 0.1)), 0.05, 0.9);
-  return Math.sign(steer) * full * (k * ax + (1 - k) * ax * ax * ax);
+  return Math.sign(steer) * full * askShare(Math.abs(steer), full);
 };
 
 /** Slide angle (rad, signed): nose against the direction of travel. */
