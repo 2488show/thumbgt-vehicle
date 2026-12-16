@@ -7,7 +7,7 @@
  *
  * 所有方案都跑在同一个内核上（physics/Feel.ts：力经四个轮子落地、没有假推力、发动机曲线决定加速）。
  * 每个方案都写全 arc.* / pilot.* / game.timeScale，切换时不会留下上一个方案的值。
- * 默认值（settings.ts 的滑杆默认）就是“爽感高抓”。
+ * 只留两套：拟真、次拟真（默认，id 仍是 'grippy'，老存档不受影响）。默认值（settings.ts 的滑杆默认）就是次拟真。
  */
 export interface FeelPreset {
   id: string;
@@ -28,27 +28,9 @@ const COMMON = {
 
 export const FEEL_PRESETS: FeelPreset[] = [
   {
-    id: 'current',
-    name: '现状',
-    note: '接近 12-16 的手感：2.2 g 转弯、整体速度 1.3 倍。假推力已经去掉；侧倾中心提到 0.24 米才不翻',
-    values: {
-      ...COMMON,
-      'arc.grip': 2.2,
-      'arc.gripDrift': 0.35,
-      'arc.scrub': 0.03,
-      'arc.sweetPush': 0.22,
-      'arc.entry': 0.84,
-      'arc.kb': 110,
-      'arc.kd': 17,
-      'arc.rollCentre': 0.24,
-      'arc.circle': 0.6,
-      'game.timeScale': 1.3,
-    },
-  },
-  {
     id: 'rally',
     name: '拟真',
-    note: '拉力拟真：柏油 1.3 g、砂石约 0.9 g，真实时间。甩尾掉速多，驱动形式差异最明显',
+    note: '贴近真车：砂石上抓地少、甩尾掉速多，前驱、后驱、四驱差别最明显。要提前刹、用油门把车尾控住',
     values: {
       ...COMMON,
       'arc.grip': 1.3,
@@ -64,27 +46,9 @@ export const FEEL_PRESETS: FeelPreset[] = [
     },
   },
   {
-    id: 'middle',
-    name: '中间',
-    note: '两者之间：柏油 1.65 g，真实时间',
-    values: {
-      ...COMMON,
-      'arc.grip': 1.65,
-      'arc.gripDrift': 0.3,
-      'arc.scrub': 0.05,
-      'arc.sweetPush': 0.16,
-      'arc.entry': 0.87,
-      'arc.kb': 85,
-      'arc.kd': 15,
-      'arc.rollCentre': 0.18,
-      'arc.circle': 0.7,
-      'game.timeScale': 1,
-    },
-  },
-  {
     id: 'grippy',
-    name: '高抓',
-    note: '爽感高抓（默认）：柏油 2.1 g，真实时间，侧倾中心 0.21 米防翻',
+    name: '次拟真',
+    note: '逼近现实（默认）：同一套真车物理，抓地和出弯推力放宽一档，甩起来更顺、更容易连着漂',
     values: {
       ...COMMON,
       'arc.grip': 2.1,

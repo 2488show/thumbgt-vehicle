@@ -29,8 +29,14 @@ export interface StageTargets {
 
 const up = (t: number): number => Math.ceil(t * 10) / 10;
 
-export const stageTargets = (track: TrackDefinition, carId: string): StageTargets => {
-  const base = BOT_STAGE_TIME[track.id]?.[carId] ?? track.referenceLapTime * 1.08;
+/**
+ * 表里的基准是次拟真（默认手感）。拟真抓地低、甩尾掉速多，同一个机器人慢约 21%（三条赛段测得 1.20–1.22），
+ * 奖牌时间按同样比例放宽，两种手感拿金牌的难度一样。
+ */
+export const FEEL_PACE: Record<string, number> = { grippy: 1, rally: 1.21 };
+
+export const stageTargets = (track: TrackDefinition, carId: string, feel = 'grippy'): StageTargets => {
+  const base = (BOT_STAGE_TIME[track.id]?.[carId] ?? track.referenceLapTime * 1.08) * (FEEL_PACE[feel] ?? 1);
   return { gold: up(base * MEDAL_FACTOR.gold), silver: up(base * MEDAL_FACTOR.silver), bronze: up(base * MEDAL_FACTOR.bronze) };
 };
 

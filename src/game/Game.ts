@@ -513,8 +513,8 @@ export class Game {
     const physics = new VehiclePhysics();
     const ai = new AIDrivers();
     const race = new StageDirector();
-    this.stageBest = loadBest(this.trackDef.id, s.carId);
-    this.targets = stageTargets(this.trackDef, s.carId);
+    this.stageBest = loadBest(this.trackDef.id, s.carId, s.feel);
+    this.targets = stageTargets(this.trackDef, s.carId, s.feel);
     if (this.notesFor !== this.trackDef.id) {
       this.notes = buildPacenotes(this.spline);
       this.notesFor = this.trackDef.id;
@@ -697,7 +697,7 @@ export class Game {
     this.hud.setVisible(false);
     const end = this.stageEnd;
     const time = end?.time ?? me.finishTime;
-    const targets = this.targets ?? stageTargets(this.trackDef, this.settings.carId);
+    const targets = this.targets ?? stageTargets(this.trackDef, this.settings.carId, this.settings.feel);
     this.menu.showStage({
       time,
       medal: medalFor(time, targets),
@@ -724,7 +724,7 @@ export class Game {
     let saved = true;
     if (newBest) {
       const best: StageBest = { ...run, frames: this.ghostRec.take(), at: Date.now() };
-      saved = saveBest(this.trackDef.id, this.settings.carId, best);
+      saved = saveBest(this.trackDef.id, this.settings.carId, best, this.settings.feel);
       this.stageBest = best;
     }
     this.stageEnd = { time: run.time, newBest: newBest && !!prev, prev: prev?.time ?? 0, splits: run.splits, prevSplits: prev?.splits ?? [], saved };

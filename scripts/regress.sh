@@ -37,7 +37,7 @@ mkdir -p .tmp
   done
   echo "## 手感方案（physics/feelPresets.ts）：键都是滑杆、默认是哪一套；每套在两条路上的疾风"
   (cd .tmp/rt && timeout 60 node roadtests.js presets 2>&1 | tail -1)
-  for p in current rally middle grippy; do
+  for p in rally grippy; do
     for t in brands-touge noris; do
       printf '%-8s %-13s ' "$p" "$t"
       (cd .tmp/race && timeout 200 node race.js "$t" 2 pilot ai=0 car=jifeng preset=$p session=practice max=600 eager=1.5 lag=9 | tail -1 | sed -E 's/^P1 ... [^ ]+ +[^ ]* *\* //; s/ latErr.*//; s/laps 2 //; s/\[.*\]//')

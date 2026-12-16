@@ -44,7 +44,7 @@ export interface Settings {
 
 const KEY = 'thumb-gt.v6';
 
-export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: '', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'chase' });
+export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: 'grippy', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'chase' });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();
@@ -54,6 +54,8 @@ export const loadSettings = (): Settings => {
   } catch {
     /* private mode or sandbox without storage: play with defaults */
   }
+  // Only two feel presets are left (拟真, 次拟真): a save that points at one that was removed gets 次拟真.
+  if (s.feel !== 'rally' && s.feel !== 'grippy') s.feel = 'grippy';
   return s;
 };
 

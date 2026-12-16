@@ -21,11 +21,12 @@ export interface StageBest extends StageRun {
   at: number;
 }
 
-const keyOf = (trackId: string, carId: string): string => `${KEY}:${trackId}:${carId}`;
+/** 最好成绩按手感分开记：拟真和次拟真的影子车不混在一起（次拟真沿用原来的键，老成绩还在）。 */
+const keyOf = (trackId: string, carId: string, feel = 'grippy'): string => `${KEY}:${trackId}:${carId}${feel === 'grippy' ? '' : `:${feel}`}`;
 
-export const loadBest = (trackId: string, carId: string): StageBest | null => {
+export const loadBest = (trackId: string, carId: string, feel = 'grippy'): StageBest | null => {
   try {
-    const raw = localStorage.getItem(keyOf(trackId, carId));
+    const raw = localStorage.getItem(keyOf(trackId, carId, feel));
     if (!raw) return null;
     const b = JSON.parse(raw) as StageBest;
     return b && b.time > 0 && Array.isArray(b.frames) && Array.isArray(b.trace) ? b : null;
@@ -34,9 +35,9 @@ export const loadBest = (trackId: string, carId: string): StageBest | null => {
   }
 };
 
-export const saveBest = (trackId: string, carId: string, best: StageBest): boolean => {
+export const saveBest = (trackId: string, carId: string, best: StageBest, feel = 'grippy'): boolean => {
   try {
-    localStorage.setItem(keyOf(trackId, carId), JSON.stringify(best));
+    localStorage.setItem(keyOf(trackId, carId, feel), JSON.stringify(best));
     return true;
   } catch {
     return false;

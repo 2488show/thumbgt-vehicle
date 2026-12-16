@@ -291,8 +291,8 @@ export class Menu {
     for (const o of this.optButtons) o.b.classList.toggle('sel', (this.s as unknown as Record<string, unknown>)[o.key] === o.value);
     const course = COURSES.find((c) => c.id === this.s.trackId) ?? COURSES[0];
     // The stage: the medal times for this car, and the best run so far (with its medal).
-    const t = stageTargets(course, spec.id);
-    const run = loadBest(course.id, spec.id);
+    const t = stageTargets(course, spec.id, this.s.feel);
+    const run = loadBest(course.id, spec.id, this.s.feel);
     const m = run ? medalFor(run.time, t) : null;
     this.pbLine.innerHTML =
       `<span class="tg"><b class="gold">金</b> ${formatTime(t.gold)} · <b class="silver">银</b> ${formatTime(t.silver)} · <b class="bronze">铜</b> ${formatTime(t.bronze)}</span>` +
@@ -313,7 +313,8 @@ export class Menu {
         const note = choosePreset(this.s, p.id);
         this.cb.onChange();
         for (const x of this.root.querySelectorAll<HTMLButtonElement>('button[data-feel]')) x.classList.toggle('sel', x.dataset.feel === this.s.feel);
-        this.toast(`手感方案「${p.name}」：${note}`);
+        this.toast(`手感「${p.name}」：${note}`);
+        this.refresh();
         onPick?.();
       });
     }
@@ -529,7 +530,7 @@ export class Menu {
     const note = el('div', 'feelnote', d);
     const sync = (): void => {
       const p = FEEL_PRESETS.find((x) => x.id === this.s.feel);
-      note.textContent = p ? `「${p.name}」：${p.note}` : '还没选手感方案：现在用的是滑杆的默认值。点上面的按钮切换，同一条路连跑几次比较。';
+      note.textContent = p ? `「${p.name}」：${p.note}` : '';
     };
     const tune = el('div', 'tune', d);
     const rows: { id: string; input: HTMLInputElement; val: HTMLElement; mark: HTMLElement }[] = [];
