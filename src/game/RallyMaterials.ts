@@ -551,3 +551,187 @@ export function getChaletWindowTex(): { map: THREE.CanvasTexture; emissiveMap: T
   texCache.set(`${key}:em`, emissiveMap);
   return { map, emissiveMap };
 }
+
+/* ───────────────────────── livery atlas (one texture, one draw call per car) ───────────────────────── */
+
+/** Regions of the livery atlas, in canvas pixels (x, y, w, h) on a 1024×1024 sheet. */
+export const LIVERY_RECTS = {
+  sideL: [0, 0, 1024, 256],
+  sideR: [0, 256, 1024, 256],
+  roof: [0, 512, 256, 256],
+  hood: [256, 512, 256, 256],
+  plate: [512, 512, 256, 96],
+  quarter: [768, 512, 128, 128],
+  banner: [512, 640, 512, 64],
+  blank: [512, 704, 64, 64],
+} as const;
+export type LiveryRect = keyof typeof LIVERY_RECTS;
+
+/** UV rectangle [u0, v0, u1, v1] (v0 = bottom) of an atlas region, for three's flipped canvas textures. */
+export function liveryUv(name: LiveryRect): [number, number, number, number] {
+  const [x, y, w, h] = LIVERY_RECTS[name];
+  return [x / 1024, 1 - (y + h) / 1024, (x + w) / 1024, 1 - y / 1024];
+}
+
+/**
+ * The whole livery of one car on one 1024² canvas with a transparent background (the paint shows through):
+ * door panels (both sides, number upright on each), roof number, hood stripes, rear plate, quarter-window
+ * number sticker and the windscreen banner.
+ */
+export function getLiveryAtlas(num: string, tealHex: string, redHex: string, darkHex: string, panelHex = '#f8fafc'): THREE.CanvasTexture {
+  const key = `livery:${num}:${tealHex}:${redHex}:${darkHex}:${panelHex}`;
+  const ex = texCache.get(key);
+  if (ex) return ex;
+  const [cv, g] = makeCanvas(1024, 1024);
+  g.clearRect(0, 0, 1024, 1024);
+  const font = (px: number): string => `italic 900 ${px}px "DIN Condensed", "Arial Narrow", Impact, sans-serif`;
+  const round = (x: number, y: number, w: number, h: number, r: number): void => {
+    g.beginPath();
+    g.moveTo(x + r, y);
+    g.arcTo(x + w, y, x + w, y + h, r);
+    g.arcTo(x + w, y + h, x, y + h, r);
+    g.arcTo(x, y + h, x, y, r);
+    g.arcTo(x, y, x + w, y, r);
+    g.closePath();
+  };
+
+  // Door panels. Canvas left = front of the car on the left flank; the right flank is drawn mirrored in layout but
+  // with upright digits.
+  for (const mirror of [false, true]) {
+    const oy = mirror ? 256 : 0;
+    g.save();
+    g.beginPath();
+    g.rect(0, oy, 1024, 256);
+    g.clip();
+    const X = (x: number): number => (mirror ? 1024 - x : x);
+    const band = (x0: number, w: number, col: string): void => {
+      g.fillStyle = col;
+      g.beginPath();
+      g.moveTo(X(x0), oy + 256);
+      g.lineTo(X(x0 + 150), oy);
+      g.lineTo(X(x0 + 150 + w), oy);
+      g.lineTo(X(x0 + w), oy + 256);
+      g.closePath();
+      g.fill();
+    };
+    // Sweeping stripes from the front wing back over the door.
+    band(40, 70, tealHex);
+    band(118, 16, darkHex);
+    band(142, 34, redHex);
+    band(184, 22, tealHex);
+    // A long low speed stripe along the sill.
+    g.fillStyle = tealHex;
+    g.fillRect(0, oy + 214, 1024, 14);
+    g.fillStyle = redHex;
+    g.fillRect(0, oy + 232, 1024, 6);
+    // Number panel on the door.
+    const px = mirror ? 1024 - 600 : 420;
+    g.fillStyle = panelHex;
+    round(px, oy + 46, 180, 140, 16);
+    g.fill();
+    g.lineWidth = 6;
+    g.strokeStyle = darkHex;
+    g.stroke();
+    g.fillStyle = darkHex;
+    g.font = font(132);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(num, px + 90, oy + 122);
+    // Sponsor lettering on the rear quarter.
+    g.font = '900 44px "PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif';
+    g.fillStyle = darkHex;
+    g.fillText('拇指 GT', mirror ? 1024 - 780 : 780, oy + 120);
+    g.font = font(30);
+    g.fillStyle = redHex;
+    g.fillText('RALLY TEAM', mirror ? 1024 - 780 : 780, oy + 162);
+    g.restore();
+  }
+
+  // Roof: number square between twin stripes.
+  {
+    const [x, y] = LIVERY_RECTS.roof;
+    g.fillStyle = tealHex;
+    g.fillRect(x + 22, y, 22, 256);
+    g.fillRect(x + 212, y, 22, 256);
+    g.fillStyle = redHex;
+    g.fillRect(x + 50, y, 8, 256);
+    g.fillRect(x + 198, y, 8, 256);
+    g.fillStyle = panelHex;
+    round(x + 70, y + 58, 116, 140, 12);
+    g.fill();
+    g.lineWidth = 5;
+    g.strokeStyle = darkHex;
+    g.stroke();
+    g.fillStyle = darkHex;
+    g.font = font(104);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(num, x + 128, y + 130);
+  }
+  // Hood: twin centre stripes (canvas top = front of the car).
+  {
+    const [x, y] = LIVERY_RECTS.hood;
+    g.fillStyle = tealHex;
+    g.fillRect(x + 78, y, 36, 256);
+    g.fillRect(x + 142, y, 36, 256);
+    g.fillStyle = darkHex;
+    g.fillRect(x + 118, y, 20, 256);
+    g.fillStyle = redHex;
+    g.fillRect(x + 64, y, 8, 256);
+    g.fillRect(x + 184, y, 8, 256);
+  }
+  // Rear plate.
+  {
+    const [x, y, w, h] = LIVERY_RECTS.plate;
+    g.fillStyle = '#181c22';
+    round(x + 2, y + 2, w - 4, h - 4, 10);
+    g.fill();
+    g.strokeStyle = '#d4dbe4';
+    g.lineWidth = 4;
+    g.stroke();
+    for (let i = 0; i < 3; i++) {
+      g.fillStyle = i === 1 ? redHex : tealHex;
+      g.fillRect(x + 22 + i * 15, y + 26, 8, 44);
+      g.fillRect(x + 196 + i * 15, y + 26, 8, 44);
+    }
+    g.fillStyle = '#f2f4f6';
+    g.font = font(58);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText(num, x + w / 2, y + h / 2 + 2);
+  }
+  // Quarter-window number sticker.
+  {
+    const [x, y] = LIVERY_RECTS.quarter;
+    g.fillStyle = '#f8ba24';
+    g.font = font(92);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineWidth = 7;
+    g.strokeStyle = 'rgba(18,22,28,0.95)';
+    g.strokeText(num, x + 64, y + 68);
+    g.fillText(num, x + 64, y + 68);
+  }
+  // Windscreen banner.
+  {
+    const [x, y, w, h] = LIVERY_RECTS.banner;
+    g.fillStyle = '#12151b';
+    g.fillRect(x, y, w, h);
+    g.fillStyle = tealHex;
+    g.fillRect(x, y + h - 8, w, 4);
+    g.fillStyle = '#f2f4f6';
+    g.font = '900 38px "PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif';
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.fillText('拇指 GT  ·  RALLY  ·  ' + num, x + w / 2, y + h / 2 - 2);
+  }
+  // A solid white swatch (for plain patches that still want the atlas material).
+  {
+    const [x, y, w, h] = LIVERY_RECTS.blank;
+    g.fillStyle = '#ffffff';
+    g.fillRect(x, y, w, h);
+  }
+  const tex = finalizeTex(cv, true);
+  texCache.set(key, tex);
+  return tex;
+}

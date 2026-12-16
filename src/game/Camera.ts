@@ -110,7 +110,7 @@ export class Camera {
   /** 0..1 how hard the car is pulling forward, smoothed (the exhaust pops read it). */
   accFeel = 0;
   /** Pose of the camera relative to the car at the last chase frame, for tests. */
-  readonly debug = { dist: 0, height: 0, fov: 0, roll: 0, corridor: 0, groundY: 0, floor: 0, baseY: 0 };
+  readonly debug = { dist: 0, height: 0, fov: 0, roll: 0, corridor: 0, groundY: 0, floor: 0, baseY: 0, tuck: 0 };
 
   private mode: Mode = 'none';
   private yaw = 0;
@@ -144,6 +144,8 @@ export class Camera {
   private blendT = 1;
   private blendLen = 0.6;
 
+  /** 0..1: the camera is near the barrier / trees at the side of the road; it closes in and drops a little. */
+  private squeeze = 0;
   private cockpitLookYaw = 0;
   private cockpitPitch = 0;
   private cockpitRoll = 0;
@@ -290,9 +292,11 @@ export class Camera {
     this.flash = Math.max(0, this.flash - dt * 3.2);
 
     // Low and close behind the car: the road rushes past at eye level.
-    const dist = 7.0 * CAM.dist * far * (1 + 0.06 * speedK + 0.16 * this.push * CAM.boost + 0.17 * surge * kick - 0.1 * dive * kick) + kz;
+    // Near the barrier (trees beyond it) the camera tucks in closer and lower so branches stay out of the frame.
+    const tuck = this.squeeze;
+    const dist = (7.0 * CAM.dist * far * (1 + 0.06 * speedK + 0.16 * this.push * CAM.boost + 0.17 * surge * kick - 0.1 * dive * kick) + kz) * (1 - 0.3 * tuck);
     // Accelerating, the camera drops and falls behind (the car squats and leaves); braking, it rides up over the tail.
-    const height = 2.5 * CAM.height * far * (1 - 0.1 * surge * kick + 0.12 * dive * kick) + ky;
+    const height = (2.5 * CAM.height * far * (1 - 0.1 * surge * kick + 0.12 * dive * kick) + ky) * (1 - 0.16 * tuck);
     const ahead = 7 + 5 * speedK;
     const fx = Math.sin(this.yaw);
     const fz = Math.cos(this.yaw);
@@ -318,9 +322,14 @@ export class Camera {
     // Never through a rail, a rock face or into the trees: keep the camera inside the road corridor, on every course.
     const proj = this.locate(spline, pos, car.track.s);
     spline.corridorAt(proj.s, proj.lateral, _corr);
-    const margin = 1.0;
+    const margin = 1.5;
     const lo = _corr.minLateral + margin;
     const hi = _corr.maxLateral - margin;
+    // How close the camera would be to the edge of the corridor (within 3 m): drives the tuck above.
+    const edgeGap = Math.min(proj.lateral - _corr.minLateral, _corr.maxLateral - proj.lateral);
+    const squeezeWant = clamp(1 - (edgeGap - margin) / 3, 0, 1);
+    if (snap) this.squeeze = squeezeWant;
+    else this.squeeze += (squeezeWant - this.squeeze) * ease(2.5, dt);
     let corr = 0;
     if (lo < hi) {
       const lim = clamp(proj.lateral, lo, hi);
@@ -380,6 +389,7 @@ export class Camera {
     this.debug.groundY = gCam;
     this.debug.floor = floor;
     this.debug.baseY = baseY;
+    this.debug.tuck = this.squeeze;
     this.snap = false;
     this.finish('chase', dtRaw, 0.6, cp);
   }
@@ -426,7 +436,8 @@ export class Camera {
 
     // Look target in car-local space aimed cleanly over wheel rim, hood, pods and road ahead
     const targetLookYaw = clamp(slip * 0.32 + steer * 0.18, -0.2, 0.2);
-    const targetPitchOff = portrait ? -1.15 - gLong * 0.16 : -0.72 - gLong * 0.14;
+    // Landscape: a wider view tipped further down, so the whole wheel and the dash fit under a lower horizon.
+    const targetPitchOff = portrait ? -1.15 - gLong * 0.16 : -2.9 - gLong * 0.14;
     const targetRoll = clamp(-gLat * 0.022, -0.04, 0.04);
 
     const k = ease(10, dt);
@@ -441,7 +452,8 @@ export class Camera {
     const buzzAmp = (0.0025 * speedK + 0.02 * hit) * CAM.buzz;
     const bx = Math.sin(b * 43.1) * buzzAmp;
     const by = Math.sin(b * 51.7 + 0.8) * buzzAmp;
-    const bz = -clamp(gLong * 0.015, -0.02, 0.02);
+    // (Landscape sits the head 6 cm further back, so the whole wheel and the shifter fit under the wide view.)
+    const bz = -clamp(gLong * 0.015, -0.02, 0.02) - (portrait ? 0 : 0.06);
 
     _v1.set(eyeLocal.x + bx - gLat * 0.012, eyeLocal.y + by, eyeLocal.z + bz);
     _v1.applyQuaternion(_carQ).add(cp);
@@ -449,14 +461,15 @@ export class Camera {
 
     // Local forward target shifted slightly toward car centerline (-0.09m) so left pillar, wheel, dash & kill-switch all frame like ref video
     const lookZ = 10.0;
-    const lookX = eyeLocal.x - 0.34 + Math.sin(this.cockpitLookYaw) * lookZ;
+    // (Aimed a little towards the middle of the car; more so in landscape, which keeps the left A pillar at the edge.)
+    const lookX = eyeLocal.x - (portrait ? 0.34 : 0.62) + Math.sin(this.cockpitLookYaw) * lookZ;
     _v2.set(lookX, eyeLocal.y + this.cockpitPitch, eyeLocal.z + lookZ);
     _v2.applyQuaternion(_carQ).add(cp);
     _upVec.set(Math.sin(this.cockpitRoll), Math.cos(this.cockpitRoll), 0).applyQuaternion(_carQ);
     this.camera.up.copy(_upVec);
     this.camera.lookAt(_v2);
 
-    const baseFov = portrait ? 100 : 65;
+    const baseFov = portrait ? 100 : 84;
     const fovWant = clamp(baseFov * CAM.fov + 3.5 * speedK + 3 * this.push * CAM.boost, 52, 112);
     this.fovNow = this.snap ? fovWant : this.fovNow + (fovWant - this.fovNow) * ease(7, dt);
     this.setFov(this.fovNow);
