@@ -3,6 +3,7 @@
  * rails, rock cuts, the hills around and a dusk sky. Built once per course from the TrackSpline the physics drives on,
  * so what the eye sees and what the tyres feel are the same road.
  */
+import { BOOST_VISIBLE } from '../core/constants';
 import * as THREE from 'three';
 import type { TrackSpline, TrackSample } from '../core/track/TrackSpline';
 import type { TrackDefinition } from '../core/types';
@@ -1725,7 +1726,7 @@ export function buildStageFeatures(track: TrackSpline, opts: { snow: boolean; fr
   };
 
   /* ── boost strips ── */
-  for (const z of track.boostZones) {
+  for (const z of BOOST_VISIBLE ? track.boostZones : []) {
     if (!inRange(z.s0) || z.len < 4) continue;
     counts.boost++;
     const tile = 2.6;

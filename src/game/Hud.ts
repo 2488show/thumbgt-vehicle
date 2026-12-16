@@ -2,6 +2,7 @@
  * Race HUD, drawn like a comic page: paper panels with ink borders, slanted numbers, a rev counter in the middle.
  * DOM for text, two small canvases for the gauge cluster and the course map.
  */
+import { BOOST_VISIBLE } from '../core/constants';
 import { LOOK, SCHEME_TIP, saveSettings, touchScheme, type Settings, type TouchScheme } from './settings';
 import { specOf } from '../core/cars';
 import { CONTROL_PRESETS } from '../core/controls';
@@ -951,7 +952,7 @@ export class Hud {
     const eng = car.engine as CarState['engine'] & { boostStore?: number };
     const has = typeof eng.boostStore === 'number';
     const race = world.race.phase;
-    const on = has && race !== 'formation';
+    const on = BOOST_VISIBLE && has && race !== 'formation';
     if (on !== this.bstOn) {
       this.bstOn = on;
       this.bst.classList.toggle('on', on);
@@ -988,7 +989,7 @@ export class Hud {
     }
     // The first time the cells are seen: one line on how they work (after the control tip, if that is still up).
     const s = this.settings;
-    if (s && !s.taughtBoost && race === 'racing' && this.hintTimer <= 0) {
+    if (BOOST_VISIBLE && s && !s.taughtBoost && race === 'racing' && this.hintTimer <= 0) {
       s.taughtBoost = true;
       saveSettings(s);
       this.tip(BOOST_TIP, 7);
@@ -1000,7 +1001,7 @@ export class Hud {
     let txt = '';
     let near = false;
     const zones = world.track.boostZones;
-    if (want > 0.05 && zones && zones.length && this.frame % 3 === 0) {
+    if (BOOST_VISIBLE && want > 0.05 && zones && zones.length && this.frame % 3 === 0) {
       const L = world.track.length;
       const s0 = car.track.s;
       let best = Infinity;

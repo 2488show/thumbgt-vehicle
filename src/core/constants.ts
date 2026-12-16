@@ -118,3 +118,8 @@ export type QualityLevel = (typeof QUALITY_LEVELS)[number];
 export const POINTS_TABLE = [25, 18, 15, 12, 10, 8, 6, 4, 2, 1] as const;
 export const FASTEST_LAP_POINT = 1;
 
+/**
+ * 攒能量和加速带照常生效，但不显示：没有能量槽、路面没有加速带标识、路书不报加速带，让玩家开着开着自己发现。
+ * 放能那一刻的推背、喷火、震动照旧（那是发现它的时刻）。改成 true 可以把显示全部打开（调试用）。
+ */
+export const BOOST_VISIBLE = false;

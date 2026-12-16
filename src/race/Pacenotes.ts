@@ -11,6 +11,7 @@
  *
  * 只依赖 TrackSpline，不碰画面；HUD 按车速提前若干米把下一条（和紧跟着的一条）显示出来。
  */
+import { BOOST_VISIBLE } from '../core/constants';
 import type { TrackSpline } from '../core/track/TrackSpline';
 import type { LooseSurface } from '../core/types';
 
@@ -145,7 +146,7 @@ export const buildPacenotes = (track: TrackSpline): Pacenote[] => {
   }
 
   // 3. 加速带（长直道入口、飞跃落地处）。
-  for (const z of track.boostZones) notes.push({ s: z.s0, kind: 'boost', dir: 0, grade: 0, icon: '▶▶', text: '加速带', warn: false });
+  if (BOOST_VISIBLE) for (const z of track.boostZones) notes.push({ s: z.s0, kind: 'boost', dir: 0, grade: 0, icon: '▶▶', text: '加速带', warn: false });
 
   // 4. 路面变化：中线，以及只铺了半边的。
   const at = (s: number, lat: number): LooseSurface | 'asphalt' => track.looseSurfaceAt(s, lat) ?? 'asphalt';
