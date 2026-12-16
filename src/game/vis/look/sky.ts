@@ -82,7 +82,7 @@ void main() {
   vec2 dh = normalize( d.xz + 1e-5 );
   vec2 sh = normalize( uSunDir.xz + 1e-5 );
   float az = dot( dh, sh ) * 0.5 + 0.5;
-  vec3 horizon = mix( uHorizon, uHorizonSun, pow( az, 3.0 ) );
+  vec3 horizon = mix( uHorizon, uHorizonSun, pow( az, 4.0 ) * 0.8 );
   float hp = max( h, 0.0 );
   vec3 c = mix( horizon, uMid, smoothstep( 0.0, 0.22, hp ) );
   c = mix( c, uZenith, smoothstep( 0.18, 0.75, hp ) );
@@ -92,7 +92,7 @@ void main() {
     uv = vec2( uv.x * 0.55 + uv.y * 0.2, uv.y * 1.6 - uv.x * 0.15 ) * 1.3 + vec2( uTime * 0.004, 0.0 );
     float n = fbm( uv );
     float band = smoothstep( 0.02, 0.12, h ) * ( 1.0 - smoothstep( 0.35, 0.8, h ) );
-    float m = smoothstep( 0.62 - 0.22 * uCloud, 0.86, n ) * band * uCloud;
+    float m = smoothstep( 0.58 - 0.24 * uCloud, 0.8, n ) * band * min( 1.0, uCloud * 1.6 );
     float lit = 0.75 + 0.5 * pow( max( sunDot, 0.0 ), 4.0 );
     vec3 cc = mix( horizon, uCloudCol, 0.7 ) * lit;
     cc += uHalo * pow( max( sunDot, 0.0 ), 12.0 ) * 0.8;
@@ -100,7 +100,7 @@ void main() {
   }
   // 太阳光晕（宽、柔）+ 日冕 + 日轮（HDR）。
   float a = max( sunDot, 0.0 );
-  c += uHalo * ( pow( a, 6.0 ) * 0.35 + pow( a, 48.0 ) * 0.6 );
+  c += uHalo * ( pow( a, 8.0 ) * 0.2 + pow( a, 64.0 ) * 0.55 );
   c += uSunCol * pow( a, 600.0 ) * 3.0 * uSunDisc;
   c = mix( c, uSunCol * 24.0 * uSunDisc, smoothstep( 0.99935, 0.99965, sunDot ) * step( 0.001, uSunDisc ) );
   // 地平线以下：雾色渐暗（几乎不会露出来）。
