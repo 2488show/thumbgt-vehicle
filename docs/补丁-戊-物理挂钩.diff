@@ -1,0 +1,55 @@
+diff --git a/src/physics/CarSim.ts b/src/physics/CarSim.ts
+index 781d786..d3b11a5 100644
+--- a/src/physics/CarSim.ts
++++ b/src/physics/CarSim.ts
+@@ -868,29 +868,13 @@ function wheelGround(car: PhysCar, i: number, track: TrackSpline): boolean {
+   car.wheelSurface[i] = surf;
+   const w = st.wheels[i];
+   w.surface = surf;
+-  // Height / normal interpolated straight from the stored samples (track.sample() is call-heavy).
+-  const samples = track.samples;
+-  const count = samples.length;
+-  const kf = _proj.s / track.spacing;
+-  const kFloor = Math.floor(kf);
+-  const u = kf - kFloor;
+-  const a = samples[kFloor % count];
+-  const b = samples[(kFloor + 1) % count];
+-  let gy = a.position.y + (b.position.y - a.position.y) * u;
++  // Height and normal under this tyre, across the width too (crossfall, one-sided bumps): see TrackSpline.groundAt.
++  const gn = car.groundNormal[i];
++  let gy = track.groundAt(_proj.s, _proj.lateral, gn);
+   const kerb = surf === 'kerb';
+   if (kerb) gy += MISC.kerbHeight + MISC.kerbAmplitude * Math.sin(_proj.s * (TAU / MISC.kerbWavelength));
+   else if (surf === 'gravel') gy -= MISC.gravelSink;
+   car.groundY[i] = gy;
+-  const an = a.normal;
+-  const bn = b.normal;
+-  const gn = car.groundNormal[i];
+-  const gx = an.x + (bn.x - an.x) * u;
+-  const gyn = an.y + (bn.y - an.y) * u;
+-  const gz = an.z + (bn.z - an.z) * u;
+-  const gl = 1 / (Math.sqrt(gx * gx + gyn * gyn + gz * gz) || 1);
+-  gn.x = gx * gl;
+-  gn.y = gyn * gl;
+-  gn.z = gz * gl;
+   wheelGrip(car, i);
+   car.wheelRoll[i] = SURFACE_ROLL[surf] + 0.004 * wet;
+   car.wheelRollV[i] = SURFACE_ROLL_V[surf];
+diff --git a/src/physics/tuning.ts b/src/physics/tuning.ts
+index 5e848d6..4fd01f8 100644
+--- a/src/physics/tuning.ts
++++ b/src/physics/tuning.ts
+@@ -250,10 +250,10 @@ export const buildTune = (spec: CarSpec): CarTune => {
+       reboundR: spec.susp.reboundR,
+       arbF: spec.susp.arbF,
+       arbR: spec.susp.arbR,
+-      bumpStopTravel: 0.085,
++      bumpStopTravel: spec.susp.bumpTravel ?? 0.085,
+       bumpStopK: 500_000,
+-      maxDroop: 0.11,
+-      maxTravel: 0.16,
++      maxDroop: spec.susp.droop ?? 0.11,
++      maxTravel: (spec.susp.bumpTravel ?? 0.085) + 0.075,
+       frontShare: spec.frontWeight,
+       bottomingClearance: 0.012,
+       plankK: 400_000,

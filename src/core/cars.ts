@@ -119,6 +119,10 @@ export interface CarSpec {
     reboundR: number;
     arbF: number;
     arbR: number;
+    /** [戊] Compression from static to the bump stop (m). Physics reads it once tuning.ts does; default there 0.085. */
+    bumpTravel?: number;
+    /** [戊] Extension from static before the wheel hangs free (m). Default in tuning.ts 0.11. */
+    droop?: number;
   };
   tyre: {
     /** Peak friction coefficient at the reference load. */
@@ -328,7 +332,7 @@ export const CAR_SPECS: CarSpec[] = [
     wheelRadius: 0.298,
     frontTyreWidth: 0.2,
     rearTyreWidth: 0.2,
-    rideHeight: 0.125,
+    rideHeight: 0.2,
     mass: 1125,
     fuel: 22,
     frontWeight: 0.62,
@@ -339,7 +343,7 @@ export const CAR_SPECS: CarSpec[] = [
     diffLockR: 0,
     engine: I4_NA_16,
     gearbox: { label: '5 挡手动', type: 'H', ratios: [3.23, 2.11, 1.46, 1.11, 0.85], final: 4.4, shiftTime: 0.24, revMatch: 0.6 },
-    susp: { springF: 50_000, springR: 41_000, bumpF: 3200, reboundF: 6000, bumpR: 2300, reboundR: 4200, arbF: 18_000, arbR: 22_000 },
+    susp: { springF: 29_000, springR: 22_000, bumpF: 2170, reboundF: 2650, bumpR: 1430, reboundR: 1750, arbF: 15_000, arbR: 17_000, bumpTravel: 0.11, droop: 0.13 },
     tyre: { mu: 1.08, muFront: 1.0, muRear: 0.99, peakSlipDeg: 9 },
     aero: { cd: 0.386, cl: 0.02, frontShare: 0.4 },
     brakes: { torqueF: 1700, torqueR: 620 },
@@ -363,7 +367,7 @@ export const CAR_SPECS: CarSpec[] = [
     wheelRadius: 0.289,
     frontTyreWidth: 0.185,
     rearTyreWidth: 0.185,
-    rideHeight: 0.13,
+    rideHeight: 0.2,
     mass: 1015,
     fuel: 20,
     frontWeight: 0.53,
@@ -374,7 +378,7 @@ export const CAR_SPECS: CarSpec[] = [
     diffLockR: 90,
     engine: I4_NA_16_LIGHT,
     gearbox: { label: '5 挡手动', type: 'H', ratios: [3.59, 2.02, 1.38, 1.0, 0.86], final: 4.1, shiftTime: 0.26, revMatch: 0.5 },
-    susp: { springF: 38_000, springR: 34_000, bumpF: 2600, reboundF: 4900, bumpR: 2300, reboundR: 4300, arbF: 16_000, arbR: 9_000 },
+    susp: { springF: 24_000, springR: 22_000, bumpF: 1710, reboundF: 2090, bumpR: 1520, reboundR: 1860, arbF: 13_000, arbR: 7_000, bumpTravel: 0.11, droop: 0.13 },
     tyre: { mu: 1.03, muFront: 1.0, muRear: 1.0, peakSlipDeg: 10 },
     aero: { cd: 0.406, cl: 0.0, frontShare: 0.4 },
     brakes: { torqueF: 1500, torqueR: 650 },
@@ -398,7 +402,7 @@ export const CAR_SPECS: CarSpec[] = [
     wheelRadius: 0.317,
     frontTyreWidth: 0.225,
     rearTyreWidth: 0.235,
-    rideHeight: 0.12,
+    rideHeight: 0.2,
     mass: 1325,
     fuel: 26,
     frontWeight: 0.53,
@@ -409,7 +413,7 @@ export const CAR_SPECS: CarSpec[] = [
     diffLockR: 85,
     engine: I4_TURBO_20,
     gearbox: { label: '5 挡手动', type: 'H', ratios: [3.32, 1.9, 1.31, 1.0, 0.84], final: 4.08, shiftTime: 0.3, revMatch: 0.4 },
-    susp: { springF: 45_000, springR: 47_000, bumpF: 3100, reboundF: 5700, bumpR: 2900, reboundR: 5500, arbF: 22_000, arbR: 12_000 },
+    susp: { springF: 26_000, springR: 27_000, bumpF: 2060, reboundF: 2520, bumpR: 1970, reboundR: 2400, arbF: 18_000, arbR: 10_000, bumpTravel: 0.11, droop: 0.13 },
     tyre: { mu: 1.1, muFront: 1.0, muRear: 1.0, peakSlipDeg: 9 },
     aero: { cd: 0.365, cl: 0.06, frontShare: 0.4 },
     brakes: { torqueF: 1900, torqueR: 900 },
@@ -433,7 +437,7 @@ export const CAR_SPECS: CarSpec[] = [
     wheelRadius: 0.316,
     frontTyreWidth: 0.225,
     rearTyreWidth: 0.245,
-    rideHeight: 0.115,
+    rideHeight: 0.2,
     mass: 1345,
     fuel: 26,
     frontWeight: 0.5,
@@ -444,7 +448,7 @@ export const CAR_SPECS: CarSpec[] = [
     diffLockR: 70,
     engine: R2_TURBO_13,
     gearbox: { label: '5 挡手动', type: 'H', ratios: [3.48, 2.02, 1.39, 1.0, 0.72], final: 4.1, shiftTime: 0.2, revMatch: 0.75 },
-    susp: { springF: 47_000, springR: 50_000, bumpF: 3200, reboundF: 5900, bumpR: 3100, reboundR: 5800, arbF: 22_000, arbR: 13_000 },
+    susp: { springF: 27_000, springR: 28_000, bumpF: 2050, reboundF: 2510, bumpR: 2090, reboundR: 2560, arbF: 18_000, arbR: 10_000, bumpTravel: 0.11, droop: 0.13 },
     tyre: { mu: 1.14, muFront: 1.0, muRear: 1.02, peakSlipDeg: 8.5 },
     aero: { cd: 0.35, cl: 0.14, frontShare: 0.42 },
     brakes: { torqueF: 1950, torqueR: 950 },
@@ -468,7 +472,7 @@ export const CAR_SPECS: CarSpec[] = [
     wheelRadius: 0.327,
     frontTyreWidth: 0.235,
     rearTyreWidth: 0.235,
-    rideHeight: 0.14,
+    rideHeight: 0.2,
     mass: 1555,
     fuel: 30,
     frontWeight: 0.59,
@@ -479,7 +483,7 @@ export const CAR_SPECS: CarSpec[] = [
     diffLockR: 60,
     engine: F4_TURBO_20,
     gearbox: { label: '6 挡手动', type: 'H', ratios: [3.64, 2.24, 1.52, 1.14, 0.97, 0.76], final: 3.9, shiftTime: 0.22, revMatch: 0.6 },
-    susp: { springF: 65_000, springR: 53_000, bumpF: 4200, reboundF: 7800, bumpR: 3200, reboundR: 5900, arbF: 26_000, arbR: 16_000 },
+    susp: { springF: 32_000, springR: 28_000, bumpF: 2650, reboundF: 3240, bumpR: 2030, reboundR: 2480, arbF: 21_000, arbR: 13_000, bumpTravel: 0.11, droop: 0.13 },
     tyre: { mu: 1.1, muFront: 1.0, muRear: 1.0, peakSlipDeg: 8.5 },
     aero: { cd: 0.454, cl: 0.22, frontShare: 0.35 },
     brakes: { torqueF: 2350, torqueR: 1050 },
@@ -503,7 +507,7 @@ export const CAR_SPECS: CarSpec[] = [
     wheelRadius: 0.322,
     frontTyreWidth: 0.215,
     rearTyreWidth: 0.255,
-    rideHeight: 0.11,
+    rideHeight: 0.2,
     mass: 1365,
     fuel: 28,
     frontWeight: 0.42,
@@ -514,7 +518,7 @@ export const CAR_SPECS: CarSpec[] = [
     diffLockR: 55,
     engine: V6_NA_32,
     gearbox: { label: '6 挡手动', type: 'H', ratios: [3.07, 1.96, 1.43, 1.13, 0.91, 0.72], final: 4.24, shiftTime: 0.16, revMatch: 0.85 },
-    susp: { springF: 50_000, springR: 83_000, bumpF: 3200, reboundF: 5900, bumpR: 4800, reboundR: 8900, arbF: 26_000, arbR: 14_000 },
+    susp: { springF: 24_000, springR: 32_000, bumpF: 1770, reboundF: 2160, bumpR: 2450, reboundR: 2990, arbF: 21_000, arbR: 11_000, bumpTravel: 0.11, droop: 0.13 },
     tyre: { mu: 1.18, muFront: 0.985, muRear: 1.04, peakSlipDeg: 8 },
     aero: { cd: 0.375, cl: 0.3, frontShare: 0.42 },
     brakes: { torqueF: 1800, torqueR: 1200 },

@@ -134,6 +134,32 @@ export interface TrackDefinition {
   flat?: boolean;
   /** Where the layout comes from (shown in the menu). */
   credit?: string;
+  /** [戊] Spline sample spacing (m); finer than the default where the road has short bumps. */
+  sampleSpacing?: number;
+  /** [戊] Bumps, jumps and washboard laid on top of the control-point heights. */
+  relief?: ReliefFeature[];
+  /** [戊] Stretches of loose road (gravel), whole width or one side only. */
+  looseZones?: LooseZone[];
+}
+
+/** [戊] A feature in the road surface, placed at control point `cp` plus `at` metres, `len` metres long. */
+export interface ReliefFeature {
+  kind: 'hump' | 'kicker' | 'washboard' | 'crossfall' | 'sidebump';
+  cp: number;
+  at: number;
+  len: number;
+  /** Height (m). For crossfall: rise per metre to the left (+ = left side higher). */
+  amp: number;
+  /** sidebump: +1 left half of the road, −1 right half. washboard: wavelength (m). */
+  side?: number;
+}
+
+/** [戊] Loose road from control point `cp` plus `at` metres, `len` metres long. side 0 = full width, ±1 = that half. */
+export interface LooseZone {
+  cp: number;
+  at: number;
+  len: number;
+  side: 0 | 1 | -1;
 }
 
 /* ────────────────────────────────────────────────────────────────────────────────────────────
