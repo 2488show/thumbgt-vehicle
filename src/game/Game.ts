@@ -669,7 +669,7 @@ export class Game {
       // [丙] cameras
       if (this.phase === 'results' || (this.resultsAt > 0 && this.phase === 'race')) this.chase.orbit(me.position, dt, 7.5, 2.2, 0.35);
       else if (this.phase === 'grid') this.chase.grid(me, dt);
-      else if (this.phase !== 'paused') this.chase.chase(me, dt, this.lead, this.spline);
+      else if (this.phase !== 'paused') this.chase.chase(me, dt, this.lead, this.spline, world.time);
       {
         // The angle arc: slide angle as a share of this car's full angle.
         const q = me.quaternion;

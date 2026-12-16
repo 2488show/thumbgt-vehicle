@@ -76,6 +76,8 @@ class Spring {
     private readonly hz: number,
     private readonly zeta: number,
   ) {}
+  /** The output, eased once more so a kick (a jump in velocity) does not become a jolt in the picture. */
+  out = 0;
   step(target: number, dt: number, hz = this.hz): number {
     const w = Math.PI * 2 * hz;
     const n = Math.max(1, Math.ceil(dt / (1 / 240)));
@@ -84,12 +86,14 @@ class Spring {
       const a = w * w * (target - this.x) - 2 * this.zeta * w * this.v;
       this.v += a * h;
       this.x += this.v * h;
+      this.out += (this.x - this.out) * (1 - Math.exp(-h * 14));
     }
-    return this.x;
+    return this.out;
   }
   set(x: number): void {
     this.x = x;
     this.v = 0;
+    this.out = x;
   }
 }
 
@@ -103,12 +107,16 @@ export class Camera {
   /** 0..1 how hard the car is pulling forward, smoothed (the exhaust pops read it). */
   accFeel = 0;
   /** Pose of the camera relative to the car at the last chase frame, for tests. */
-  readonly debug = { dist: 0, height: 0, fov: 0, roll: 0, corridor: 0, groundY: 0 };
+  readonly debug = { dist: 0, height: 0, fov: 0, roll: 0, corridor: 0, groundY: 0, floor: 0, baseY: 0 };
 
   private mode: Mode = 'none';
   private yaw = 0;
   private dirPrev = 0;
   private turn = 0;
+  private turnRaw = 0;
+  private dirRate = 0;
+  private simPrev = 0;
+  private clockRatio = 1;
   private camAcc = 0;
   private push = 0;
   private fovNow = 72;
@@ -123,6 +131,9 @@ export class Camera {
   private readonly kickRoll = new Spring(2.4, 0.45);
   /** The height the camera rides at: the car's height through a spring (no body bounce, a felt crest and landing). */
   private readonly rideY = new Spring(2.4, 0.75);
+  private readonly accSpring = new Spring(0.9, 1.0);
+  private yPrev = 0;
+  private vy = 0;
   // Blending from one camera to another (start lights → race, finish → orbit) instead of a cut.
   private readonly fromPos = new THREE.Vector3();
   private readonly fromQuat = new THREE.Quaternion();
@@ -189,31 +200,54 @@ export class Camera {
    * Behind the car in a race. `lead` is how far ahead of the last physics step the picture is (seconds), so the
    * camera sits where the car is drawn.
    */
-  chase(car: CarState, dtRaw: number, lead: number, spline: TrackSpline): void {
+  chase(car: CarState, dtRaw: number, lead: number, spline: TrackSpline, simTime: number): void {
     // A long frame must not let the camera catch up all at once: that reads as the picture jumping.
     const dt = Math.min(dtRaw, 1 / 30);
     const snap = this.snap;
     const cp = _cp.copy(car.position).addScaledVector(car.velocity, lead);
-    const yaw = yawOf(car.quaternion);
+    // Heading and direction of travel, carried forward by `lead` like the position (one physics step more or less
+    // in a frame must not show as a twitch of the camera).
+    const yaw0 = yawOf(car.quaternion);
+    const yaw = yaw0 + car.angularVelocity.y * lead;
     const moving = car.speedAbs > 5;
-    const dir = moving ? Math.atan2(car.velocity.x, car.velocity.z) : yaw;
+    const dir0 = moving ? Math.atan2(car.velocity.x, car.velocity.z) : yaw0;
+    const dir = dir0 + (moving ? this.dirRate * lead : 0);
     const slip = clamp(wrapPi(dir - yaw), -1.2, 1.2);
     // How fast the direction of travel is turning: the camera looks a little way into the corner and leans.
-    const turn = moving && !snap ? clamp(wrapPi(dir - this.dirPrev) / Math.max(dt, 1e-3), -2, 2) : 0;
-    this.dirPrev = dir;
-    this.turn += (turn - this.turn) * ease(3, dt);
+    // Measured over simulation time (a frame holds one physics step or two: per frame it would flicker), then
+    // turned into screen time with the running ratio of the two clocks.
+    const dSim = simTime - this.simPrev;
+    if (snap || dSim <= 0 || dSim > 0.5) {
+      if (snap || dSim !== 0) {
+        this.dirPrev = dir0;
+        this.dirRate = 0;
+      }
+    } else {
+      this.clockRatio += (clamp(dSim / Math.max(dtRaw, 1e-3), 0.2, 4) - this.clockRatio) * ease(2, dt);
+      this.dirRate = moving ? clamp(wrapPi(dir0 - this.dirPrev) / dSim, -4, 4) : 0;
+      this.turnRaw = clamp(this.dirRate * this.clockRatio, -2, 2);
+      this.dirPrev = dir0;
+    }
+    this.simPrev = simTime;
+    if (snap) this.turnRaw = 0;
+    this.turn += (this.turnRaw - this.turn) * ease(3, dt);
     // Follow where the car is going, not where it points: in a slide the car turns under the camera.
     const want = yaw + slip * CAM.slide + this.turn * 0.22;
     if (snap) this.yaw = want;
-    this.yaw += wrapPi(want - this.yaw) * ease(5.5, dt);
+    // Eased, and never swinging faster than 2.5 rad/s (a hit on a wall must not whip the picture round).
+    const dy = wrapPi(want - this.yaw) * ease(5.5, dt);
+    this.yaw += clamp(dy, -2.5 * dt, 2.5 * dt);
 
     // Longitudinal g from the physics (already smoothed there), smoothed again: the camera shows it.
-    const g = snap ? 0 : clamp(car.localAccel.z / 9.81, -1.5, 1.5);
-    this.camAcc += (g - this.camAcc) * ease(6, dt);
-    const surge = clamp(this.camAcc / 0.55, 0, 1);
+    // (Capped, and through a spring rather than a plain lag: a wall hit reads as -15 g for a step and must not yank
+    // the camera, and the moves it drives start and stop without a kink.)
+    const g = snap ? 0 : clamp(car.localAccel.z / 9.81, -1.2, 1.2);
+    if (snap) this.accSpring.set(0);
+    this.camAcc = this.accSpring.step(g, dt);
+    const surge = clamp(this.camAcc / 0.8, 0, 1);
     const dive = clamp(-this.camAcc / 0.8, 0, 1);
     this.accFeel = surge;
-    const push = car.engine.exitBoost ?? 0;
+    const push = Math.min(1, car.engine.exitBoost ?? 0);
     this.push += (push - this.push) * ease(6, dt);
     if (push > 0.05 && !this.boostOn) this.onBoost(push);
     this.boostOn = push > 0.05;
@@ -230,7 +264,7 @@ export class Camera {
     }
     const kz = clamp(this.kickZ.step(0, dt), -1.2, 2.2);
     const ky = clamp(this.kickY.step(0, dt), -0.4, 0.4);
-    const kf = clamp(this.kickFov.step(0, dt), -6, 14);
+    const kf = clamp(this.kickFov.step(0, dt), -5, 9);
     const kr = clamp(this.kickRoll.step(0, dt), -0.05, 0.05);
     this.flash = Math.max(0, this.flash - dt * 3.2);
 
@@ -243,14 +277,25 @@ export class Camera {
     const fz = Math.cos(this.yaw);
 
     // Ride height: the car's height on a spring, so a crest is felt and a landing settles, without the body's bounce.
-    if (snap) this.rideY.set(cp.y);
-    const ry = this.rideY.step(cp.y, dt, CAM.vert);
-    // (Never further than 1.2 m from the car's own height, whatever the spring is doing.)
-    const baseY = clamp(ry, cp.y - 1.2, cp.y + 1.2);
+    // On a long climb or descent a spring alone lags behind; the car's smoothed vertical speed is fed forward so the
+    // spring only has the changes of slope (a crest, a dip, a landing) to soften, not the slope itself.
+    if (snap) {
+      this.rideY.set(cp.y);
+      this.yPrev = cp.y;
+      this.vy = 0;
+    }
+    // (Real frame time here, not the capped one: the car's height is not eased towards, it is followed.)
+    const dtY = Math.min(dtRaw, 0.1);
+    const vyNow = dtY > 0 ? (cp.y - this.yPrev) / dtY : 0;
+    this.yPrev = cp.y;
+    this.vy += (clamp(vyNow, -30, 30) - this.vy) * ease(Math.PI * 2 * CAM.vert * 0.8, dtY);
+    const ry = this.rideY.step(cp.y + (this.vy * 2 * 0.75) / (Math.PI * 2 * CAM.vert), dtY, CAM.vert);
+    // (Never much further than 1.6 m from the car's own height, whatever the spring is doing: a soft limit.)
+    const baseY = cp.y + 1.6 * Math.tanh((ry - cp.y) / 1.6);
 
     const pos = _v1.set(cp.x - fx * dist, baseY + height, cp.z - fz * dist);
     // Never through a rail, a rock face or into the trees: keep the camera inside the road corridor, on every course.
-    const proj = spline.project(pos.x, pos.z, car.track.s);
+    const proj = this.locate(spline, pos, car.track.s);
     spline.corridorAt(proj.s, proj.lateral, _corr);
     const margin = 1.0;
     const lo = _corr.minLateral + margin;
@@ -300,10 +345,11 @@ export class Camera {
     const blurWant = clamp(speedK * 0.85 + this.push * 0.6 * CAM.boost + surge * 0.55 * kick + Math.max(0, kf) * 0.03, 0, 1.6) * CAM.blur;
     this.post.blur += (blurWant - this.post.blur) * ease(4, dt);
     this.post.flash = this.flash;
-    const fovWant = 72 * CAM.fov + 16 * speedK + 10 * this.push * CAM.boost + 8 * surge * kick - 5 * dive * kick + 4 * Math.min(1, car.aero.slipstream / 0.25);
+    // (Wide enough to feel the rush, capped so it never turns into a fish-eye.)
+    const fovWant = 72 * CAM.fov + 12 * speedK + 6 * this.push * CAM.boost + 6 * surge * kick - 5 * dive * kick + 3 * Math.min(1, car.aero.slipstream / 0.25);
     if (snap) this.fovNow = fovWant;
-    this.fovNow += (fovWant - this.fovNow) * ease(6, dt);
-    this.setFov(clamp(this.fovNow + kf, 50, 112));
+    this.fovNow += (fovWant - this.fovNow) * ease(5, dt);
+    this.setFov(clamp(this.fovNow + kf, 50, 100 * Math.max(1, CAM.fov)));
 
     this.debug.dist = dist;
     this.debug.height = height;
@@ -311,8 +357,10 @@ export class Camera {
     this.debug.roll = roll;
     this.debug.corridor = corr;
     this.debug.groundY = gCam;
+    this.debug.floor = floor;
+    this.debug.baseY = baseY;
     this.snap = false;
-    this.finish('chase', dtRaw, 0.6);
+    this.finish('chase', dtRaw, 0.6, cp);
   }
 
   /* ───────────────────────── before the start ───────────────────────── */
@@ -337,7 +385,7 @@ export class Camera {
     this.snap = true;
     this.post.blur = 0;
     this.post.flash = 0;
-    this.finish('grid', dt, 0.5);
+    this.finish('grid', dt, 0.5, car.position);
   }
 
   /** After the finish: round and round the car. */
@@ -349,7 +397,7 @@ export class Camera {
     this.camera.lookAt(target.x, target.y + 0.7, target.z);
     this.post.blur *= 0.9;
     this.post.flash = 0;
-    this.finish('orbit', dt, 1.0);
+    this.finish('orbit', dt, 1.0, target);
   }
 
   /** The garage turntable. */
@@ -365,6 +413,34 @@ export class Camera {
     this.blendT = 1;
   }
 
+  /**
+   * Where a point is in road coordinates, consistent with `trackToWorld` (the spline's own projection is onto the
+   * polyline of samples, so pushing a point back with trackToWorld would wobble it from frame to frame).
+   */
+  private locate(spline: TrackSpline, p: THREE.Vector3, hintS: number): { s: number; lateral: number } {
+    const pr = spline.project(p.x, p.z, hintS);
+    let s = pr.s;
+    let lat = pr.lateral;
+    this.sm ??= spline.sample(s);
+    for (let i = 0; i < 3; i++) {
+      const sm = spline.sample(s, this.sm);
+      const dx = p.x - sm.position.x;
+      const dz = p.z - sm.position.z;
+      const tx = sm.tangent.x;
+      const tz = sm.tangent.z;
+      const t2 = tx * tx + tz * tz || 1;
+      lat = dx * sm.left.x + dz * sm.left.z;
+      // (The road bends: a point off to the side moves along it more slowly than one on the centre line.)
+      const along = (dx * tx + dz * tz) / t2 / Math.max(0.3, 1 - sm.curvature * lat);
+      if (Math.abs(along) < 1e-4) break;
+      s = spline.wrapS(s + along);
+    }
+    _loc.s = s;
+    _loc.lateral = lat;
+    return _loc;
+  }
+  private sm: ReturnType<TrackSpline['sample']> | null = null;
+
   private setFov(f: number): void {
     if (Math.abs(f - this.camera.fov) > 0.01) {
       this.camera.fov = f;
@@ -376,7 +452,9 @@ export class Camera {
    * Hand over from one camera to the next by blending poses (start lights → race, finish → orbit), so there is no
    * cut except where one is meant (a reset, a new race).
    */
-  private finish(mode: Mode, dt: number, len: number): void {
+  private finish(mode: Mode, dt: number, len: number, anchor: THREE.Vector3): void {
+    // (Positions are blended relative to the car, which keeps moving during the hand-over.)
+    this.camera.position.sub(anchor);
     if (mode !== this.mode) {
       const from = this.mode;
       this.mode = mode;
@@ -394,6 +472,7 @@ export class Camera {
       this.setFov(this.fromFov + (this.camera.fov - this.fromFov) * e);
     }
     this.fromPos.copy(this.camera.position);
+    this.camera.position.add(anchor);
     this.fromQuat.copy(this.camera.quaternion);
     this.fromFov = this.camera.fov;
   }
@@ -409,4 +488,5 @@ const _cp = new THREE.Vector3();
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _loc = { s: 0, lateral: 0 };
 const _corr = { kind: 'track' as 'track' | 'pit' | 'merged', minLateral: 0, maxLateral: 0 };
