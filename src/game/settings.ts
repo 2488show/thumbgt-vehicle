@@ -40,11 +40,24 @@ export interface Settings {
   driftBest: Record<string, number>;
   /** Default view in a stage: behind the car, or the first-person cockpit (where the camera has one). */
   view: 'chase' | 'cockpit';
+  /** [界] How the thumb drives on a touch screen: 'swipe' = hold anywhere and drag sideways; 'tap' = hold the ◀ ▶ pads. */
+  control: TouchScheme;
+  /** [界] Control schemes whose first-race tip has been shown. */
+  taught: TouchScheme[];
 }
+
+/** [界] The two touch schemes (see Controls.ts). */
+export type TouchScheme = 'swipe' | 'tap';
+export const SCHEME_NAME: Record<TouchScheme, string> = { swipe: '滑动', tap: '点按' };
+/** [界] The first-race tip for each scheme. */
+export const SCHEME_TIP: Record<TouchScheme, string> = {
+  swipe: '按住屏幕任意处，左右拉 = 车尾甩多少 · 松手回正',
+  tap: '按住 ◀ ▶ 甩尾：按得越久甩得越多 · 松手回正',
+};
 
 const KEY = 'thumb-gt.v6';
 
-export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: 'grippy', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'chase' });
+export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: 'grippy', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'chase', control: 'swipe', taught: [] });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();
@@ -56,8 +69,16 @@ export const loadSettings = (): Settings => {
   }
   // Only two feel presets are left (拟真, 次拟真): a save that points at one that was removed gets 次拟真.
   if (s.feel !== 'rally' && s.feel !== 'grippy') s.feel = 'grippy';
+  // [界] Saves from before the two touch schemes: dragging, and its tip already seen if the old help was.
+  if (s.control !== 'swipe' && s.control !== 'tap') s.control = 'swipe';
+  if (!Array.isArray(s.taught)) s.taught = s.seenHelp ? ['swipe'] : [];
+  live = s;
   return s;
 };
+
+/** [界] The settings object the game plays with (the one loadSettings handed out), read by Controls each frame. */
+let live: Settings | null = null;
+export const touchScheme = (): TouchScheme => (live?.control === 'tap' ? 'tap' : 'swipe');
 
 export const saveSettings = (s: Settings): void => {
   try {
@@ -91,6 +112,8 @@ export interface TuningTargets {
 
 export const TUNABLES: Tunable[] = [
   { id: 'touch.range', label: '拇指行程（占屏幕宽度的比例，越小越灵敏）', value: 0.22, min: 0.15, max: 0.6, step: 0.01 },
+  { id: 'tap.rise', label: '点按：按住多久从转向升到甜区中间（秒）', value: 0.45, min: 0.15, max: 1.2, step: 0.05 },
+  { id: 'tap.creep', label: '点按：再按住多久升到甜区上沿（秒，0 = 停在甜区中间）', value: 1, min: 0, max: 3, step: 0.1 },
   { id: 'pilot.gripZone', label: '行程里有多少是“只转向不甩尾”', value: 0.55, min: 0.15, max: 0.7, step: 0.01 },
   { id: 'pilot.driftMax', label: '拉到底的甩尾角（弧度，0.72 ≈ 41°）', value: 0.72, min: 0.4, max: 1.05, step: 0.01 },
   { id: 'arc.kb', label: '车头跟手的快慢（越大越跟手）', value: 90, min: 40, max: 260, step: 5 },
@@ -122,6 +145,9 @@ export const TUNABLES: Tunable[] = [
   { id: 'body.motion', label: '车身动作的夸张程度（1 = 真实幅度）', value: 2.2, min: 1, max: 4, step: 0.1 },
 ];
 
+/** [界] The tap pads' ramp (Controls.ts): seconds from straight to the middle of the sweet zone, then on to its top. */
+export const TAP = { rise: 0.45, creep: 1 };
+
 /** Numbers the picture reads directly. */
 export const LOOK = { bodyMotion: 2.2, timeScale: 1, blur: 1 };
 
@@ -134,6 +160,12 @@ export const applyTunable = (id: string, value: number, targets: TuningTargets |
   switch (id) {
     case 'touch.range':
       targets?.range(v);
+      break;
+    case 'tap.rise':
+      TAP.rise = v;
+      break;
+    case 'tap.creep':
+      TAP.creep = v;
       break;
     case 'pilot.gripZone':
       PILOT.gripZone = v;
