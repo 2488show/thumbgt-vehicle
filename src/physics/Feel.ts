@@ -38,7 +38,7 @@ export const ARC = {
   /** 参考转动惯量（kg·m²）：疾风约 2100。 */
   inertiaRef: 2000,
   /** 柏油上转向区末端的横向加速度（g，按轮胎摩擦 ARC.muRef 的车），以及完全甩起来以后多出来的比例。 */
-  grip: 2.0,
+  grip: 2.1,
   gripDrift: 0.35,
   /** 满角度甩尾的掉速（g）。 */
   scrub: 0.03,
@@ -56,7 +56,7 @@ export const ARC = {
    * （重心高 − 侧倾中心）约 0.25 米。这是一处明确的折扣：真实的几何载荷转移（经过连杆的那一部分）没有算，
    * 所以 2 g 的转弯不会把内侧轮抬起来。载荷转移和看到的侧倾都按这个力臂来，两者一致。
    */
-  rollCentre: 0.19,
+  rollCentre: 0.21,
   /** 每个轮子的横向能力 = 载荷 × 路面摩擦 × 最大要求 × headroom。比 1 大得多：只有离地、低摩擦路面、
    * 驱动/制动占满抓地、载荷大幅转移时才给不足，平常的弯里力都能给足。 */
   headroom: 1.6,
@@ -105,6 +105,9 @@ const _sm: TrackSample = {
   sector: 0,
   cpIndex: 0,
 };
+
+/** 回归统计（开发用，race.js stat=1）：车 0 在弯里要的横向力有多少真的给到了、哪根轴不够。平时为 null。 */
+export const FEEL_STATS: { on: Record<string, number> | null } = { on: null };
 
 /** 满舵对应的甩尾角（rad）。 */
 export const fullAngle = (car: PhysCar): number => Math.max(ARC.steerAngle + 0.05, (car.assists.driftMax ?? 0.7) * car.tune.slide);
@@ -288,7 +291,7 @@ export function feelApply(car: PhysCar): void {
     const kF = limit(Ff, FxF, capF);
     const kR = limit(Fr, FxR, capR);
     // How short the driven wheels fall (0 = all delivered): the automatic foot eases off on it (feelFoot).
-    const st0 = (globalThis as { __FEELSTAT?: Record<string, number> }).__FEELSTAT;
+    const st0 = FEEL_STATS.on;
     if (st0 && car.state.id === 0 && Math.abs(car.feelLat) > 5) {
       st0.kf = (st0.kf ?? 0) + (kF < 0.97 ? 1 : 0);
       st0.kr = (st0.kr ?? 0) + (kR < 0.97 ? 1 : 0);
@@ -303,11 +306,6 @@ export function feelApply(car: PhysCar): void {
     Fr *= kR;
     FxR *= kR;
     fyAch = Ff + Fr;
-    const dbg = (globalThis as { __FEELDBG?: number }).__FEELDBG;
-    if (dbg !== undefined && (globalThis as { __FEELN?: number }).__FEELN !== undefined) {
-      const g = globalThis as unknown as { __FEELN: number };
-      if (g.__FEELN++ % dbg === 0) console.log(`  feel β${(bodySlip(car) * 57.3).toFixed(0)} tgt${(car.pilotTarget * 57.3).toFixed(0)} τ${(tau / 1000).toFixed(1)}k Fy${(Fy / 1000).toFixed(1)}k Fx${(Fx / 1000).toFixed(1)}k Ff${(Ff / 1000).toFixed(1)}/${(capF / 1000).toFixed(1)} Fr${(Fr / 1000).toFixed(1)}/${(capR / 1000).toFixed(1)} τach${((a * Ff - b * Fr) / 1000).toFixed(1)} fx${Array.from(car.tyreFx).map((x) => (x / 1000).toFixed(1)).join('/')} ld${W.map((w) => (w.load / 1000).toFixed(1)).join('/')} yawR${car.state.angularVelocity.y.toFixed(2)}`);
-    }
     const hUp = ARC.rollCentre;
     for (let i = 0; i < 4; i++) {
       if (cap[i] <= 0) continue;
@@ -332,7 +330,7 @@ export function feelApply(car: PhysCar): void {
     }
   }
   car.feelLatAch = fyAch / m;
-  const stat = (globalThis as { __FEELSTAT?: { n: number; ask: number; got: number; fr: number; rr: number } }).__FEELSTAT;
+  const stat = FEEL_STATS.on;
   if (stat && car.state.id === 0 && Math.abs(car.feelLat) > 5) {
     stat.n++;
     stat.ask += Math.abs(car.feelLat);

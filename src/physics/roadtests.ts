@@ -19,6 +19,8 @@ import { VehiclePhysics } from './VehiclePhysics';
 import { buildTune } from './tuning';
 import { makeScratchSample } from './CarSim';
 import { ARC, lineSpeed } from './Feel';
+import { FEEL_PRESETS } from './feelPresets';
+import { TUNABLES } from '../game/settings';
 
 const args = (globalThis as { process?: { argv: string[] } }).process?.argv.slice(2) ?? [];
 const want = (name: string): boolean => args.length === 0 || args.includes(name);
@@ -507,7 +509,6 @@ const pilotRun = (spec: CarSpec, assists: Assists, v0Kmh: number, thumb: (tt: nu
   if (args.includes('trace')) log('     ' + trace.join('\n     '));
 };
 
-if (args.includes('dbg')) Object.assign(globalThis, { __FEELDBG: 60, __FEELN: 0 });
 if (args.includes('pilot')) {
   const yaArg = args.find((a) => a.startsWith('ya='))?.slice(3);
   const P = { ...CONTROL_PRESETS.thumb, ...(yaArg ? { yawAssist: Number(yaArg) } : {}) };
@@ -667,4 +668,57 @@ if (args.includes('kappa')) {
     }
     log(out.join(' '));
   }
+}
+
+/* ───────────────── drivelines: the same car with rear, four and front drive ───────────────── */
+// 0–100 km/h from rest and the distance covered in the first 15 s, on asphalt and on a compacted-gravel pad ('dirt').
+// (Lap times on whole stages: race.js <track> 2 pilot car=jifeng fd=0|0.4|1 surf=dirt.)
+if (args.includes('drive')) {
+  const base = CAR_SPECS.find((c) => c.id === (args.find((a) => a.startsWith('car='))?.slice(4) ?? 'jifeng')) ?? CAR_SPECS[0];
+  const keep = { frontDrive: base.frontDrive, diffLockF: base.diffLockF, diffLockR: base.diffLockR, layout: base.layout };
+  log(`=== DRIVELINE: ${base.name} as rear / four / front drive: 0-100 km/h and 15 s from rest ===`);
+  for (const surf of ['asphalt', 'dirt']) {
+    const t100: number[] = [];
+    const d15: number[] = [];
+    for (const fd of [0, 0.4, 1]) {
+      const sp = base as { frontDrive: number; diffLockF: number; diffLockR: number; layout: string };
+      sp.frontDrive = fd;
+      sp.layout = fd >= 1 ? 'FF' : fd <= 0 ? 'FR' : '4WD';
+      sp.diffLockF = fd > 0 ? Math.max(30, keep.diffLockF) : 0;
+      sp.diffLockR = fd >= 1 ? 0 : Math.max(60, keep.diffLockR);
+      const s2 = session(PAD_DEF, [base.id], { ...THUMB, brakingAssist: false });
+      if (surf !== 'asphalt') (s2.track as unknown as { surfaceAt: () => string }).surfaceAt = () => surf;
+      const c2 = s2.cars[0];
+      const i2 = s2.inputs[0];
+      place(s2, 0, 300);
+      let t = -1;
+      let dist = 0;
+      for (let k = 0; k < 120 * 15; k++) {
+        i2.steer = 0;
+        stepAll(s2);
+        dist += c2.speedAbs * PHYSICS_DT;
+        if (t < 0 && c2.speedAbs * 3.6 >= 100) t = k / 120;
+        if (args.includes('trace') && k % 30 === 0 && k < 900) log(`   ${f2(k / 120)}s ${kmh(c2.speedAbs)} g${c2.engine.gear} ${c2.engine.rpm.toFixed(0)}rpm thr${f2(c2.engine.throttle)} b${f2(c2.engine.boost)} κ${c2.wheels.map((w) => w.slipRatio.toFixed(2)).join('/')} ld${c2.wheels.map((w) => (w.load / 1000).toFixed(1)).join('/')} a${f2(c2.localAccel.z / GRAVITY)} P${c2.engine.powerKw.toFixed(0)}kW v${c2.speedAbs.toFixed(1)}`);
+      }
+      t100.push(t);
+      d15.push(dist);
+      log(`${surf.padEnd(7)} ${sp.layout.padEnd(3)}: 0-100 ${t < 0 ? '--' : f2(t)} s, 15 s ${f1(dist)} m`);
+    }
+    const sp = (a: number[]): string => f1(((Math.max(...a) - Math.min(...a)) / Math.min(...a)) * 100);
+    log(`${surf}: spread 0-100 ${sp(t100)}%, 15 s distance ${sp(d15)}%`);
+  }
+  Object.assign(base, keep);
+}
+
+/* ───────────────── feel presets: every key must be a tunable ───────────────── */
+if (args.includes('presets')) {
+  const ids = new Set(TUNABLES.map((t) => t.id));
+  let bad = 0;
+  for (const p of FEEL_PRESETS) {
+    const unknown = Object.keys(p.values).filter((k) => !ids.has(k));
+    bad += unknown.length;
+    log(`preset ${p.id} (${p.name}): ${Object.keys(p.values).length} values${unknown.length ? `, UNKNOWN: ${unknown.join(' ')}` : ', all known'}`);
+  }
+  const def = FEEL_PRESETS.find((p) => Object.entries(p.values).every(([k, v]) => TUNABLES.find((t) => t.id === k)?.value === v));
+  log(`presets: ${bad === 0 ? 'ok' : `${bad} unknown keys`}; the slider defaults are preset ${def ? def.id : 'NONE'}`);
 }

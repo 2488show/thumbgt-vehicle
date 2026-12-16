@@ -17,7 +17,7 @@ import { VehiclePhysics } from '../physics/VehiclePhysics';
 import { RaceDirector } from '../race/RaceDirector';
 import { AI_ASSISTS, CONTROL_PRESETS } from '../core/controls';
 import { pilotBot } from './bots';
-import { ARC, PILOT } from '../physics/Feel';
+import { ARC, FEEL_STATS, PILOT } from '../physics/Feel';
 import { FEEL_PRESETS } from '../physics/feelPresets';
 import { CAR_SPEC_BY_ID } from '../core/cars';
 
@@ -40,6 +40,8 @@ export interface RaceOptions {
   lag?: number;
   /** Share of the racing line's offset the scripted thumb aims for (0 = middle of the road). */
   lineShare?: number;
+  /** Dev: replace the road surface (asphalt) with this one, e.g. 'dirt'. */
+  surface?: string;
   assists?: Partial<Assists>;
 }
 
@@ -74,6 +76,15 @@ export interface CarReport {
 export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number; trackLength: number; world: World } => {
   const trackDef = ALL_CIRCUITS.find((c) => c.id === o.circuitId) ?? ALL_CIRCUITS[0];
   const spline = new TrackSpline(trackDef);
+  if (o.surface) {
+    // Dev: the whole road as another surface (e.g. 'dirt' = compacted gravel), run-off and kerbs unchanged.
+    const orig = spline.surfaceAt.bind(spline);
+    const to = o.surface as ReturnType<TrackSpline['surfaceAt']>;
+    spline.surfaceAt = (s: number, lat: number) => {
+      const x = orig(s, lat);
+      return x === 'asphalt' ? to : x;
+    };
+  }
   const sessionType = o.sessionType ?? 'race';
   const player = DRIVER_BY_ID[o.playerDriverId] ?? DRIVERS[0];
   const playerAssists: Assists = o.player === 'ai' ? AI_ASSISTS : { ...CONTROL_PRESETS.thumb, ...(o.assists ?? {}) };
@@ -238,11 +249,6 @@ if (proc && proc.argv[1] && proc.argv[1].includes('race')) {
   const driver = DRIVERS.find((d) => TEAM_BY_ID[d.teamId].carId === carId) ?? DRIVERS[0];
   const t0 = Date.now();
   const stat = { n: 0, ask: 0, got: 0, fr: 0, rr: 0 };
-  // Feel-model overrides, e.g. arc.grip=1.3 arc.kb=110 (the same names as the tunables in game/settings.ts).
-  for (const [k, v] of Object.entries(kv)) {
-    if (k.startsWith('arc.') && k.slice(4) in ARC) (ARC as Record<string, number>)[k.slice(4)] = Number(v);
-    if (k.startsWith('pilot.') && k.slice(6) in PILOT) (PILOT as Record<string, number>)[k.slice(6)] = Number(v);
-  }
   if (kv.preset) {
     const p = FEEL_PRESETS.find((x) => x.id === kv.preset);
     if (!p) throw new Error(`no preset ${kv.preset}`);
@@ -253,10 +259,14 @@ if (proc && proc.argv[1] && proc.argv[1].includes('race')) {
       if (k === 'pilot.exitBoost') CONTROL_PRESETS.thumb.exitBoost = v;
       if (k === 'pilot.edgeHelp') CONTROL_PRESETS.thumb.edgeHelp = v;
     }
+  }  // Feel-model overrides, e.g. arc.grip=1.3 arc.kb=110 (the same names as the tunables in game/settings.ts).
+  for (const [k, v] of Object.entries(kv)) {
+    if (k.startsWith('arc.') && k.slice(4) in ARC) (ARC as Record<string, number>)[k.slice(4)] = Number(v);
+    if (k.startsWith('pilot.') && k.slice(6) in PILOT) (PILOT as Record<string, number>)[k.slice(6)] = Number(v);
   }
-  if (kv.stat) Object.assign(globalThis, { __FEELSTAT: stat });
-  if (kv.dbg) Object.assign(globalThis, { __FEELDBG: Number(kv.dbg), __FEELN: 0 });
-  const res = runRace({ circuitId: pos[0] || 'kingsmere', laps: Number(pos[1] || 3), player, playerDriverId: driver.id, aiCount: Number(kv.ai ?? 7), difficulty: Number(kv.diff ?? 0.8), sessionType: (kv.session as 'race' | 'practice') || 'race', maxSeconds: Number(kv.max ?? 1500), eager: kv.eager ? Number(kv.eager) : undefined, lineShare: kv.bline ? Number(kv.bline) : undefined, lag: kv.lag ? Number(kv.lag) : undefined, assists: { ...(kv.heat ? { entryHeat: Number(kv.heat) } : {}), ...(kv.grip ? { driftGrip: Number(kv.grip) } : {}), ...(kv.edge ? { edgeHelp: Number(kv.edge) } : {}), ...(kv.boost ? { exitBoost: Number(kv.boost) } : {}) }, log: kv.log || kv.trace ? (m) => console.log(m) : undefined, trace: kv.trace ? { carId: Number(kv.trace.split(',')[0]), from: Number(kv.trace.split(',')[1]), to: Number(kv.trace.split(',')[2]) } : undefined });
+
+  if (kv.stat) FEEL_STATS.on = stat as unknown as Record<string, number>;
+  const res = runRace({ circuitId: pos[0] || 'kingsmere', laps: Number(pos[1] || 3), player, playerDriverId: driver.id, aiCount: Number(kv.ai ?? 7), difficulty: Number(kv.diff ?? 0.8), sessionType: (kv.session as 'race' | 'practice') || 'race', maxSeconds: Number(kv.max ?? 1500), eager: kv.eager ? Number(kv.eager) : undefined, lineShare: kv.bline ? Number(kv.bline) : undefined, surface: kv.surf, lag: kv.lag ? Number(kv.lag) : undefined, assists: { ...(kv.heat ? { entryHeat: Number(kv.heat) } : {}), ...(kv.grip ? { driftGrip: Number(kv.grip) } : {}), ...(kv.edge ? { edgeHelp: Number(kv.edge) } : {}), ...(kv.boost ? { exitBoost: Number(kv.boost) } : {}) }, log: kv.log || kv.trace ? (m) => console.log(m) : undefined, trace: kv.trace ? { carId: Number(kv.trace.split(',')[0]), from: Number(kv.trace.split(',')[1]), to: Number(kv.trace.split(',')[2]) } : undefined });
   const fmt = (t: number): string => (t > 0 && t < 1e6 ? `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}` : '--');
   console.log(`${pos[0] || 'kingsmere'} ${(res.trackLength / 1000).toFixed(2)} km · ${res.seconds.toFixed(0)} s simulated in ${((Date.now() - t0) / 1000).toFixed(1)} s · player=${player} (${carId})`);
   if (kv.stat) {

@@ -78,15 +78,9 @@ export class PhysCar {
   autoThrottleLevel = 0;
   /** 0..1 turbo boost. */
   boost = 0;
-  /** Seconds of handbrake left, cooldown before the next flick, and the filtered steering-input rate. */
+  /** Seconds of handbrake left (the lever, for keyboards). */
   handbrakeTimer = 0;
-  handbrakeCooldown = 0;
-  steerInPrev = 0;
-  steerRate = 0;
-  /** Rear slide angle last step and its filtered rate of change. */
-  betaPrev = 0;
-  betaRate = 0;
-  /** Drift pilot: signed rear slide angle last step, its filtered rate, the angle asked for, and what the pilot adds. */
+  /** Feel model: body slip angle last step and its filtered rate (rad, rad/s), and the slide angle asked for. */
   betaSPrev = 0;
   betaSRate = 0;
   pilotTarget = 0;

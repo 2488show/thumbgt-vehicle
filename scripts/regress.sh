@@ -20,16 +20,40 @@ mkdir -p .tmp
   npx vite build --ssr src/sim/race.ts --outDir .tmp/race 2>&1 | grep -E "error|Error" | head -5
   ln -sfn "$ROOT/node_modules" .tmp/rt/node_modules
   ln -sfn "$ROOT/node_modules" .tmp/race/node_modules
-  echo "## 手感路测（到位时间、保持角度、松手回正、是否打转）"
+  echo "## 手感路测（到位时间、保持角度、松手回正、是否打转；碰到试验场护栏的那一段不算打转）"
   (cd .tmp/rt && timeout 300 node roadtests.js pilot 2>&1 | grep -E "hold @|switch @|steer @" | head -24)
-  echo "## 脚本拇指跑圈：最快圈、最高/平均/最低时速、出界次数/秒、撞墙、自旋、最大侧倾、硬弯离地占比"
+  echo "## 低速回正：满舵 1.3 秒冲进草地擦墙再松手（倒滑秒数、几秒后回正、复位）"
+  (cd .tmp/rt && timeout 300 node roadtests.js recover 2>&1 | grep -E "recover:|FAIL" | head -12)
+  echo "## 驱动形式：同一台疾风改成后驱/四驱/前驱，0-100 和起步 15 秒的距离"
+  (cd .tmp/rt && timeout 120 node roadtests.js drive 2>&1 | grep -vE "^===|^   " | head -10)
+  echo "## 脚本拇指跑圈：最快圈、最高/平均/最低时速、出界次数/秒、车碰车、碰护栏次数/秒、自旋、最大侧倾、硬弯离地占比"
   for t in brands-touge noris buda; do
     for c in jifeng shanque xuexian zhiyuan; do
       printf '%-13s %-8s ' "$t" "$c"
       (cd .tmp/race && timeout 200 node race.js "$t" 2 pilot ai=0 car="$c" session=practice max=600 eager=1.5 lag=9 | tail -1 | sed -E 's/^P1 ... [^ ]+ +[^ ]* *\* //; s/ latErr.*//; s/laps 2 //')
     done
   done
+  echo "## 手感方案（physics/feelPresets.ts）：键都是滑杆、默认是哪一套；每套在两条路上的疾风"
+  (cd .tmp/rt && timeout 60 node roadtests.js presets 2>&1 | tail -1)
+  for p in current rally middle grippy; do
+    for t in brands-touge noris; do
+      printf '%-8s %-13s ' "$p" "$t"
+      (cd .tmp/race && timeout 200 node race.js "$t" 2 pilot ai=0 car=jifeng preset=$p session=practice max=600 eager=1.5 lag=9 | tail -1 | sed -E 's/^P1 ... [^ ]+ +[^ ]* *\* //; s/ latErr.*//; s/laps 2 //; s/\[.*\]//')
+    done
+  done
+  echo "## 驱动形式整圈：疾风在压实砂石路面（surf=dirt）上 后驱/四驱/前驱"
+  for fd in 0 0.4 1; do
+    printf 'dirt brands  fd=%-4s ' "$fd"
+    (cd .tmp/race && timeout 200 node race.js brands-touge 2 pilot ai=0 car=jifeng fd=$fd surf=dirt session=practice max=600 eager=1.5 lag=9 | tail -1 | sed -E 's/^P1 ... [^ ]+ +[^ ]* *\* //; s/ latErr.*//; s/laps 2 //')
+  done
+  echo "## 对手三档（同车疾风，单独跑；目标是脚本拇指平均速度的 0.85 / 0.95 / 1.05）"
+  for t in brands-touge noris; do
+    for d in 0.12 0.62 1; do
+      printf '%-13s diff=%-5s ' "$t" "$d"
+      (cd .tmp/race && timeout 200 node race.js "$t" 2 ai ai=0 car=jifeng diff=$d session=practice max=600 | tail -1 | sed -E 's/^P1 ... [^ ]+ +[^ ]* *//; s/ latErr.*//; s/laps 2 //')
+    done
+  done
   echo "## 带对手（熟练）"
-  (cd .tmp/race && timeout 300 node race.js brands-touge 2 pilot ai=3 car=jifeng diff=0.62 max=900 eager=1.5 lag=9 | sed -E 's/ latErr[^ ]*//' | cut -c1-170)
+  (cd .tmp/race && timeout 300 node race.js brands-touge 2 pilot ai=3 car=jifeng diff=0.62 max=900 eager=1.5 lag=9 | sed -E 's/ latErr[^ ]*//' | cut -c1-190)
 } 2>&1 | tee "$OUT"
 echo "已写入 $OUT"
