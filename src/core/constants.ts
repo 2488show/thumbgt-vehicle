@@ -86,7 +86,7 @@ export const TRACK = {
   defaultWidth: 13, // full asphalt width
   kerbWidth: 1.6,
   /** Default distance from track edge (outer edge of kerb) to barrier by theme. */
-  runoffWidth: { street: 2.5, permanent: 14, desert: 18, forest: 10, coastal: 8, touge: 2.6, 'autumn-dirt': 2.6, 'alpine-snow': 2.6 } as Record<string, number>,
+  runoffWidth: { street: 2.5, permanent: 14, desert: 18, forest: 10, coastal: 8, touge: 2.6, 'autumn-dirt': 2.6, snow: 2.6 } as Record<string, number>,
   /** Lateral distance of the pit lane centreline from the track centreline. */
   pitLaneOffset: 16,
   pitLaneWidth: 9,

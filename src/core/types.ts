@@ -54,7 +54,7 @@ export interface DriverDef {
 }
 
 export type SurfaceType = 'asphalt' | 'kerb' | 'grass' | 'gravel' | 'runoff' | 'pit' | 'wall' | 'dirt' | 'mud' | 'snow' | 'ice';
-export type TrackTheme = 'permanent' | 'street' | 'desert' | 'forest' | 'coastal' | 'touge' | 'autumn-dirt' | 'alpine-snow';
+export type TrackTheme = 'permanent' | 'street' | 'desert' | 'forest' | 'coastal' | 'touge' | 'autumn-dirt' | 'snow';
 /** Loose road kinds a rally stage can lay over its centreline. */
 export type LooseSurface = 'dirt' | 'mud' | 'snow' | 'ice';
 export type WeatherPreset = 'dry' | 'light-rain' | 'heavy-rain' | 'dynamic';

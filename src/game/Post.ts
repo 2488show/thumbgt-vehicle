@@ -22,11 +22,16 @@ export class Post {
   flash = 0;
   /** Where the blur radiates from, in screen uv (the car, roughly). */
   readonly centre = new THREE.Vector2(0.5, 0.42);
+  readonly sunUv = new THREE.Vector2(0.5, 0.72);
+  sunGlow = 0;
+  readonly sunColor = new THREE.Color(0xffdfa8);
   enabled = true;
   /** Multisample count actually used (0 = none; edges smoothed in the pass instead). */
   readonly samples: number;
   /** For tests: how the last frame was drawn. */
   readonly status = { path: 'none' as 'post' | 'direct' | 'none', w: 0, h: 0, canvasW: 0, canvasH: 0 };
+  sceneTriangles = 0;
+  sceneCalls = 0;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
     // (Tests can force the fallback: window.__POST_NO_MSAA = true before the game starts.)
@@ -44,6 +49,9 @@ export class Post {
         uVig: { value: 0.5 },
         uFlash: { value: 0 },
         uCentre: { value: this.centre },
+        uSunUv: { value: this.sunUv },
+        uSunGlow: { value: 0 },
+        uSunCol: { value: this.sunColor },
         uAspect: { value: 1 },
         uTexel: { value: new THREE.Vector2(1 / 64, 1 / 64) },
       },
@@ -52,8 +60,9 @@ export class Post {
         precision highp float;
         varying vec2 vUv;
         uniform sampler2D tMap;
-        uniform float uBlur, uVig, uAspect, uFlash;
-        uniform vec2 uCentre, uTexel;
+        uniform float uBlur, uVig, uAspect, uFlash, uSunGlow;
+        uniform vec2 uCentre, uTexel, uSunUv;
+        uniform vec3 uSunCol;
         vec3 base(vec2 uv){
         #ifdef FXAA
           // Edge smoothing for devices without multisampled targets (FXAA, cut down).
@@ -99,6 +108,13 @@ export class Post {
             c /= w;
           }
           c *= 1.0 - uVig * smoothstep(0.35, 0.95, r);
+          // Warm backlit atmospheric sun bloom when looking toward the low sun.
+          if (uSunGlow > 0.001) {
+            vec2 sd = (vUv - uSunUv) * vec2(uAspect, 1.0);
+            float sr = length(sd);
+            float bloom = exp(-sr * 2.8) * 0.42 + exp(-sr * 8.5) * 0.28;
+            c += uSunCol * bloom * uSunGlow;
+          }
           // The flash: a warm white burst, strongest towards the edges so the car stays readable.
           c = mix(c, vec3(1.0, 0.96, 0.86), uFlash * (0.18 + 0.5 * smoothstep(0.15, 0.85, r)));
           gl_FragColor = vec4(c, 1.0);
@@ -132,14 +148,19 @@ export class Post {
     if (!this.enabled || canvasW < 64 || canvasH < 64 || this.target.width !== canvasW || this.target.height !== canvasH) {
       this.renderer.setRenderTarget(null);
       this.renderer.render(scene, camera);
+      this.sceneTriangles = this.renderer.info.render.triangles;
+      this.sceneCalls = this.renderer.info.render.calls;
       this.status.path = 'direct';
       return;
     }
     this.mat.uniforms.uBlur.value = this.blur;
     this.mat.uniforms.uVig.value = this.vignette;
     this.mat.uniforms.uFlash.value = Math.min(1, this.flash);
+    this.mat.uniforms.uSunGlow.value = this.sunGlow;
     this.renderer.setRenderTarget(this.target);
     this.renderer.render(scene, camera);
+    this.sceneTriangles = this.renderer.info.render.triangles;
+    this.sceneCalls = this.renderer.info.render.calls;
     this.renderer.setRenderTarget(null);
     this.renderer.render(this.scene, this.cam);
     this.status.path = 'post';

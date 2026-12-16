@@ -515,19 +515,48 @@ export class Fx {
         if (rate <= 0) continue;
         const scale = this.quality * (car.isPlayer ? 1 : 0.55);
         this.emitAcc[key] += rate * dt * scale;
-        const tint = w.surface === 'grass' ? 0xc4d79a : 0xffffff;
+        const isSnowStage = world.trackDef.environment.theme === 'snow' || w.surface === 'snow' || w.surface === 'ice';
+        const tint = isSnowStage ? 0xeaf4ff : w.surface === 'grass' ? 0xc4d79a : 0xffffff;
         const gy = w.worldPos.y - radius;
         while (this.emitAcc[key] >= 1) {
           this.emitAcc[key] -= 1;
           const dust = cell === SPRITE.dust;
-          const big = dust ? 0.75 + Math.min(0.6, car.speedAbs * 0.012) : 0.5;
-          this.spawn(dust ? SPRITE.dust : Math.random() < 0.5 ? SPRITE.smokeA : SPRITE.smokeB, w.worldPos.x + (Math.random() - 0.5) * 0.3, dust ? gy + 0.15 : w.worldPos.y - 0.1, w.worldPos.z + (Math.random() - 0.5) * 0.3, car.velocity.x * (dust ? 0.18 : 0.1) + (Math.random() - 0.5) * 1.2, (dust ? 0.6 : 0.4) + Math.random() * 0.6, car.velocity.z * (dust ? 0.18 : 0.1) + (Math.random() - 0.5) * 1.2, 0.22, big + Math.random() * 0.45, (dust ? 0.6 : 0.45) + Math.random() * 0.3, tint, 0.3, (Math.random() - 0.5) * 2);
-          // Gravel flicked up behind the wheel (gravel and grass verges: not every puff).
+          const big = dust ? (isSnowStage ? 0.92 : 0.75) + Math.min(0.65, car.speedAbs * 0.014) : 0.5;
+          this.spawn(
+            dust ? SPRITE.dust : Math.random() < 0.5 ? SPRITE.smokeA : SPRITE.smokeB,
+            w.worldPos.x + (Math.random() - 0.5) * 0.3,
+            dust ? gy + 0.16 : w.worldPos.y - 0.1,
+            w.worldPos.z + (Math.random() - 0.5) * 0.3,
+            car.velocity.x * (dust ? 0.18 : 0.1) + (Math.random() - 0.5) * 1.2,
+            (dust ? (isSnowStage ? 0.85 : 0.6) : 0.4) + Math.random() * 0.65,
+            car.velocity.z * (dust ? 0.18 : 0.1) + (Math.random() - 0.5) * 1.2,
+            0.22,
+            big + Math.random() * 0.45,
+            (dust ? 0.65 : 0.45) + Math.random() * 0.3,
+            tint,
+            isSnowStage ? 0.25 : 0.3,
+            (Math.random() - 0.5) * 2,
+          );
           if (dust && w.surface !== 'grass' && Math.random() < 0.7) {
             const vn = Math.max(1, car.speedAbs);
             for (let k = 0; k < 2; k++) {
               const side = (Math.random() - 0.5) * 3;
-              this.spawn(SPRITE.stone, w.worldPos.x, gy + 0.1, w.worldPos.z, -car.velocity.x * 0.08 + (side * car.velocity.z) / vn, 2.2 + Math.random() * 2.8, -car.velocity.z * 0.08 - (side * car.velocity.x) / vn, 0.07, 0.1 + Math.random() * 0.07, 0.45 + Math.random() * 0.2, 0xffffff, 0.15, (Math.random() - 0.5) * 12, 16);
+              this.spawn(
+                SPRITE.stone,
+                w.worldPos.x,
+                gy + 0.1,
+                w.worldPos.z,
+                -car.velocity.x * 0.08 + (side * car.velocity.z) / vn,
+                2.2 + Math.random() * 2.8,
+                -car.velocity.z * 0.08 - (side * car.velocity.x) / vn,
+                0.07,
+                0.1 + Math.random() * 0.07,
+                0.45 + Math.random() * 0.2,
+                isSnowStage ? 0xdbeaff : 0xffffff,
+                0.15,
+                (Math.random() - 0.5) * 12,
+                16,
+              );
             }
           }
         }

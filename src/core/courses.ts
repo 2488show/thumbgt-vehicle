@@ -87,11 +87,8 @@ const RELIEF: (Omit<ReliefFeature, 'cp'> & { seg: number })[] = [
   // Split grip: the right half of the long straight is broken gravel with lumps in it.
   { seg: 13, kind: 'sidebump', at: 80, len: 170, amp: 0.07, side: -1 },
 ];
-const LOOSE: (Omit<LooseZone, 'cp'> & { seg: number })[] = [
-  // Gravel from the middle of the left-hander after the jump, through the washboard and the hairpin.
-  { seg: 6, at: 40, len: 520, side: 0 },
-  { seg: 13, at: 80, len: 170, side: -1 },
-];
+// [合并] 秋林砂石赛段：画面是整条砂石路，物理也跟着整条是压实砂石（以前只有中段和半边是砂石，其余是柏油）。
+const LOOSE: (Omit<LooseZone, 'cp'> & { seg: number })[] = [{ seg: 0, at: 0, len: 4000, side: 0, surface: 'dirt' }];
 
 const rallyTest = (): TrackDefinition => {
   const built = buildCourse(SEGS, RALLY_W);
@@ -106,8 +103,8 @@ const rallyTest = (): TrackDefinition => {
   const cpOf = (seg: number): number => built.segStart[seg];
   return {
     id: 'rally-test',
-    name: '起伏试验路',
-    grandPrixName: '起伏试验路',
+    name: '秋林砂石',
+    grandPrixName: '秋林砂石赛段',
     country: 'XX',
     location: '试验场',
     controlPoints,
@@ -120,7 +117,7 @@ const rallyTest = (): TrackDefinition => {
     defaultLaps: 2,
     referenceLapTime: Math.round(built.length / 22),
     environment: { theme: 'autumn-dirt', timeOfDay: 18.6, weather: 'dry', vibe: 'rally test loop at dusk, crests, a jump, gravel' },
-    description: `给悬挂的试验路：上坡、盲坡顶、小跳台、搓板路、半边砂石、砂石发卡和连续弯。一圈约 ${(built.length / 1000).toFixed(1)} 公里，路宽 ${RALLY_W} 米。`,
+    description: `秋林砂石赛段：整条压实砂石路，上坡、盲坡顶、小跳台、搓板路、发卡和连续弯。一圈约 ${(built.length / 1000).toFixed(1)} 公里，路宽 ${RALLY_W} 米。`,
     noPit: true,
     flat: false,
     credit: '自建线形',
@@ -130,72 +127,74 @@ const rallyTest = (): TrackDefinition => {
   };
 };
 
-/**
- * 雪地试验路: an alpine loop on compacted snow end to end, with two ice patches where it hurts (the braking zone into
- * the hairpin, and the middle of the fast back straight). Wider radii than the gravel loop: on snow the car carries
- * less speed through a corner, so the corners open up to keep the rhythm.
- */
-const SNOW_W = 9.5;
 const SNOW_SEGS: CourseSeg[] = [
-  /* 0 */ { len: 150, rise: 0, left: 'trees', right: 'trees' },
-  /* 1 */ { r: 70, deg: 86, rise: 3, kerb: false, name: '林间左', left: 'trees', right: 'trees' },
-  /* 2 */ { len: 140, free: true, rise: 5, left: 'cliff', right: 'rail' },
-  /* 3 */ { r: 45, deg: -59, rise: 0, kerb: false, name: '木屋右', left: 'rail', right: 'trees' },
-  /* 4 */ { len: 96, rise: -2, left: 'trees', right: 'trees' },
-  /* 5 */ { r: 30, deg: 193, rise: -1, kerb: false, name: '雪地发卡', left: 'trees', right: 'rail' },
-  /* 6 */ { len: 150, free: true, rise: -2, left: 'trees', right: 'trees' },
-  /* 7 */ { r: 57, deg: -43, rise: 0, kerb: false, name: '松林一', left: 'trees', right: 'trees' },
-  /* 8 */ { r: 59, deg: 73, rise: 0, kerb: false, name: '松林二', left: 'trees', right: 'trees' },
-  /* 9 */ { len: 160, rise: -1, left: 'open', right: 'trees' },
-  /* 10 */ { r: 85, deg: 110, rise: -2, kerb: false, name: '回场大弯', left: 'trees', right: 'rail' },
+  /* 0 */ { len: 165, rise: 1, left: 'trees', right: 'trees' },
+  /* 1 */ { r: 62, deg: 70, rise: 3, kerb: false, name: '雪林入弯', left: 'trees', right: 'trees' },
+  /* 2 */ { len: 120, rise: 5, left: 'trees', right: 'open' },
+  /* 3 */ { r: 46, deg: -70, rise: -2, kerb: false, name: '木屋发卡', left: 'trees', right: 'trees' },
+  /* 4 */ { len: 140, free: true, rise: -3, left: 'trees', right: 'trees' },
+  /* 5 */ { r: 52, deg: 110, rise: -1, kerb: false, name: '雪壁左弯', left: 'cliff', right: 'trees' },
+  /* 6 */ { len: 130, rise: 2, left: 'trees', right: 'trees' },
+  /* 7 */ { r: 36, deg: 130, rise: 0, kerb: false, name: '松林回头', left: 'trees', right: 'rail' },
+  /* 8 */ { len: 135, free: true, rise: -2, left: 'trees', right: 'trees' },
+  /* 9 */ { r: 48, deg: -45, rise: -2, kerb: false, name: '村口右弯', left: 'trees', right: 'trees' },
+  /* 10 */ { len: 140, rise: 0, left: 'trees', right: 'trees' },
+  /* 11 */ { r: 58, deg: 165, rise: 0, kerb: false, name: '终点雪直道', left: 'trees', right: 'trees' },
 ];
 const SNOW_RELIEF: (Omit<ReliefFeature, 'cp'> & { seg: number })[] = [
-  { seg: 2, kind: 'hump', at: 120, len: 60, amp: 0.25 },
-  { seg: 6, kind: 'washboard', at: 60, len: 80, amp: 0.03, side: 2.5 },
-  { seg: 5, kind: 'crossfall', at: 0, len: 100, amp: 0.02 },
+  { seg: 2, kind: 'hump', at: 20, len: 55, amp: 0.28 },
+  { seg: 4, kind: 'hump', at: 30, len: 50, amp: 0.24 },
+  { seg: 5, kind: 'crossfall', at: 0, len: 65, amp: -0.02 },
+  { seg: 8, kind: 'kicker', at: 25, len: 30, amp: 0.35 },
+];
+// [合并] 整条压实雪道；松林回头弯的刹车段和村口直道中段各有一块冰（排在后面的路面覆盖前面的）。
+const SNOW_LOOSE: (Omit<LooseZone, 'cp'> & { seg: number })[] = [
+  { seg: 0, at: 0, len: 4000, side: 0, surface: 'snow' },
+  { seg: 7, at: -45, len: 45, side: 0, surface: 'ice' },
+  { seg: 10, at: 55, len: 35, side: 0, surface: 'ice' },
 ];
 
-const snowTest = (): TrackDefinition => {
-  const built = buildCourse(SNOW_SEGS, SNOW_W);
+const alpineSnow = (): TrackDefinition => {
+  const built = buildCourse(SNOW_SEGS, RALLY_W);
   const controlPoints: TrackControlPoint[] = built.points.map((p) => ({
     ...p,
     kerbL: false,
     kerbR: false,
-    barrierL: (p.width ?? SNOW_W) / 2 + 1.3,
-    barrierR: (p.width ?? SNOW_W) / 2 + 1.3,
+    barrierL: (p.width ?? RALLY_W) / 2 + 1.4,
+    barrierR: (p.width ?? RALLY_W) / 2 + 1.4,
   }));
   const n = controlPoints.length;
   const cpOf = (seg: number): number => built.segStart[seg];
   return {
-    id: 'snow-test',
-    name: '雪地试验路',
-    grandPrixName: '雪地试验路',
-    country: 'XX',
-    location: '阿尔卑斯林间',
+    id: 'alpine-snow',
+    name: '阿尔卑斯雪林',
+    grandPrixName: '阿尔卑斯冰雪赛段',
+    country: 'CH',
+    location: '阿尔卑斯雪谷',
     controlPoints,
-    defaultWidth: SNOW_W,
-    sectorEndCps: [built.segStart[4], built.segStart[9]],
+    defaultWidth: RALLY_W,
+    sectorEndCps: [built.segStart[4], built.segStart[8]],
     pitLane: { entryCp: n - 2, exitCp: 1, side: 1 },
     drsZones: [],
     corners: built.corners,
     poleSide: 1,
     defaultLaps: 2,
-    referenceLapTime: Math.round(built.length / 18),
-    environment: { theme: 'alpine-snow', timeOfDay: 16.8, weather: 'dry', vibe: 'alpine forest stage on packed snow, snowy pines, warm cabin lights' },
-    description: `压实雪道一整圈，发卡前和回场前的直道中段各有一块冰。弯更开，车速更低，靠甩尾带过去。一圈约 ${(built.length / 1000).toFixed(1)} 公里，路宽 ${SNOW_W} 米。`,
+    referenceLapTime: Math.round(built.length / 20),
+    environment: {
+      theme: 'snow',
+      timeOfDay: 16.5,
+      weather: 'dry',
+      vibe: 'alpine winter snow forest rally with glowing chalets and amber streetlamps',
+    },
+    description: `冰雪松林高速拉力赛段：压实雪槽、积雪松林、高山木屋村与暖光路灯；松林回头弯前和村口直道上各有一块冰。一圈约 ${(built.length / 1000).toFixed(1)} 公里。`,
     noPit: true,
     flat: false,
     credit: '自建线形',
     sampleSpacing: 0.5,
     relief: SNOW_RELIEF.map(({ seg, ...f }) => ({ ...f, cp: cpOf(seg) })),
-    looseZones: [
-      { cp: 0, at: 0, len: built.length + 1, side: 0, surface: 'snow' },
-      // Ice: the last 45 m of braking into the hairpin, and 35 m in the middle of the back straight.
-      { cp: cpOf(5), at: -45, len: 45, side: 0, surface: 'ice' },
-      { cp: cpOf(9), at: 60, len: 35, side: 0, surface: 'ice' },
-    ],
+    looseZones: SNOW_LOOSE.map(({ seg, ...z }) => ({ ...z, cp: cpOf(seg) })),
   };
 };
 
 const brands = TRACK_DATA.find((d) => d.id === 'brands');
-export const COURSES: TrackDefinition[] = [rallyTest(), snowTest(), ...(brands ? [make(brands, 10)] : []), ...TRACK_DATA.map((d) => make(d))];
+export const COURSES: TrackDefinition[] = [rallyTest(), alpineSnow(), ...(brands ? [make(brands, 10)] : []), ...TRACK_DATA.map((d) => make(d))];

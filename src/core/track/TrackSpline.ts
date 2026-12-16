@@ -133,7 +133,7 @@ const SURFACE_RUNOFF_BY_THEME: Record<TrackTheme, SurfaceType> = {
   touge: 'grass',
   'autumn-dirt': 'grass',
   // Snow banks: deep, soft, slow. Treated like grass (off the racing surface) so leaving the road still costs.
-  'alpine-snow': 'grass',
+  snow: 'grass',
 };
 
 const _v = new THREE.Vector3();
