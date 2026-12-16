@@ -26,7 +26,6 @@ import { MEDAL_NAME, medalFor, stageTargets, type StageTargets } from '../race/t
 import { GhostCar, GhostRecorder, loadBest, saveBest, type StageBest } from './Ghost';
 import { buildCarMesh, shadowTexture, type CarView } from './CarMesh';
 import { CockpitRig } from './CockpitRig';
-import { getRallyEnvMap } from './RallyMaterials';
 import { Controls } from './Controls';
 import { Fx, SPRITE } from './Fx';
 import { Hud, formatTime } from './Hud';
@@ -37,8 +36,9 @@ import { Recorder } from './Recorder';
 // [乙] end
 import { buildTrackScene, type TrackScene } from './TrackScene';
 import { buildRoadsideProps, type RoadsideProps } from './vis/props';
+import { Look } from './vis/look'; // [光]
+import { visQuality } from './vis/quality'; // [光]
 import { applyTunable, installTuning, loadSettings, saveSettings, type Settings, LOOK } from './settings';
-import { PAL } from './toon';
 import { pilotBot } from '../sim/bots';
 
 type Phase = 'garage' | 'loading' | 'grid' | 'race' | 'paused' | 'results';
@@ -76,6 +76,7 @@ export class Game {
   private props: RoadsideProps | null = null;
   private hemi!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
+  private look!: Look; // [光]
   private readonly sessionGroup = new THREE.Group();
 
   private phase: Phase = 'garage';
@@ -145,32 +146,16 @@ export class Game {
     // [丙] No multisampling on the canvas: the scene is drawn into Post's multisampled target, the canvas only
     // receives one full-screen quad. (Post falls back to its own edge smoothing where that is not supported.)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
-    this.renderer.shadowMap.enabled = true;
-    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
     this.post = new Post(this.renderer);
     this.chase = new Camera(this.camera, this.post, this.fx); // [丙]
-    this.renderer.setClearColor(PAL.skyHorizon);
-    this.scene.fog = new THREE.Fog(PAL.fog, 240, 2600);
-    this.scene.environment = getRallyEnvMap(this.renderer, 'dirt');
 
     this.scene.add(this.sessionGroup, this.fx.group);
-    const hemi = new THREE.HemisphereLight(0xdce8f5, 0x564c38, 1.35);
+    // [光] 灯、天空、雾、阴影、调色、画质档都交给 Look（src/game/vis/look）。
+    const hemi = new THREE.HemisphereLight(0xbcd4ee, 0x6e5c44, 1.25);
     this.hemi = hemi;
-    this.sunLight = new THREE.DirectionalLight(0xffe8c2, 3.0);
-    this.sunLight.castShadow = true;
-    this.sunLight.shadow.mapSize.set(1024, 1024);
-    this.sunLight.shadow.bias = -0.0005;
-    this.sunLight.shadow.normalBias = 0.025;
-    const sc = this.sunLight.shadow.camera;
-    sc.left = -44;
-    sc.right = 44;
-    sc.top = 44;
-    sc.bottom = -44;
-    sc.near = 20;
-    sc.far = 380;
-    this.scene.add(hemi, this.sunLight, this.sunLight.target);
+    this.sunLight = new THREE.DirectionalLight(0xffd9a0, 6);
+    this.scene.add(hemi, this.sunLight);
+    this.look = new Look(this.renderer, this.scene, hemi, this.sunLight, this.post, this.settings.quality);
 
     this.controls = new Controls(touch);
     this.hud = new Hud(ui);
@@ -257,30 +242,8 @@ export class Game {
     this.scene.add(this.trackScene.group);
     this.props = buildRoadsideProps(this.spline, def, (x, z) => this.trackScene.heightAt(x, z));
     this.scene.add(this.props.group);
-    const isSnow = (def.environment.theme as string) === 'snow';
-    const isRally = !def.flat;
-    if (isRally) {
-      this.scene.environment = getRallyEnvMap(this.renderer, isSnow ? 'snow' : 'dirt');
-      const fogCol = isSnow ? 0xcad9eb : 0xd8cbb4;
-      this.renderer.setClearColor(fogCol);
-      this.scene.fog = new THREE.Fog(fogCol, 150, 1450);
-      this.hemi.color.setHex(isSnow ? 0xd2e4fa : 0xdde9f7);
-      this.hemi.groundColor.setHex(isSnow ? 0x6f84a6 : 0x5b513e);
-      this.hemi.intensity = isSnow ? 1.25 : 1.05;
-      this.sunLight.color.setHex(isSnow ? 0xffe4b8 : 0xffe8c0);
-      this.sunLight.intensity = isSnow ? 3.1 : 3.4;
-      this.post.sunColor.setHex(isSnow ? 0xffdfb0 : 0xffdaa0);
-    } else {
-      this.renderer.setClearColor(PAL.skyHorizon);
-      this.scene.fog = new THREE.Fog(PAL.fog, 240, 2600);
-      this.hemi.color.setHex(0xffdcb8);
-      this.hemi.groundColor.setHex(0x564c6e);
-      this.hemi.intensity = 1.45;
-      this.sunLight.color.setHex(0xffe4bd);
-      this.sunLight.intensity = 2.6;
-    }
-    this.sunLight.target.position.set(0, 0, 0);
-    this.sunLight.position.copy(this.trackScene.sunDir).multiplyScalar(180);
+    // [光] 这条路的光、天空、雾、环境贴图（立刻换，不过渡）。
+    this.look.setTrack(def, this.trackScene);
     this.hud.setCourse(this.trackScene.outline);
   }
 
@@ -304,6 +267,7 @@ export class Game {
     this.sound.setMuted(this.settings.muted);
     this.sound.setRinger(this.settings.loud === false ? 'mix' : 'loud');
     this.setPixelRatio();
+    this.look.setQualitySetting(this.settings.quality); // [光] 画面精细度 = 画质档上限
     this.hud.prefs(this.settings); // [丁] 震动、闪光、底盘仪表、拇指轨迹的开关
     // A feel slider takes effect at once, even mid-race.
     if (this.world && this.physics && (this.phase === 'race' || this.phase === 'paused' || this.phase === 'grid')) this.physics.setAssists(this.world.playerCarId, CONTROL_PRESETS.thumb);
@@ -336,6 +300,7 @@ export class Game {
     if (dt <= 0 || dt > 0.25) return;
     // Not during the first seconds of a race: shaders are still compiling and every frame is long.
     if (this.clock - this.raceStartClock < 4) return;
+    this.look.frameTime(dt); // [光] 按帧率自动降画质档
     if (dt > 1 / 48) this.slowFrames++;
     else this.fastFrames++;
     const n = this.slowFrames + this.fastFrames;
@@ -390,9 +355,12 @@ export class Game {
 
   private placeShadow(shadow: THREE.Mesh, view: CarView, groundY: number, normal?: THREE.Vector3): void {
     const p = view.root.position;
+    // [光] 有真阴影时（mid / high）这块只当车底的接触阴影：放正下方、淡一些；low 关了阴影贴图，才往背阳方向偏。
+    const real = visQuality() !== 'low';
     const sd = this.trackScene.sunDir;
+    const off0 = real ? 0 : 0.55;
     // Thrown away from the low sun, lying on the ground: on a slope or crossfall it tilts with the road.
-    shadow.position.set(p.x - sd.x * 0.55, groundY + 0.035, p.z - sd.z * 0.55);
+    shadow.position.set(p.x - sd.x * off0, groundY + 0.035, p.z - sd.z * off0);
     _e.setFromQuaternion(view.root.quaternion, 'YXZ');
     shadow.quaternion.setFromAxisAngle(_up, _e.y);
     if (normal) shadow.quaternion.premultiply(_tilt.setFromUnitVectors(_up, normal));
@@ -405,7 +373,7 @@ export class Game {
     if (ud.rest === undefined || off < ud.rest) ud.rest = off;
     else ud.rest += (off - ud.rest) * 0.01;
     const lift = Math.max(0, off - ud.rest);
-    mat.opacity = ud.base * (1 - smooth(0.05, 2.2, lift) * 0.85);
+    mat.opacity = ud.base * (real ? 0.55 : 1) * (1 - smooth(0.05, 2.2, lift) * 0.85);
     const k = 1 + Math.min(0.5, lift * 0.22);
     shadow.scale.set(k, k, k);
   }
@@ -1002,18 +970,15 @@ export class Game {
       this.post.flash = 0;
       this.post.aberr = 0;
     }
+    this.look.update(dt, this.camera, this.sunFocus); // [光]
     this.post.sunGlow = this.computeSunBloom();
     this.post.render(this.scene, this.camera);
   }
 
+  /** [光] 逆光程度（Look.update 里已经算好太阳在屏幕上的位置）。 */
   private computeSunBloom(): number {
-    if (!this.trackScene || this.trackDef.flat) return 0;
-    this.camera.getWorldDirection(_v1);
-    const dot = _v1.dot(this.trackScene.sunDir);
-    if (dot <= 0.12) return 0;
-    _v2.copy(this.camera.position).addScaledVector(this.trackScene.sunDir, 1000).project(this.camera);
-    this.post.sunUv.set(_v2.x * 0.5 + 0.5, _v2.y * 0.5 + 0.5);
-    return clamp((dot - 0.12) / 0.88, 0, 1) * 0.42;
+    if (!this.trackScene) return 0;
+    return this.look.sunGlow;
   }
 
   private updateDrift(car: CarState, dt: number): void {
@@ -1079,14 +1044,10 @@ export class Game {
 
   /* ───────────────────────── test hooks ───────────────────────── */
 
+  /** [光] 阴影框和高度雾跟着这个点走（Look.update 里放阴影框，按镜头朝向往前挪）。 */
+  private readonly sunFocus = new THREE.Vector3();
   private updateSunTarget(focus: THREE.Vector3): void {
-    if (!this.trackScene) return;
-    // Snap shadow frustum center to 0.25m world steps to eliminate shadow shimmer.
-    const tx = Math.round(focus.x * 4) * 0.25;
-    const tz = Math.round(focus.z * 4) * 0.25;
-    this.sunLight.target.position.set(tx, focus.y, tz);
-    this.sunLight.target.updateMatrixWorld();
-    this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.trackScene.sunDir, 180);
+    this.sunFocus.copy(focus);
   }
 
   private applyVisualShot(name: string): void {
@@ -1234,6 +1195,7 @@ export class Game {
       slot.quaternion.copy(carQuat);
       poseCar(0, 0, 0, -0.04, spec.engine.limiter * 0.85, 5, 36);
     }
+    this.look.update(0, this.camera, this.sunFocus); // [光]
     this.post.sunGlow = this.computeSunBloom();
     this.post.render(this.scene, this.camera);
   }
