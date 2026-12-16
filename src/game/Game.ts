@@ -375,6 +375,18 @@ export class Game {
     _e.setFromQuaternion(view.root.quaternion, 'YXZ');
     shadow.quaternion.setFromAxisAngle(_up, _e.y);
     if (normal) shadow.quaternion.premultiply(_tilt.setFromUnitVectors(_up, normal));
+    // Off the ground (a jump, a crest): the shadow fades and spreads with the height, so the car reads as in the air.
+    // The car's normal height over the ground is learnt as it drives (it falls at once and rises slowly).
+    const mat = shadow.material as THREE.MeshBasicMaterial;
+    const ud = shadow.userData as { rest?: number; base?: number };
+    const off = p.y - groundY;
+    if (ud.base === undefined) ud.base = mat.opacity;
+    if (ud.rest === undefined || off < ud.rest) ud.rest = off;
+    else ud.rest += (off - ud.rest) * 0.01;
+    const lift = Math.max(0, off - ud.rest);
+    mat.opacity = ud.base * (1 - smooth(0.05, 2.2, lift) * 0.85);
+    const k = 1 + Math.min(0.5, lift * 0.22);
+    shadow.scale.set(k, k, k);
   }
 
   /** Cockpit → chase → far chase → cockpit. The last choice between cockpit and chase is kept for the next stage. */
