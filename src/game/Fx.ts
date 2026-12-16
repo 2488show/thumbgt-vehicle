@@ -4,13 +4,15 @@
  * Everything is driven by what the physics reports (wheel slip, surface, slipstream, impacts).
  */
 import * as THREE from 'three';
-import type { TrackSpline } from '../core/track/TrackSpline';
+import type { TrackSample, TrackSpline } from '../core/track/TrackSpline';
 import type { CarState, World } from '../core/types';
 import { INK } from './toon';
+import { specOf } from '../core/cars';
+import { CAM } from './Camera';
 
 const CELLS = 4;
 const CELL_PX = 128;
-export const SPRITE = { smokeA: 0, smokeB: 1, dust: 2, star: 3, flame: 4, bang: 5, swish: 6, clang: 7, pop: 8, hiss: 9, spark: 10 } as const;
+export const SPRITE = { smokeA: 0, smokeB: 1, dust: 2, star: 3, flame: 4, bang: 5, swish: 6, clang: 7, pop: 8, hiss: 9, spark: 10, stone: 11 } as const;
 
 const drawAtlas = (): HTMLCanvasElement => {
   const cv = document.createElement('canvas');
@@ -134,6 +136,33 @@ const drawAtlas = (): HTMLCanvasElement => {
     g.lineWidth = 8;
     g.stroke();
   });
+  cell(SPRITE.stone, (cx, cy) => {
+    // A chip of gravel: an inked, lumpy pebble.
+    const pts = [
+      [-30, -8],
+      [-12, -28],
+      [16, -24],
+      [32, -2],
+      [20, 24],
+      [-8, 28],
+      [-28, 14],
+    ];
+    const path = (sc: number): void => {
+      g.beginPath();
+      pts.forEach(([x, y], k) => (k ? g.lineTo(cx + x * sc, cy + y * sc) : g.moveTo(cx + x * sc, cy + y * sc)));
+      g.closePath();
+    };
+    path(1.3);
+    g.fillStyle = ink;
+    g.fill();
+    path(1.0);
+    g.fillStyle = '#9c8466';
+    g.fill();
+    g.fillStyle = '#c9b18c';
+    g.beginPath();
+    g.arc(cx - 6, cy - 8, 9, 0, Math.PI * 2);
+    g.fill();
+  });
   return cv;
 };
 
@@ -156,6 +185,8 @@ interface Particle {
   b: number;
   /** Fraction of life at which it is biggest; it pops out fast and shrinks away. */
   peak: number;
+  /** Downward pull (m/s²): thrown gravel falls, smoke does not. */
+  grav: number;
 }
 
 const MAX_P = 360;
@@ -176,9 +207,19 @@ export class Fx {
 
   private readonly skidGeo: THREE.BufferGeometry;
   private readonly skidPos: Float32Array;
-  private readonly skidMat: THREE.MeshBasicMaterial;
+  private readonly skidN: Float32Array;
+  private readonly skidMat: THREE.ShaderMaterial;
   private skidHead = 0;
   private skidCount = 0;
+  /** Segments laid since the race began: the age of a mark is skidTotal minus its own number. */
+  private skidTotal = 0;
+  private readonly wheelR = new Map<string, number>();
+  // Streaks rushing past at the roadside (near-field motion).
+  private readonly streaks: { s: number; lat: number; h: number }[] = [];
+  private readonly streakPos: Float32Array;
+  private readonly streakGeo: THREE.BufferGeometry;
+  private readonly streakMat: THREE.MeshBasicMaterial;
+  private readonly streakMesh: THREE.Mesh;
   private readonly lastSkid = new Map<number, { x: number; y: number; z: number; lx: number; lz: number; on: boolean }>();
 
   private readonly lines: THREE.Mesh;
@@ -212,11 +253,23 @@ export class Fx {
       uniforms: { map: { value: this.atlas } },
       vertexShader: /* glsl */ `
         attribute vec3 iPos; attribute vec3 iData; attribute vec3 iTint;
-        varying vec2 vUv; varying vec3 vTint;
+        varying vec2 vUv; varying vec3 vTint; varying float vFade;
         void main(){
-          float cs = cos(iData.y); float sn = sin(iData.y);
-          vec2 p = vec2(position.x * cs - position.y * sn, position.x * sn + position.y * cs) * iData.x;
           vec4 mv = viewMatrix * vec4(iPos, 1.0);
+          float depth = max(0.05, -mv.z);
+          float size = iData.x;
+          vFade = 1.0;
+          if (iData.z < 2.5) {
+            // Smoke and dust (B4): never bigger than a set share of the screen, and gone before they reach the lens.
+            // Low in the frame (where the angle arc and the rev counter sit) they clear out sooner.
+            size = min(size, depth * 0.2);
+            vec4 c0 = projectionMatrix * mv;
+            float ndcY = c0.y / max(c0.w, 0.05);
+            float low = smoothstep(-0.2, -0.55, ndcY);
+            vFade = smoothstep(2.6, 5.0, depth) * (1.0 - low * (1.0 - smoothstep(5.5, 10.0, depth)));
+          }
+          float cs = cos(iData.y); float sn = sin(iData.y);
+          vec2 p = vec2(position.x * cs - position.y * sn, position.x * sn + position.y * cs) * size;
           mv.xy += p;
           gl_Position = projectionMatrix * mv;
           float cx = mod(iData.z, ${CELLS}.0); float cy = floor(iData.z / ${CELLS}.0);
@@ -224,8 +277,20 @@ export class Fx {
           vTint = iTint;
         }`,
       fragmentShader: /* glsl */ `
-        uniform sampler2D map; varying vec2 vUv; varying vec3 vTint;
+        uniform sampler2D map; varying vec2 vUv; varying vec3 vTint; varying float vFade;
+        float bayer(vec2 f){
+          vec2 q = mod(floor(f), 4.0);
+          float i = q.x + q.y * 4.0;
+          // 4x4 ordered-dither thresholds.
+          float m[16];
+          m[0]=0.0; m[1]=8.0; m[2]=2.0; m[3]=10.0; m[4]=12.0; m[5]=4.0; m[6]=14.0; m[7]=6.0;
+          m[8]=3.0; m[9]=11.0; m[10]=1.0; m[11]=9.0; m[12]=15.0; m[13]=7.0; m[14]=13.0; m[15]=5.0;
+          for (int k = 0; k < 16; k++) if (float(k) == i) return (m[k] + 0.5) / 16.0;
+          return 0.5;
+        }
         void main(){
+          // Fading ink is done by thinning it (no sorting of see-through puffs needed).
+          if (vFade < 0.999 && vFade < bayer(gl_FragCoord.xy)) discard;
           vec4 t = texture2D(map, vUv);
           if (t.a < 0.5) discard;
           gl_FragColor = vec4(t.rgb * vTint, 1.0);
@@ -239,10 +304,39 @@ export class Fx {
     quad.dispose();
 
     this.skidPos = new Float32Array(MAX_SKID * 18);
+    this.skidN = new Float32Array(MAX_SKID * 6);
     this.skidGeo = new THREE.BufferGeometry();
     this.skidGeo.setAttribute('position', new THREE.BufferAttribute(this.skidPos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.skidGeo.setAttribute('aN', new THREE.BufferAttribute(this.skidN, 1).setUsage(THREE.DynamicDrawUsage));
     this.skidGeo.setDrawRange(0, 0);
-    this.skidMat = new THREE.MeshBasicMaterial({ color: INK, transparent: true, opacity: 0.6, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
+    // Old marks fade out as new ones are laid (by age in segments), instead of vanishing when the buffer wraps.
+    this.skidMat = new THREE.ShaderMaterial({
+      transparent: true,
+      depthWrite: false,
+      fog: true,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
+      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { uColor: { value: new THREE.Color(INK) }, uHead: { value: 0 }, uMax: { value: MAX_SKID } }]),
+      vertexShader: /* glsl */ `
+        attribute float aN; uniform float uHead; uniform float uMax; varying float vA;
+        #include <fog_pars_vertex>
+        void main(){
+          float age = uHead - aN;
+          vA = 0.6 * (1.0 - smoothstep(uMax * 0.5, uMax * 0.98, age));
+          vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
+          gl_Position = projectionMatrix * mvPosition;
+          #include <fog_vertex>
+        }`,
+      fragmentShader: /* glsl */ `
+        uniform vec3 uColor; varying float vA;
+        #include <fog_pars_fragment>
+        void main(){
+          gl_FragColor = vec4(uColor, vA);
+          #include <colorspace_fragment>
+          #include <fog_fragment>
+        }`,
+    });
     const skid = new THREE.Mesh(this.skidGeo, this.skidMat);
     skid.frustumCulled = false;
     skid.renderOrder = 1;
@@ -294,6 +388,20 @@ export class Fx {
     this.towGeo = new THREE.BufferGeometry();
     this.towGeo.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
     this.towMat = new THREE.MeshBasicMaterial({ color: 0xfff6e6, transparent: true, opacity: 0.75, side: THREE.DoubleSide, depthWrite: false });
+
+    // Roadside streaks: thin pale dashes low beside the road that rush past the camera at speed.
+    this.streakPos = new Float32Array(STREAKS * 4 * 3);
+    const idx: number[] = [];
+    for (let k = 0; k < STREAKS; k++) idx.push(k * 4, k * 4 + 1, k * 4 + 2, k * 4, k * 4 + 2, k * 4 + 3);
+    this.streakGeo = new THREE.BufferGeometry();
+    this.streakGeo.setAttribute('position', new THREE.BufferAttribute(this.streakPos, 3).setUsage(THREE.DynamicDrawUsage));
+    this.streakGeo.setIndex(idx);
+    this.streakMat = new THREE.MeshBasicMaterial({ color: 0xfff6e6, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
+    this.streakMesh = new THREE.Mesh(this.streakGeo, this.streakMat);
+    this.streakMesh.frustumCulled = false;
+    this.streakMesh.renderOrder = 4;
+    this.streakMesh.visible = false;
+    this.group.add(this.streakMesh);
   }
 
   setQuality(q: number): void {
@@ -306,7 +414,11 @@ export class Fx {
     this.pGeo.instanceCount = 0;
     this.skidHead = 0;
     this.skidCount = 0;
+    this.skidTotal = 0;
+    this.skidMat.uniforms.uHead.value = 0;
     this.skidGeo.setDrawRange(0, 0);
+    this.streaks.length = 0;
+    this.streakMesh.visible = false;
     this.lastSkid.clear();
     this.emitAcc.fill(0);
     this.driftOn.fill(0);
@@ -322,10 +434,19 @@ export class Fx {
     }
   }
 
-  spawn(cell: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, size0: number, size1: number, life: number, tint = 0xffffff, peak = 0.25, spin = 0): void {
+  spawn(cell: number, x: number, y: number, z: number, vx: number, vy: number, vz: number, size0: number, size1: number, life: number, tint = 0xffffff, peak = 0.25, spin = 0, grav = 0): void {
     if (this.parts.length >= MAX_P) this.parts.shift();
     const c = _col.setHex(tint);
-    this.parts.push({ x, y, z, vx, vy, vz, age: 0, life, size0, size1, rot: (Math.random() - 0.5) * 0.6, spin, cell, r: c.r, g: c.g, b: c.b, peak });
+    this.parts.push({ x, y, z, vx, vy, vz, age: 0, life, size0, size1, rot: (Math.random() - 0.5) * 0.6, spin, cell, r: c.r, g: c.g, b: c.b, peak, grav });
+  }
+
+  private radiusOf(specId: string): number {
+    let r = this.wheelR.get(specId);
+    if (r === undefined) {
+      r = specOf(specId).wheelRadius;
+      this.wheelR.set(specId, r);
+    }
+    return r;
   }
 
   /** A hit: a star where it happened and the sound of it written above. */
@@ -356,10 +477,12 @@ export class Fx {
     for (const car of cars) {
       const near = car.isPlayer || car.position.distanceToSquared(camera.position) < 70 * 70;
       let rearSlide = 0;
+      const radius = this.radiusOf(car.specId);
       for (let i = 0; i < 4; i++) {
         const w = car.wheels[i];
         const key = car.id * 4 + i;
         const tarmac = w.surface === 'asphalt' || w.surface === 'kerb' || w.surface === 'pit';
+        const loose = !tarmac && w.surface !== 'wall';
         const slipping = w.contact && car.speedAbs > 4 && (w.slip > 1.12 || w.locked || (i >= 2 && car.engine.handbrake));
         if (i >= 2 && slipping) rearSlide++;
         // Rubber on the road.
@@ -368,7 +491,8 @@ export class Fx {
           const lx = car.velocity.z;
           const lz = -car.velocity.x;
           const ln = Math.hypot(lx, lz) || 1;
-          const cur = { x: w.worldPos.x, y: w.worldPos.y - 0.31, z: w.worldPos.z, lx: (lx / ln) * 0.1, lz: (lz / ln) * 0.1, on: true };
+          // On the ground under the wheel: its centre less its own radius.
+          const cur = { x: w.worldPos.x, y: w.worldPos.y - radius, z: w.worldPos.z, lx: (lx / ln) * 0.1, lz: (lz / ln) * 0.1, on: true };
           if (prev && prev.on) {
             const d2 = (cur.x - prev.x) ** 2 + (cur.z - prev.z) ** 2;
             if (d2 > 0.16 && d2 < 100) {
@@ -377,21 +501,35 @@ export class Fx {
             } else if (d2 >= 100) this.lastSkid.set(key, cur);
           } else this.lastSkid.set(key, cur);
         } else if (prev) prev.on = false;
-        // Smoke off the tarmac, dust off the verge.
+        // Smoke off the tarmac; dust and thrown gravel off anything loose.
         if (!near || !w.contact || !live) continue;
         let rate = 0;
         let cell: number = SPRITE.smokeA;
-        if (tarmac && slipping) rate = Math.min(17, 6 + (w.slip - 1) * 22) * (i >= 2 ? 1 : 0.45);
-        else if (!tarmac && car.speedAbs > 6) {
-          rate = Math.min(14, car.speedAbs * 0.4);
+        const slide = Math.max(0, w.slip - 1);
+        if (tarmac && slipping) rate = Math.min(17, 6 + slide * 22) * (i >= 2 ? 1 : 0.45);
+        else if (loose && car.speedAbs > 5) {
+          // More off the driven rear and when the tyre is scrabbling sideways.
+          rate = Math.min(20, car.speedAbs * 0.32 * (i >= 2 ? 1 : 0.5) * (1 + Math.min(1.5, slide * 2)));
           cell = SPRITE.dust;
         }
         if (rate <= 0) continue;
-        this.emitAcc[key] += rate * dt * this.quality * (car.isPlayer ? 1 : 0.55);
+        const scale = this.quality * (car.isPlayer ? 1 : 0.55);
+        this.emitAcc[key] += rate * dt * scale;
+        const tint = w.surface === 'grass' ? 0xc4d79a : 0xffffff;
+        const gy = w.worldPos.y - radius;
         while (this.emitAcc[key] >= 1) {
           this.emitAcc[key] -= 1;
-          const big = cell === SPRITE.dust ? 0.6 : 0.5;
-          this.spawn(cell === SPRITE.dust ? SPRITE.dust : Math.random() < 0.5 ? SPRITE.smokeA : SPRITE.smokeB, w.worldPos.x + (Math.random() - 0.5) * 0.3, w.worldPos.y - 0.1, w.worldPos.z + (Math.random() - 0.5) * 0.3, car.velocity.x * 0.1 + (Math.random() - 0.5) * 1.2, 0.4 + Math.random() * 0.6, car.velocity.z * 0.1 + (Math.random() - 0.5) * 1.2, 0.22, big + Math.random() * 0.45, 0.45 + Math.random() * 0.3, 0xffffff, 0.3, (Math.random() - 0.5) * 2);
+          const dust = cell === SPRITE.dust;
+          const big = dust ? 0.75 + Math.min(0.6, car.speedAbs * 0.012) : 0.5;
+          this.spawn(dust ? SPRITE.dust : Math.random() < 0.5 ? SPRITE.smokeA : SPRITE.smokeB, w.worldPos.x + (Math.random() - 0.5) * 0.3, dust ? gy + 0.15 : w.worldPos.y - 0.1, w.worldPos.z + (Math.random() - 0.5) * 0.3, car.velocity.x * (dust ? 0.18 : 0.1) + (Math.random() - 0.5) * 1.2, (dust ? 0.6 : 0.4) + Math.random() * 0.6, car.velocity.z * (dust ? 0.18 : 0.1) + (Math.random() - 0.5) * 1.2, 0.22, big + Math.random() * 0.45, (dust ? 0.6 : 0.45) + Math.random() * 0.3, tint, 0.3, (Math.random() - 0.5) * 2);
+          // Gravel flicked up behind the wheel (gravel and grass verges: not every puff).
+          if (dust && w.surface !== 'grass' && Math.random() < 0.7) {
+            const vn = Math.max(1, car.speedAbs);
+            for (let k = 0; k < 2; k++) {
+              const side = (Math.random() - 0.5) * 3;
+              this.spawn(SPRITE.stone, w.worldPos.x, gy + 0.1, w.worldPos.z, -car.velocity.x * 0.08 + (side * car.velocity.z) / vn, 2.2 + Math.random() * 2.8, -car.velocity.z * 0.08 - (side * car.velocity.x) / vn, 0.07, 0.1 + Math.random() * 0.07, 0.45 + Math.random() * 0.2, 0xffffff, 0.15, (Math.random() - 0.5) * 12, 16);
+            }
+          }
         }
       }
       // The moment a slide starts gets a word.
@@ -432,6 +570,7 @@ export class Fx {
         this.parts.splice(k, 1);
         continue;
       }
+      p.vy -= p.grav * dt;
       p.x += p.vx * dt;
       p.y += p.vy * dt;
       p.z += p.vz * dt;
@@ -467,6 +606,7 @@ export class Fx {
     u.aspect.value = camera.aspect;
     (u.tint.value as THREE.Color).setHex(player.aero.slipstream > 0.05 ? 0xbfe9e4 : 0xfff6e6);
     this.lines.visible = u.amount.value > 0.02;
+    this.updateStreaks(track, camera, player, live, dt);
     if (this.shake > 0) this.shake = Math.max(0, this.shake - dt * 2.4);
   }
 
@@ -475,20 +615,93 @@ export class Fx {
     const P = this.skidPos;
     const put = (k: number, x: number, y: number, z: number): void => {
       P[o + k * 3] = x;
-      P[o + k * 3 + 1] = y + 0.03;
+      P[o + k * 3 + 1] = y + 0.02;
       P[o + k * 3 + 2] = z;
     };
+    this.skidN.fill(this.skidTotal, this.skidHead * 6, this.skidHead * 6 + 6);
     put(0, a.x - a.lx, a.y, a.z - a.lz);
     put(1, a.x + a.lx, a.y, a.z + a.lz);
     put(2, b.x + b.lx, b.y, b.z + b.lz);
     put(3, a.x - a.lx, a.y, a.z - a.lz);
     put(4, b.x + b.lx, b.y, b.z + b.lz);
     put(5, b.x - b.lx, b.y, b.z - b.lz);
+    // Upload only the segment just written, not the whole buffer.
+    const pos = this.skidGeo.getAttribute('position') as THREE.BufferAttribute;
+    pos.addUpdateRange(o, 18);
+    pos.needsUpdate = true;
+    const n = this.skidGeo.getAttribute('aN') as THREE.BufferAttribute;
+    n.addUpdateRange(this.skidHead * 6, 6);
+    n.needsUpdate = true;
     this.skidHead = (this.skidHead + 1) % MAX_SKID;
     this.skidCount = Math.min(MAX_SKID, this.skidCount + 1);
-    const attr = this.skidGeo.getAttribute('position') as THREE.BufferAttribute;
-    attr.needsUpdate = true;
+    this.skidTotal++;
+    this.skidMat.uniforms.uHead.value = this.skidTotal;
     this.skidGeo.setDrawRange(0, this.skidCount * 6);
+  }
+
+  /** Pale dashes beside the road, low down, that rush past the camera: the near field that sells speed. */
+  private updateStreaks(track: TrackSpline, camera: THREE.PerspectiveCamera, player: CarState, live: boolean, dt: number): void {
+    const v = player.speedAbs;
+    const want = live ? smooth01((v - 16) / 26) * 0.55 * CAM.near : 0;
+    this.streakMat.opacity += (want - this.streakMat.opacity) * Math.min(1, dt * 4);
+    const on = this.streakMat.opacity > 0.01;
+    this.streakMesh.visible = on;
+    if (!on) return;
+    const L = track.length;
+    const carS = player.track.s;
+    const rel = (s: number): number => {
+      let d = s - carS;
+      if (d > L / 2) d -= L;
+      if (d < -L / 2) d += L;
+      return d;
+    };
+    _sm ??= track.sample(carS);
+    const out = _sm;
+    const place = (st: { s: number; lat: number; h: number }, ahead: number): void => {
+      st.s = track.wrapS(carS + ahead);
+      const sm = track.sample(st.s, out);
+      const half = sm.width / 2;
+      const side = Math.random() < 0.5 ? -1 : 1;
+      track.corridorAt(st.s, side * (half + 0.5), _corr);
+      const edge = side > 0 ? _corr.maxLateral : -_corr.minLateral;
+      const room = Math.max(0.4, edge - half - 0.4);
+      st.lat = side * (half + 0.3 + Math.random() * Math.min(room, 4));
+      st.h = 0.12 + Math.random() * Math.random() * 1.6;
+    };
+    while (this.streaks.length < STREAKS) {
+      const st = { s: 0, lat: 0, h: 0 };
+      place(st, 5 + Math.random() * 80);
+      this.streaks.push(st);
+    }
+    // Long enough to read as motion over a couple of frames, short enough to stay a dash.
+    const len = Math.min(3.2, Math.max(0.6, v * 0.055));
+    const P = this.streakPos;
+    for (let k = 0; k < STREAKS; k++) {
+      const st = this.streaks[k];
+      const d = rel(st.s);
+      if (d < -14 || d > 95) place(st, 45 + Math.random() * 45);
+      const sm = track.sample(st.s, out);
+      _a.copy(sm.position).addScaledVector(sm.left, st.lat);
+      _a.y += st.h;
+      _b.copy(_a).addScaledVector(sm.tangent, -len);
+      // Ribbon facing the camera.
+      _c.subVectors(camera.position, _a);
+      _d.crossVectors(sm.tangent, _c).normalize().multiplyScalar(0.035 + 0.02 * (k % 3));
+      const o = k * 12;
+      P[o] = _a.x - _d.x;
+      P[o + 1] = _a.y - _d.y;
+      P[o + 2] = _a.z - _d.z;
+      P[o + 3] = _a.x + _d.x;
+      P[o + 4] = _a.y + _d.y;
+      P[o + 5] = _a.z + _d.z;
+      P[o + 6] = _b.x + _d.x;
+      P[o + 7] = _b.y + _d.y;
+      P[o + 8] = _b.z + _d.z;
+      P[o + 9] = _b.x - _d.x;
+      P[o + 10] = _b.y - _d.y;
+      P[o + 11] = _b.z - _d.z;
+    }
+    (this.streakGeo.getAttribute('position') as THREE.BufferAttribute).needsUpdate = true;
   }
 
   dispose(): void {
@@ -501,7 +714,20 @@ export class Fx {
     this.linesMat.dispose();
     this.towGeo.dispose();
     this.towMat.dispose();
+    this.streakGeo.dispose();
+    this.streakMat.dispose();
   }
 }
 
+const STREAKS = 22;
+const smooth01 = (x: number): number => {
+  const t = Math.min(1, Math.max(0, x));
+  return t * t * (3 - 2 * t);
+};
 const _col = new THREE.Color();
+const _a = new THREE.Vector3();
+const _b = new THREE.Vector3();
+const _c = new THREE.Vector3();
+const _d = new THREE.Vector3();
+const _corr = { kind: 'track' as 'track' | 'pit' | 'merged', minLateral: 0, maxLateral: 0 };
+let _sm: TrackSample | null = null;

@@ -7,6 +7,7 @@
 import * as THREE from 'three';
 import { ARC } from '../physics/CarSim';
 import { Post } from './Post';
+import { Camera } from './Camera'; // [丙]
 import { haptic } from './haptic';
 import { MAX_PHYSICS_STEPS_PER_FRAME, PHYSICS_DT } from '../core/constants';
 import { CAR_SPECS, peakPower, specOf } from '../core/cars';
@@ -81,30 +82,15 @@ export class Game {
   private raceStartClock = 0;
   private wantReset = false;
   private wallCooldown: number[] = [];
-  // Camera.
-  private camYaw = 0;
-  private camPos = new THREE.Vector3();
-  private camLook = new THREE.Vector3();
-  private camSnap = true;
-  private camFar = false;
-  private cam = { dist: 1, height: 1, fov: 1, slide: 1 };
+  // [丙] Camera: all of it lives in Camera.ts.
+  private chase!: Camera;
   private post!: Post;
-  private slowMo = 0;
-  private shiftKick = 0;
   private lead = 0;
   private pushOn = false;
   private pushFlame = 0;
-  private camFov = 72;
-  private camSpeedPrev = 0;
-  private camAcc = 0;
-  private accFeel = 0;
-  private camPush = 0;
   private slowFrames = 0;
   private fastFrames = 0;
   private autoScale = 1;
-  private camDirPrev = 0;
-  private camTurn = 0;
-  private orbit = 0;
   // Drift score.
   private driftTotal = 0;
   private driftLive = 0;
@@ -122,8 +108,11 @@ export class Game {
     this.settings = loadSettings();
     if (!CAR_SPECS.some((c) => c.id === this.settings.carId)) this.settings.carId = CAR_SPECS[0].id;
 
-    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
+    // [丙] No multisampling on the canvas: the scene is drawn into Post's multisampled target, the canvas only
+    // receives one full-screen quad. (Post falls back to its own edge smoothing where that is not supported.)
+    this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
     this.post = new Post(this.renderer);
+    this.chase = new Camera(this.camera, this.post, this.fx); // [丙]
     this.renderer.setClearColor(PAL.skyHorizon);
     this.scene.fog = new THREE.Fog(PAL.fog, 240, 2600);
 
@@ -164,14 +153,14 @@ export class Game {
       this.wantReset = true;
     };
     this.controls.onCamera = () => {
-      this.camFar = !this.camFar;
+      this.chase.far = !this.chase.far; // [丙]
     };
     this.sound.onShift = (down) => {
       // A gear going in is felt: the view jolts, harder on a downshift.
-      this.shiftKick = down ? 1.6 : 1.1;
+      this.chase.onShift(down); // [丙]
       haptic(down ? [22, 40, 22] : 20);
 
-      if (!down && this.accFeel > 0.25) this.exhaustPop(true);
+      if (!down && this.chase.accFeel > 0.25) this.exhaustPop(true); // [丙]
       this.hud.gearPop();
     };
     this.sound.onPop = (big) => this.exhaustPop(big);
@@ -215,8 +204,8 @@ export class Game {
     range: (share: number): void => {
       this.controls.range = share;
     },
-    camera: (key: 'dist' | 'height' | 'fov' | 'slide', v: number): void => {
-      this.cam[key] = v;
+    camera: (key: string, v: number): void => {
+      this.chase.set(key, v); // [丙]
     },
   };
 
@@ -236,7 +225,7 @@ export class Game {
     if (this.phase === 'garage' && this.trackScene && this.settings.trackId !== this.trackDef.id) {
       this.loadTrack(this.settings.trackId);
       this.showGarageCar(this.settings.carId);
-      this.camSnap = true;
+      this.chase.cut(); // [丙]
     }
     saveSettings(this.settings);
   }
@@ -348,7 +337,7 @@ export class Game {
     this.controls.enabled = false;
     this.showGarageCar(this.settings.carId);
     this.menu.showGarage();
-    this.camSnap = true;
+    this.chase.cut(); // [丙]
   }
 
   /* ───────────────────────── race lifecycle ───────────────────────── */
@@ -462,8 +451,7 @@ export class Game {
     this.hud.layout();
     this.menu.showLoading(false);
     this.sound.startRace(world);
-    this.camSnap = true;
-    this.orbit = 0;
+    this.chase.cut(true); // [丙]
     this.phase = 'grid';
     race.startProcedure();
     if (!this.settings.seenHelp) {
@@ -525,7 +513,7 @@ export class Game {
       events.on('car:reset', ({ carId }) => {
         if (carId === me) {
           this.hud.say('已拖回路上', 1.6);
-          this.camSnap = true;
+          this.chase.cut(); // [丙]
           this.driftLive = 0;
         }
       }),
@@ -631,8 +619,7 @@ export class Game {
     const simulating = world && (this.phase === 'grid' || this.phase === 'race' || this.phase === 'results');
     if (simulating) {
       // The whole simulation runs a little fast (LOOK.timeScale): same physics, more happening per second.
-      if (this.slowMo > 0) this.slowMo -= dt;
-      this.acc += dt * LOOK.timeScale * (this.slowMo > 0 ? 0.45 : 1);
+      this.acc += dt * LOOK.timeScale; // [丙] no slow motion any more: the camera does the perfect-drift beat
       let n = 0;
       while (this.acc >= PHYSICS_DT && n < MAX_PHYSICS_STEPS_PER_FRAME) {
         this.step(PHYSICS_DT);
@@ -668,8 +655,7 @@ export class Game {
           }
           if (!this.pushOn) {
             this.hud.say(push > 0.8 ? '完美!!' : push > 0.45 ? '漂亮!' : '不错', 0.9);
-            // A perfect one gets a beat of slow motion and a buzz in the hand.
-            if (push > 0.8) this.slowMo = 0.22;
+            // A perfect one gets a buzz in the hand; the camera punches and flashes (Camera.onBoost, from exitBoost).
             haptic(push > 0.8 ? [18, 30, 40] : 14);
           }
           this.pushOn = true;
@@ -677,12 +663,13 @@ export class Game {
           this.pushOn = false;
           this.pushFlame = 0;
         }
-        const feel = clamp((me.speedAbs * LOOK.timeScale - 22) / 26, 0, 1) * 0.75 + Math.min(0.5, me.aero.slipstream * 1.8) + (this.driftLive > 0 ? 0.12 : 0) + push * 0.6 + this.accFeel * 0.55;
-        this.fx.update(world, this.spline, this.camera, me, dt * (simulating ? LOOK.timeScale : 1), this.phase === 'race' ? Math.min(1, feel) : 0);
+        const feel = this.chase.speedFeel(me, push, this.driftLive > 0); // [丙]
+        this.fx.update(world, this.spline, this.camera, me, dt * (simulating ? LOOK.timeScale : 1), this.phase === 'race' ? feel : 0);
       }
-      if (this.phase === 'results' || (this.resultsAt > 0 && this.phase === 'race')) this.orbitCamera(me.position, dt, 7.5, 2.2, 0.35);
-      else if (this.phase === 'grid') this.gridCamera(me, dt);
-      else this.chaseCamera(me, dt);
+      // [丙] cameras
+      if (this.phase === 'results' || (this.resultsAt > 0 && this.phase === 'race')) this.chase.orbit(me.position, dt, 7.5, 2.2, 0.35);
+      else if (this.phase === 'grid') this.chase.grid(me, dt);
+      else if (this.phase !== 'paused') this.chase.chase(me, dt, this.lead, this.spline, world.time);
       {
         // The angle arc: slide angle as a share of this car's full angle.
         const q = me.quaternion;
@@ -695,14 +682,17 @@ export class Game {
     } else if (this.garageCar) {
       this.garageAngle += dt * 0.28;
       this.menu.setSoundState(this.sound.state, this.settings.muted || this.settings.volume < 0.02);
-      this.orbitGarage();
+      if (this.garageCar) this.chase.garage(this.garageCar.root.position, this.portrait, this.garageAngle); // [丙]
     }
 
     this.frameShift();
     this.camera.getWorldDirection(_v1);
     _v2.crossVectors(_v1, this.camera.up).normalize();
     this.sound.update(simulating ? world : null, this.camera.position, _v2, dt);
-    if (this.phase !== 'race') this.post.blur = 0;
+    if (this.phase !== 'race') {
+      this.post.blur = 0; // [丙]
+      this.post.flash = 0;
+    }
     this.post.render(this.scene, this.camera);
   }
 
@@ -740,126 +730,6 @@ export class Game {
     if (big) this.fx.word(SPRITE.pop, _v3, 1.1, 0.5);
   }
 
-  /* ───────────────────────── cameras ───────────────────────── */
-
-  private chaseCamera(car: CarState, dtRaw: number): void {
-    // A long frame must not let the camera catch up all at once: that reads as the picture jumping.
-    const dt = Math.min(dtRaw, 1 / 30);
-    const cp = _cp.copy(car.position).addScaledVector(car.velocity, this.lead);
-    const q = car.quaternion;
-    const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
-    const moving = car.speedAbs > 5;
-    const dir = moving ? Math.atan2(car.velocity.x, car.velocity.z) : yaw;
-    const slip = clamp(wrapPi(dir - yaw), -1.2, 1.2);
-    // How fast the direction of travel is turning: the camera looks a little way into the corner.
-    const turn = moving && !this.camSnap ? clamp(wrapPi(dir - this.camDirPrev) / Math.max(dt, 1e-3), -2, 2) : 0;
-    this.camDirPrev = dir;
-    this.camTurn += (turn - this.camTurn) * (1 - Math.exp(-dt * 3));
-    // Follow where the car is going, not where it points: in a slide the car turns under the camera.
-    const want = yaw + slip * this.cam.slide + this.camTurn * 0.22;
-    if (this.camSnap) this.camYaw = want;
-    this.camYaw += wrapPi(want - this.camYaw) * (1 - Math.exp(-dt * 5.5));
-    this.shiftKick = Math.max(0, this.shiftKick - dt * 5.5);
-    // How hard the car is gaining or losing speed, in g (in the game's own time): the camera shows it.
-    const gNow = this.camSnap ? 0 : clamp((car.speedAbs - this.camSpeedPrev) / Math.max(dtRaw * LOOK.timeScale, 1e-3) / 9.81, -1.5, 1.5);
-    this.camSpeedPrev = car.speedAbs;
-    this.camAcc += (gNow - this.camAcc) * (1 - Math.exp(-dt * 7));
-    const surge = clamp(this.camAcc / 0.7, 0, 1);
-    const dive = clamp(-this.camAcc / 0.9, 0, 1);
-    this.accFeel = surge;
-    const push = car.engine.exitBoost ?? 0;
-    const far = this.camFar ? 1.5 : 1;
-    const speedK = smooth(8, 42, car.speedAbs);
-    // Low and close behind the car: the road rushes past at eye level.
-    // Under the push the car pulls away from the camera; on a gear change it checks for an instant.
-    this.camPush += (push - this.camPush) * (1 - Math.exp(-dt * 6));
-    const dist = 7.0 * this.cam.dist * far * (1 + 0.06 * speedK + 0.16 * this.camPush + 0.17 * surge - 0.1 * dive) - 0.45 * this.shiftKick;
-    // Accelerating, the camera drops and falls behind (the car squats and leaves); braking, it rides up over the tail.
-    const height = 2.5 * this.cam.height * far * (1 - 0.1 * surge + 0.1 * dive);
-    const ahead = 7 + 5 * speedK;
-    const fx = Math.sin(this.camYaw);
-    const fz = Math.cos(this.camYaw);
-    _v1.set(cp.x - fx * dist, cp.y + height, cp.z - fz * dist);
-    if (!this.trackDef.flat) {
-      // Never through a rock face or a rail: keep the camera inside the road corridor.
-      const proj = this.spline.project(_v1.x, _v1.z, car.track.s);
-      this.spline.corridorAt(proj.s, proj.lateral, _corr);
-      const lim = clamp(proj.lateral, _corr.minLateral + 0.7, _corr.maxLateral - 0.7);
-      if (lim !== proj.lateral) {
-        this.spline.trackToWorld(proj.s, lim, _v2);
-        _v1.x = _v2.x;
-        _v1.z = _v2.z;
-      }
-      _v1.y = Math.max(_v1.y, this.spline.heightAt(proj.s) + 1.1);
-    }
-    _v2.set(cp.x + fx * ahead, cp.y + 1.5, cp.z + fz * ahead);
-    if (this.camSnap) {
-      this.camPos.copy(_v1);
-      this.camLook.copy(_v2);
-      this.camSnap = false;
-      this.camTurn = 0;
-    } else {
-      // The camera keeps a fixed place relative to the car along the road (no lag to catch up, so no lurch);
-      // only its swing round the car is eased, and that is done on the angle above.
-      this.camPos.copy(_v1);
-      this.camLook.copy(_v2);
-    }
-    this.camera.position.copy(this.camPos);
-    const sh = this.fx.shake;
-    if (sh > 0) this.camera.position.add(_v3.set((Math.random() - 0.5) * 0.3 * sh, (Math.random() - 0.5) * 0.24 * sh, (Math.random() - 0.5) * 0.3 * sh));
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(this.camLook);
-    // Lean with the corner, like a drawn panel on a tilt.
-    this.camera.rotateZ(-this.camTurn * 0.045);
-    // Blur with speed, a touch more under the push; the picture is sharp around the car.
-    this.post.blur += (clamp(speedK * 0.85 + push * 0.6 + surge * 0.55, 0, 1.6) * LOOK.blur - this.post.blur) * (1 - Math.exp(-dt * 4));
-    const fovWant = 72 * this.cam.fov + 16 * speedK + 10 * push + 8 * surge - 5 * dive - 3 * this.shiftKick + 4 * Math.min(1, car.aero.slipstream / 0.25);
-    this.camFov += (fovWant - this.camFov) * (1 - Math.exp(-dt * 6));
-    if (Math.abs(this.camFov - this.camera.fov) > 0.02) {
-      this.camera.fov = this.camFov;
-      this.camera.updateProjectionMatrix();
-    }
-  }
-
-  /** Before the start: a slow sweep from the front quarter round to the chase position. */
-  private gridCamera(car: CarState, dt: number): void {
-    this.orbit += dt;
-    const q = car.quaternion;
-    const yaw = Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
-    const t = smooth(0.3, 3.6, this.orbit);
-    const a = yaw + Math.PI * (1 - t) * 0.82;
-    const dist = 8.7 * this.cam.dist;
-    const height = 5.7 * this.cam.height * (0.4 + 0.6 * t);
-    this.camera.position.set(car.position.x - Math.sin(a) * dist, car.position.y + height, car.position.z - Math.cos(a) * dist);
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(car.position.x, car.position.y + 0.8, car.position.z);
-    this.camera.fov = 64 * this.cam.fov;
-    this.camera.updateProjectionMatrix();
-    this.camYaw = yaw;
-    this.camSnap = true;
-  }
-
-  private orbitCamera(target: THREE.Vector3, dt: number, dist: number, height: number, rate: number): void {
-    this.orbit += dt * rate;
-    this.camera.position.set(target.x + Math.sin(this.orbit) * dist, target.y + height, target.z + Math.cos(this.orbit) * dist);
-    this.camera.up.set(0, 1, 0);
-    this.camera.lookAt(target.x, target.y + 0.7, target.z);
-  }
-
-  private orbitGarage(): void {
-    const car = this.garageCar;
-    if (!car) return;
-    const p = this.portrait;
-    const c = car.root.position;
-    const dist = p ? 9.2 : 7.6;
-    const a = this.garageAngle;
-    this.camera.position.set(c.x + Math.sin(a) * dist, c.y + (p ? 2.6 : 1.9), c.z + Math.cos(a) * dist);
-    this.camera.up.set(0, 1, 0);
-    this.camera.fov = p ? 62 : 46;
-    this.camera.updateProjectionMatrix();
-    this.camera.lookAt(c.x, c.y + 0.55, c.z);
-  }
-
   /**
    * Slide the picture inside the frame (an off-centre projection, not a turn of the camera): the garage car sits in
    * the part of the screen the menu leaves free, and in a race the car sits above the gauge cluster.
@@ -886,12 +756,14 @@ export class Game {
   /* ───────────────────────── test hooks ───────────────────────── */
 
   /** For automated playtests only. */
-  get debug(): { phase: Phase; world: World | null; fps: number; triangles: number; calls: number; controls: Controls; settings: Settings; start(): Promise<void>; garage(): void; setDemo(on: boolean): void; renderEngine(id: string, rpm: number, throttle: number, boost: number): Promise<Float32Array> } {
+  get debug(): { phase: Phase; world: World | null; fps: number; post: Post['status'] & { samples: number }; cam: Camera['debug']; triangles: number; calls: number; controls: Controls; settings: Settings; start(): Promise<void>; garage(): void; setDemo(on: boolean): void; renderEngine(id: string, rpm: number, throttle: number, boost: number): Promise<Float32Array> } {
     const info = this.renderer.info.render;
     return {
       phase: this.phase,
       world: this.world,
       fps: this.fps,
+      post: { ...this.post.status, samples: this.post.samples }, // [丙]
+      cam: this.chase.debug, // [丙]
       triangles: info.triangles,
       calls: info.calls,
       controls: this.controls,
@@ -910,5 +782,3 @@ const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _v3 = new THREE.Vector3();
 const _e = new THREE.Euler();
-const _cp = new THREE.Vector3();
-const _corr = { kind: 'track' as 'track' | 'pit' | 'merged', minLateral: 0, maxLateral: 0 };

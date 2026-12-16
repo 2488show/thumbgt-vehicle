@@ -64,7 +64,8 @@ export interface Tunable {
 /** Things outside the driver aids that a tunable can reach. */
 export interface TuningTargets {
   range(share: number): void;
-  camera(key: 'dist' | 'height' | 'fov' | 'slide', v: number): void;
+  /** [丙] Any `camera.*` slider: the key is the part after `camera.` (see CAM in Camera.ts). */
+  camera(key: string, v: number): void;
 }
 
 export const TUNABLES: Tunable[] = [
@@ -87,6 +88,16 @@ export const TUNABLES: Tunable[] = [
   { id: 'camera.height', label: '镜头·高度（倍数）', value: 1, min: 0.5, max: 3, step: 0.02 },
   { id: 'camera.fov', label: '镜头·视角（倍数）', value: 1, min: 0.75, max: 1.3, step: 0.01 },
   { id: 'camera.blur', label: '速度模糊的强度', value: 1, min: 0, max: 2, step: 0.05 },
+  // [丙] 镜头动作和画面反馈（1 = 设计值，0 = 关）
+  { id: 'camera.slide', label: '镜头·跟行进方向（1）还是跟车头（0）', value: 1, min: 0, max: 1, step: 0.05 },
+  { id: 'camera.kick', label: '镜头·加速下沉后拉、刹车抬起前压', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.shift', label: '镜头·换挡顿一下', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.boost', label: '镜头·出弯助推冲刺和闪光', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.roll', label: '镜头·过弯侧倾', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.buzz', label: '镜头·高速路面震动', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.vert', label: '镜头·跟起伏的快慢（赫兹，小 = 更稳）', value: 2.4, min: 0.8, max: 6, step: 0.1 },
+  { id: 'camera.lines', label: '画面·速度线', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.near', label: '画面·路边近景掠过', value: 1, min: 0, max: 2, step: 0.05 },
   { id: 'body.motion', label: '车身动作的夸张程度（1 = 真实幅度）', value: 2.2, min: 1, max: 4, step: 0.1 },
 ];
 
@@ -156,10 +167,14 @@ export const applyTunable = (id: string, value: number, targets: TuningTargets |
       break;
     case 'camera.blur':
       LOOK.blur = v;
+      targets?.camera('blur', v);
       break;
     case 'body.motion':
       LOOK.bodyMotion = v;
       break;
+    default:
+      // [丙] the camera sliders added with Camera.ts
+      if (id.startsWith('camera.')) targets?.camera(id.slice(7), v);
   }
 };
 
