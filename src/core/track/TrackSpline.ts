@@ -130,6 +130,7 @@ const SURFACE_RUNOFF_BY_THEME: Record<TrackTheme, SurfaceType> = {
   forest: 'grass',
   coastal: 'runoff',
   touge: 'grass',
+  snow: 'snow',
 };
 
 const _v = new THREE.Vector3();

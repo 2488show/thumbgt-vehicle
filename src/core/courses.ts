@@ -130,5 +130,71 @@ const rallyTest = (): TrackDefinition => {
   };
 };
 
+const SNOW_SEGS: CourseSeg[] = [
+  /* 0 */ { len: 165, rise: 1, left: 'trees', right: 'trees' },
+  /* 1 */ { r: 62, deg: 70, rise: 3, kerb: false, name: '雪林入弯', left: 'trees', right: 'trees' },
+  /* 2 */ { len: 120, rise: 5, left: 'trees', right: 'open' },
+  /* 3 */ { r: 46, deg: -70, rise: -2, kerb: false, name: '木屋发卡', left: 'trees', right: 'trees' },
+  /* 4 */ { len: 140, free: true, rise: -3, left: 'trees', right: 'trees' },
+  /* 5 */ { r: 52, deg: 110, rise: -1, kerb: false, name: '雪壁左弯', left: 'cliff', right: 'trees' },
+  /* 6 */ { len: 130, rise: 2, left: 'trees', right: 'trees' },
+  /* 7 */ { r: 36, deg: 130, rise: 0, kerb: false, name: '松林回头', left: 'trees', right: 'rail' },
+  /* 8 */ { len: 135, free: true, rise: -2, left: 'trees', right: 'trees' },
+  /* 9 */ { r: 48, deg: -45, rise: -2, kerb: false, name: '村口右弯', left: 'trees', right: 'trees' },
+  /* 10 */ { len: 140, rise: 0, left: 'trees', right: 'trees' },
+  /* 11 */ { r: 58, deg: 165, rise: 0, kerb: false, name: '终点雪直道', left: 'trees', right: 'trees' },
+];
+const SNOW_RELIEF: (Omit<ReliefFeature, 'cp'> & { seg: number })[] = [
+  { seg: 2, kind: 'hump', at: 20, len: 55, amp: 0.28 },
+  { seg: 4, kind: 'hump', at: 30, len: 50, amp: 0.24 },
+  { seg: 5, kind: 'crossfall', at: 0, len: 65, amp: -0.02 },
+  { seg: 8, kind: 'kicker', at: 25, len: 30, amp: 0.35 },
+];
+const SNOW_LOOSE: (Omit<LooseZone, 'cp'> & { seg: number })[] = [
+  { seg: 0, at: 0, len: 1400, side: 0 },
+];
+
+const alpineSnow = (): TrackDefinition => {
+  const built = buildCourse(SNOW_SEGS, RALLY_W);
+  const controlPoints: TrackControlPoint[] = built.points.map((p) => ({
+    ...p,
+    kerbL: false,
+    kerbR: false,
+    barrierL: (p.width ?? RALLY_W) / 2 + 1.4,
+    barrierR: (p.width ?? RALLY_W) / 2 + 1.4,
+  }));
+  const n = controlPoints.length;
+  const cpOf = (seg: number): number => built.segStart[seg];
+  return {
+    id: 'alpine-snow',
+    name: '阿尔卑斯雪林',
+    grandPrixName: '阿尔卑斯冰雪赛段',
+    country: 'CH',
+    location: '阿尔卑斯雪谷',
+    controlPoints,
+    defaultWidth: RALLY_W,
+    sectorEndCps: [built.segStart[4], built.segStart[8]],
+    pitLane: { entryCp: n - 2, exitCp: 1, side: 1 },
+    drsZones: [],
+    corners: built.corners,
+    poleSide: 1,
+    defaultLaps: 2,
+    referenceLapTime: Math.round(built.length / 20),
+    environment: {
+      theme: 'snow',
+      timeOfDay: 16.5,
+      weather: 'dry',
+      vibe: 'alpine winter snow forest rally with glowing chalets and amber streetlamps',
+    },
+    description: `冰雪松林高速拉力赛段：压实雪槽、积雪松林、高山木屋村与暖光路灯。一圈约 ${(built.length / 1000).toFixed(1)} 公里。`,
+    noPit: true,
+    flat: false,
+    credit: '自建线形',
+    sampleSpacing: 0.5,
+    relief: SNOW_RELIEF.map(({ seg, ...f }) => ({ ...f, cp: cpOf(seg) })),
+    looseZones: SNOW_LOOSE.map(({ seg, ...z }) => ({ ...z, cp: cpOf(seg) })),
+  };
+};
+
 const brands = TRACK_DATA.find((d) => d.id === 'brands');
-export const COURSES: TrackDefinition[] = [rallyTest(), ...(brands ? [make(brands, 10)] : []), ...TRACK_DATA.map((d) => make(d))];
+export const COURSES: TrackDefinition[] = [rallyTest(), alpineSnow(), ...(brands ? [make(brands, 10)] : []), ...TRACK_DATA.map((d) => make(d))];

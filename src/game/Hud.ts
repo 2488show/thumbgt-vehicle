@@ -59,6 +59,8 @@ export const HUD_CSS = /* css */ `
 .hud .time .dl .dn{color:#16806f}
 .hud .pause{position:absolute;top:calc(10px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:42px;height:42px;pointer-events:auto;background:var(--paper);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:50%;font:900 15px var(--num);color:var(--ink);padding:0;cursor:pointer}
 .hud .pause:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
+.hud .camBtn{position:absolute;top:calc(58px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:42px;height:26px;pointer-events:auto;background:var(--paper);border:2.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);border-radius:6px;font:900 11px var(--zh);color:var(--ink);padding:0;cursor:pointer}
+.hud .camBtn:active{transform:translate(1px,1px);box-shadow:1px 1px 0 var(--ink)}
 .hud .reset{position:absolute;left:calc(14px + env(safe-area-inset-left));top:calc(104px + env(safe-area-inset-top));width:56px;height:56px;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;background:conic-gradient(var(--hot) calc(var(--p,0)*1turn),var(--sun) 0);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:50%;font:900 11px/1.15 var(--zh);color:var(--ink);padding:0;cursor:pointer}
 .hud .reset span{display:block;font-size:9px;opacity:.75}
 .hud.solo .reset{top:calc(52px + env(safe-area-inset-top))}
@@ -129,6 +131,7 @@ export class Hud {
   readonly root: HTMLDivElement;
   onPause: (() => void) | null = null;
   onReset: (() => void) | null = null;
+  onCamera: (() => void) | null = null;
 
   private readonly posP: HTMLElement;
   private readonly posOf: HTMLElement;
@@ -201,6 +204,10 @@ export class Hud {
     pause.setAttribute('aria-label', '暂停');
     pause.addEventListener('pointerdown', (e) => e.stopPropagation());
     pause.addEventListener('click', () => this.onPause?.());
+    const camBtn = el('button', 'camBtn', this.root, '视角');
+    camBtn.setAttribute('aria-label', '切换视角');
+    camBtn.addEventListener('pointerdown', (e) => e.stopPropagation());
+    camBtn.addEventListener('click', () => this.onCamera?.());
     // Reset is a long press (0.6 s, the ring fills): a brush of the thumb in a race must not throw a lap away.
     const reset = el('button', 'reset', this.root, '复位<span>长按</span>');
     reset.setAttribute('aria-label', '长按把车拖回路上');

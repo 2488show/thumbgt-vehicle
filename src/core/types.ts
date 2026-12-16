@@ -54,7 +54,7 @@ export interface DriverDef {
 }
 
 export type SurfaceType = 'asphalt' | 'kerb' | 'grass' | 'gravel' | 'runoff' | 'pit' | 'wall' | 'dirt' | 'mud' | 'snow' | 'ice';
-export type TrackTheme = 'permanent' | 'street' | 'desert' | 'forest' | 'coastal' | 'touge';
+export type TrackTheme = 'permanent' | 'street' | 'desert' | 'forest' | 'coastal' | 'touge' | 'snow';
 export type WeatherPreset = 'dry' | 'light-rain' | 'heavy-rain' | 'dynamic';
 
 export interface TrackControlPoint {

@@ -22,6 +22,8 @@ import { AIDrivers } from '../ai/AIDrivers';
 import { VehiclePhysics } from '../physics/VehiclePhysics';
 import { RaceDirector } from '../race/RaceDirector';
 import { buildCarMesh, shadowTexture, type CarView } from './CarMesh';
+import { CockpitRig } from './CockpitRig';
+import { getRallyEnvMap } from './RallyMaterials';
 import { Controls } from './Controls';
 import { Fx, SPRITE } from './Fx';
 import { Hud, formatTime } from './Hud';
@@ -65,6 +67,7 @@ export class Game {
   private trackDef = COURSES[0];
   private spline!: TrackSpline;
   private trackScene!: TrackScene;
+  private hemi!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
   private readonly sessionGroup = new THREE.Group();
 
@@ -80,6 +83,9 @@ export class Game {
   private garageCar: CarView | null = null;
   private garageShadow: THREE.Mesh | null = null;
   private garageAngle = 0.6;
+  private cockpitRig: CockpitRig | null = null;
+  private garageCockpit: CockpitRig | null = null;
+  private visualShot: string | null = null;
 
   private last = performance.now();
   private acc = 0;
@@ -117,15 +123,32 @@ export class Game {
     // [丙] No multisampling on the canvas: the scene is drawn into Post's multisampled target, the canvas only
     // receives one full-screen quad. (Post falls back to its own edge smoothing where that is not supported.)
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance' });
+    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.05;
     this.post = new Post(this.renderer);
     this.chase = new Camera(this.camera, this.post, this.fx); // [丙]
     this.renderer.setClearColor(PAL.skyHorizon);
     this.scene.fog = new THREE.Fog(PAL.fog, 240, 2600);
+    this.scene.environment = getRallyEnvMap(this.renderer, 'dirt');
 
     this.scene.add(this.sessionGroup, this.fx.group);
-    const hemi = new THREE.HemisphereLight(0xffd6bc, 0x5b4a80, 1.5);
-    this.sunLight = new THREE.DirectionalLight(0xffe0b0, 2.6);
-    this.scene.add(hemi, this.sunLight);
+    const hemi = new THREE.HemisphereLight(0xdce8f5, 0x564c38, 1.35);
+    this.hemi = hemi;
+    this.sunLight = new THREE.DirectionalLight(0xffe8c2, 3.0);
+    this.sunLight.castShadow = true;
+    this.sunLight.shadow.mapSize.set(1024, 1024);
+    this.sunLight.shadow.bias = -0.0005;
+    this.sunLight.shadow.normalBias = 0.025;
+    const sc = this.sunLight.shadow.camera;
+    sc.left = -44;
+    sc.right = 44;
+    sc.top = 44;
+    sc.bottom = -44;
+    sc.near = 20;
+    sc.far = 380;
+    this.scene.add(hemi, this.sunLight, this.sunLight.target);
 
     this.controls = new Controls(touch);
     this.hud = new Hud(ui);
@@ -135,6 +158,7 @@ export class Game {
     this.hud.onReset = () => {
       this.wantReset = true;
     };
+    this.hud.onCamera = () => this.cycleCamera();
     this.menu = new Menu(ui, this.settings, {
       onCar: (id) => this.showGarageCar(id),
       onRev: () => this.sound.rev(specOf(this.settings.carId)),
@@ -158,9 +182,7 @@ export class Game {
     this.controls.onReset = () => {
       this.wantReset = true;
     };
-    this.controls.onCamera = () => {
-      this.chase.far = !this.chase.far; // [丙]
-    };
+    this.controls.onCamera = () => this.cycleCamera();
     this.sound.onShift = (down) => {
       // A gear going in is felt: the view jolts, harder on a downshift.
       this.chase.onShift(down); // [丙]
@@ -200,7 +222,30 @@ export class Game {
     this.spline = new TrackSpline(def);
     this.trackScene = buildTrackScene(this.spline, def);
     this.scene.add(this.trackScene.group);
-    this.sunLight.position.copy(this.trackScene.sunDir).multiplyScalar(200);
+    const isSnow = (def.environment.theme as string) === 'snow';
+    const isRally = !def.flat;
+    if (isRally) {
+      this.scene.environment = getRallyEnvMap(this.renderer, isSnow ? 'snow' : 'dirt');
+      const fogCol = isSnow ? 0xcad9eb : 0xd8cbb4;
+      this.renderer.setClearColor(fogCol);
+      this.scene.fog = new THREE.Fog(fogCol, 150, 1450);
+      this.hemi.color.setHex(isSnow ? 0xd2e4fa : 0xdde9f7);
+      this.hemi.groundColor.setHex(isSnow ? 0x6f84a6 : 0x5b513e);
+      this.hemi.intensity = isSnow ? 1.25 : 1.05;
+      this.sunLight.color.setHex(isSnow ? 0xffe4b8 : 0xffe8c0);
+      this.sunLight.intensity = isSnow ? 3.1 : 3.4;
+      this.post.sunColor.setHex(isSnow ? 0xffdfb0 : 0xffdaa0);
+    } else {
+      this.renderer.setClearColor(PAL.skyHorizon);
+      this.scene.fog = new THREE.Fog(PAL.fog, 240, 2600);
+      this.hemi.color.setHex(0xffdcb8);
+      this.hemi.groundColor.setHex(0x564c6e);
+      this.hemi.intensity = 1.45;
+      this.sunLight.color.setHex(0xffe4bd);
+      this.sunLight.intensity = 2.6;
+    }
+    this.sunLight.target.position.set(0, 0, 0);
+    this.sunLight.position.copy(this.trackScene.sunDir).multiplyScalar(180);
     this.hud.setCourse(this.trackScene.outline);
   }
 
@@ -318,7 +363,24 @@ export class Game {
     if (normal) shadow.quaternion.premultiply(_tilt.setFromUnitVectors(_up, normal));
   }
 
+  private cycleCamera(): void {
+    if (this.chase.getViewMode() === 'cockpit') {
+      this.chase.setViewMode('chase');
+      this.chase.far = false;
+    } else if (!this.chase.far) {
+      this.chase.far = true;
+    } else {
+      this.chase.setViewMode('cockpit');
+      this.chase.far = false;
+    }
+  }
+
   private clearGarageCar(): void {
+    if (this.garageCockpit) {
+      this.garageCockpit.group.parent?.remove(this.garageCockpit.group);
+      this.garageCockpit.dispose();
+      this.garageCockpit = null;
+    }
     if (this.garageCar) {
       this.sessionGroup.remove(this.garageCar.root);
       this.garageCar.dispose();
@@ -378,6 +440,11 @@ export class Game {
     }
     this.views = [];
     this.shadows = [];
+    if (this.cockpitRig) {
+      this.cockpitRig.group.parent?.remove(this.cockpitRig.group);
+      this.cockpitRig.dispose();
+      this.cockpitRig = null;
+    }
     this.race?.dispose();
     this.ai?.dispose();
     this.physics?.dispose();
@@ -451,6 +518,13 @@ export class Game {
       const view = buildCarMesh(spec, a, b, acc);
       this.sessionGroup.add(view.root);
       this.views.push(view);
+      if (c.isPlayer) {
+        const rig = new CockpitRig(spec);
+        view.root.add(rig.group);
+        rig.setVisible(this.chase.getViewMode() === 'cockpit');
+        view.setInteriorView?.(this.chase.getViewMode() === 'cockpit');
+        this.cockpitRig = rig;
+      }
       const sh = this.makeShadow(spec.length, spec.width);
       this.sessionGroup.add(sh);
       this.shadows.push(sh);
@@ -712,10 +786,21 @@ export class Game {
         const feel = this.chase.speedFeel(me, push, this.driftLive > 0); // [丙]
         this.fx.update(world, this.spline, this.camera, me, dt * (simulating ? LOOK.timeScale : 1), this.phase === 'race' ? feel : 0);
       }
+      const inCockpit = this.chase.getViewMode() === 'cockpit' && this.phase === 'race';
+      const playerView = this.views[world.playerCarId];
+      playerView?.setInteriorView?.(inCockpit);
+      if (this.cockpitRig) {
+        this.cockpitRig.setVisible(inCockpit);
+        if (inCockpit) this.cockpitRig.update(me, dt);
+      }
+
       // [丙] cameras
       if (this.phase === 'results' || (this.resultsAt > 0 && this.phase === 'race')) this.chase.orbit(me.position, dt, 7.5, 2.2, 0.35);
       else if (this.phase === 'grid') this.chase.grid(me, dt);
-      else if (this.phase !== 'paused') this.chase.chase(me, dt, this.lead, this.spline, world.time);
+      else if (this.phase !== 'paused') {
+        if (inCockpit && this.cockpitRig) this.chase.cockpit(me, dt, this.lead, this.portrait, this.cockpitRig.eyeLocal);
+        else this.chase.chase(me, dt, this.lead, this.spline, world.time);
+      }
       {
         // The angle arc: slide angle as a share of this car's full angle.
         const q = me.quaternion;
@@ -726,12 +811,18 @@ export class Game {
       }
       if (this.phase !== 'results' && this.phase !== 'paused') this.hud.update(world, me, dt, this.controls.view, this.driftTotal, this.driftLive);
     } else if (this.garageCar) {
-      this.garageAngle += dt * 0.28;
       this.menu.setSoundState(this.sound.state, this.settings.muted || this.settings.volume < 0.02);
-      if (this.garageCar) this.chase.garage(this.garageCar.root.position, this.portrait, this.garageAngle); // [丙]
+      if (!this.visualShot) {
+        this.garageAngle += dt * 0.28;
+        this.chase.garage(this.garageCar.root.position, this.portrait, this.garageAngle); // [丙]
+      }
+      this.updateSunTarget(this.garageCar.root.position);
+    }
+    if (world) {
+      this.updateSunTarget(world.cars[world.playerCarId].position);
     }
 
-    this.frameShift();
+    if (!this.visualShot) this.frameShift();
     this.camera.getWorldDirection(_v1);
     _v2.crossVectors(_v1, this.camera.up).normalize();
     this.sound.update(simulating ? world : null, this.camera.position, _v2, dt);
@@ -739,7 +830,18 @@ export class Game {
       this.post.blur = 0; // [丙]
       this.post.flash = 0;
     }
+    this.post.sunGlow = this.computeSunBloom();
     this.post.render(this.scene, this.camera);
+  }
+
+  private computeSunBloom(): number {
+    if (!this.trackScene || this.trackDef.flat) return 0;
+    this.camera.getWorldDirection(_v1);
+    const dot = _v1.dot(this.trackScene.sunDir);
+    if (dot <= 0.12) return 0;
+    _v2.copy(this.camera.position).addScaledVector(this.trackScene.sunDir, 1000).project(this.camera);
+    this.post.sunUv.set(_v2.x * 0.5 + 0.5, _v2.y * 0.5 + 0.5);
+    return clamp((dot - 0.12) / 0.88, 0, 1) * 0.42;
   }
 
   private updateDrift(car: CarState, dt: number): void {
@@ -805,8 +907,183 @@ export class Game {
 
   /* ───────────────────────── test hooks ───────────────────────── */
 
+  private updateSunTarget(focus: THREE.Vector3): void {
+    if (!this.trackScene) return;
+    // Snap shadow frustum center to 0.25m world steps to eliminate shadow shimmer.
+    const tx = Math.round(focus.x * 4) * 0.25;
+    const tz = Math.round(focus.z * 4) * 0.25;
+    this.sunLight.target.position.set(tx, focus.y, tz);
+    this.sunLight.target.updateMatrixWorld();
+    this.sunLight.position.copy(this.sunLight.target.position).addScaledVector(this.trackScene.sunDir, 180);
+  }
+
+  private applyVisualShot(name: string): void {
+    this.visualShot = name;
+    this.menu.hide();
+    this.hud.setVisible(false);
+    this.camera.clearViewOffset();
+    this.shiftX = 0;
+    this.shiftY = 0;
+
+    const wantTrack = name.startsWith('snow_') ? 'alpine-snow' : 'rally-test';
+    if (this.trackDef.id !== wantTrack) {
+      this.loadTrack(wantTrack);
+      this.showGarageCar('jifeng');
+    } else if (!this.garageCar || this.settings.carId !== 'jifeng') {
+      this.settings.carId = 'jifeng';
+      this.showGarageCar('jifeng');
+    }
+    const carView = this.garageCar;
+    if (!carView) return;
+
+    const slot = this.spline.gridSlot(0);
+    const carPos = slot.position.clone();
+    const carQuat = slot.quaternion.clone();
+    const spec = specOf('jifeng');
+
+    const isCockpitShot = name.startsWith('cockpit_') || name.startsWith('snow_cockpit_') || name === 'snow_village';
+    if (isCockpitShot && !this.garageCockpit) {
+      this.garageCockpit = new CockpitRig(spec);
+      carView.root.add(this.garageCockpit.group);
+    }
+    if (this.garageCockpit) this.garageCockpit.setVisible(isCockpitShot);
+    carView.setInteriorView?.(isCockpitShot);
+
+    const poseCar = (
+      yOffset: number,
+      pitchDeg: number,
+      droopOffset: number,
+      steerRad = 0,
+      rpm = 5600,
+      gear = 4,
+      speedMs = 31,
+    ): void => {
+      carPos.y = slot.position.y + yOffset;
+      carView.root.position.copy(carPos);
+      const qPitch = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), (pitchDeg * Math.PI) / 180);
+      carView.root.quaternion.copy(carQuat).multiply(qPitch);
+      const wheelSpecPts = [
+        [spec.frontTrackHalf, spec.wheelRadius + droopOffset, spec.wheelbase / 2],
+        [-spec.frontTrackHalf, spec.wheelRadius + droopOffset, spec.wheelbase / 2],
+        [spec.rearTrackHalf, spec.wheelRadius + droopOffset, -spec.wheelbase / 2],
+        [-spec.rearTrackHalf, spec.wheelRadius + droopOffset, -spec.wheelbase / 2],
+      ];
+      const invZeroVel = new THREE.Vector3();
+      const mockState = {
+        position: carPos.clone(),
+        quaternion: carView.root.quaternion.clone(),
+        velocity: new THREE.Vector3(0, 0, speedMs).applyQuaternion(carView.root.quaternion),
+        angularVelocity: invZeroVel,
+        speedAbs: speedMs,
+        localAccel: new THREE.Vector3(steerRad * 18, 0, 4.5),
+        wheels: wheelSpecPts.map(([lx, ly, lz], idx) => {
+          const wp = new THREE.Vector3(lx, ly, lz).applyQuaternion(carView.root.quaternion).add(carPos);
+          return {
+            worldPos: wp,
+            steerAngle: idx < 2 ? steerRad : 0,
+            spinAngle: 0,
+            suspensionTravel: -droopOffset,
+          };
+        }),
+        engine: {
+          brake: name === 'rear34' || name === 'chase_high' ? 0.5 : 0,
+          autoBrake: false,
+          handbrake: false,
+          rpm,
+          maxRpm: spec.engine.limiter,
+          gear,
+          exitBoost: 0,
+        },
+        aero: { slipstream: 0 },
+      } as unknown as CarState;
+      carView.update(mockState, 0.016, 0);
+      if (isCockpitShot && this.garageCockpit) {
+        // Run twice so steerSmooth snaps to target visual wheel angle cleanly
+        this.garageCockpit.update(mockState, 0.5);
+        this.garageCockpit.update(mockState, 0.5);
+        this.chase.cut(true);
+        this.chase.cockpit(mockState, 0.016, 0, this.portrait, this.garageCockpit.eyeLocal);
+      }
+      if (this.garageShadow) {
+        this.garageShadow.visible = yOffset < 0.3 && !isCockpitShot && this.trackDef.flat === true;
+        this.placeShadow(this.garageShadow, carView, slot.position.y);
+      }
+      this.updateSunTarget(carPos);
+    };
+
+    const setCam = (localCam: THREE.Vector3, localLook: THREE.Vector3, fov: number): void => {
+      const worldCam = localCam.clone().applyQuaternion(carView.root.quaternion).add(carView.root.position);
+      const worldLook = localLook.clone().applyQuaternion(carView.root.quaternion).add(carView.root.position);
+      this.camera.fov = fov;
+      this.camera.near = 0.05;
+      this.camera.far = 4200;
+      this.camera.updateProjectionMatrix();
+      this.camera.position.copy(worldCam);
+      this.camera.up.set(0, 1, 0);
+      this.camera.lookAt(worldLook);
+    };
+
+    if (name === 'front' || name === 'snow_front') {
+      poseCar(0, 0, 0, 0.06);
+      setCam(new THREE.Vector3(0.45, 0.72, 5.2), new THREE.Vector3(0, 0.58, 0.2), this.portrait ? 54 : 38);
+    } else if (name === 'rear34' || name === 'snow_rear34') {
+      poseCar(0, 0, 0, -0.14);
+      setCam(new THREE.Vector3(-2.35, 1.18, -4.15), new THREE.Vector3(0.08, 0.64, 0.3), this.portrait ? 60 : 44);
+    } else if (name === 'chase_high' || name === 'chase_behind') {
+      // Curve section with red-white rally tape & pine shadows sweeping across the dirt road
+      const smC = this.spline.sample(165);
+      carPos.copy(smC.position);
+      const qC = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), smC.tangent.clone().normalize());
+      carQuat.copy(qC);
+      slot.position.copy(carPos);
+      slot.quaternion.copy(carQuat);
+      poseCar(0, 0, 0, 0.2);
+      setCam(new THREE.Vector3(-1.35, 2.75, -5.05), new THREE.Vector3(0.1, 0.72, 2.6), this.portrait ? 68 : 48);
+    } else if (name === 'jump_air') {
+      poseCar(1.45, -14, -0.21, 0.12);
+      setCam(new THREE.Vector3(1.45, -0.35, 4.75), new THREE.Vector3(-0.05, 0.42, 0.1), this.portrait ? 62 : 42);
+    } else if (name === 'garage_grid') {
+      poseCar(0, 0, 0, 0.22);
+      setCam(new THREE.Vector3(2.85, 1.35, 4.15), new THREE.Vector3(0, 0.58, 0), this.portrait ? 60 : 42);
+    } else if (name === 'cockpit_straight' || name === 'snow_cockpit_straight') {
+      poseCar(0, 0, 0, 0.0, spec.engine.limiter * 0.82, 4, 34);
+    } else if (name === 'cockpit_left' || name === 'snow_cockpit_left') {
+      poseCar(0, 0, 0, 0.36, spec.engine.limiter * 0.9, 3, 27);
+    } else if (name === 'cockpit_right') {
+      poseCar(0, 0, 0, -0.36, spec.engine.limiter * 0.95, 3, 29);
+    } else if (name === 'cockpit_crest') {
+      poseCar(0.15, -7, -0.14, -0.12, spec.engine.limiter * 0.88, 4, 38);
+    } else if (name === 'snow_village') {
+      const smV = this.spline.sample(34);
+      carPos.copy(smV.position);
+      const qV = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 0, 1), smV.tangent.clone().normalize());
+      carQuat.copy(qV);
+      slot.position.copy(carPos);
+      slot.quaternion.copy(carQuat);
+      poseCar(0, 0, 0, -0.04, spec.engine.limiter * 0.85, 5, 36);
+    }
+    this.post.sunGlow = this.computeSunBloom();
+    this.post.render(this.scene, this.camera);
+  }
+
   /** For automated playtests only. */
-  get debug(): { phase: Phase; world: World | null; fps: number; post: Post['status'] & { samples: number }; cam: Camera['debug']; triangles: number; calls: number; controls: Controls; settings: Settings; start(): Promise<void>; garage(): void; setDemo(on: boolean): void; renderEngine(id: string, rpm: number, throttle: number, boost: number): Promise<Float32Array> } {
+  get debug(): {
+    phase: Phase;
+    world: World | null;
+    fps: number;
+    post: Post['status'] & { samples: number };
+    cam: Camera['debug'];
+    triangles: number;
+    calls: number;
+    controls: Controls;
+    settings: Settings;
+    start(): Promise<void>;
+    garage(): void;
+    setDemo(on: boolean): void;
+    visualTest(mode: string): string[];
+    setVisualShot(name: string): void;
+    renderEngine(id: string, rpm: number, throttle: number, boost: number): Promise<Float32Array>;
+  } {
     const info = this.renderer.info.render;
     return {
       phase: this.phase,
@@ -814,14 +1091,24 @@ export class Game {
       fps: this.fps,
       post: { ...this.post.status, samples: this.post.samples }, // [丙]
       cam: this.chase.debug, // [丙]
-      triangles: info.triangles,
-      calls: info.calls,
+      triangles: this.post.sceneTriangles || info.triangles,
+      calls: this.post.sceneCalls || info.calls,
       controls: this.controls,
       settings: this.settings,
       start: () => this.startRace(),
       garage: () => this.toGarage(),
       setDemo: (on: boolean) => {
         this.demo = on;
+      },
+      visualTest: (mode: string) => {
+        if (mode === 'round1') return ['front', 'rear34', 'chase_high', 'jump_air', 'garage_grid'];
+        if (mode === 'round2') return ['cockpit_straight', 'cockpit_left', 'cockpit_right', 'cockpit_crest', 'chase_behind'];
+        if (mode === 'round3') return ['front', 'rear34', 'chase_high', 'jump_air', 'cockpit_straight', 'cockpit_left'];
+        if (mode === 'round4') return ['snow_front', 'snow_rear34', 'snow_cockpit_straight', 'snow_cockpit_left', 'snow_village'];
+        return ['front', 'rear34', 'chase_high', 'jump_air', 'cockpit_straight', 'snow_rear34', 'snow_cockpit_straight', 'snow_village'];
+      },
+      setVisualShot: (name: string) => {
+        this.applyVisualShot(name);
       },
       renderEngine: (id: string, rpm: number, throttle: number, boost: number) => Sound.renderEngine(specOf(id), rpm, throttle, boost),
     };

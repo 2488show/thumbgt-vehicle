@@ -97,11 +97,14 @@ class Spring {
   }
 }
 
-type Mode = 'none' | 'chase' | 'grid' | 'orbit' | 'garage';
+type Mode = 'none' | 'chase' | 'cockpit' | 'grid' | 'orbit' | 'garage';
+export type CameraViewMode = 'cockpit' | 'chase';
 
 export class Camera {
   /** Next chase frame places the camera outright (after a reset or a new race): a deliberate cut. */
   snap = true;
+  /** User view preference: first-person rally cockpit or exterior chase. */
+  viewMode: CameraViewMode = 'cockpit';
   /** The far view (key C). */
   far = false;
   /** 0..1 how hard the car is pulling forward, smoothed (the exhaust pops read it). */
@@ -140,6 +143,19 @@ export class Camera {
   private fromFov = 60;
   private blendT = 1;
   private blendLen = 0.6;
+
+  private cockpitLookYaw = 0;
+  private cockpitPitch = 0;
+  private cockpitRoll = 0;
+
+  setViewMode(mode: CameraViewMode): void {
+    this.viewMode = mode;
+    this.snap = true;
+  }
+
+  getViewMode(): CameraViewMode {
+    return this.viewMode;
+  }
 
   constructor(
     readonly camera: THREE.PerspectiveCamera,
@@ -201,6 +217,11 @@ export class Camera {
    * camera sits where the car is drawn.
    */
   chase(car: CarState, dtRaw: number, lead: number, spline: TrackSpline, simTime: number): void {
+    if (Math.abs(this.camera.near - 0.35) > 0.01) {
+      this.camera.near = 0.35;
+      this.camera.far = 7000;
+      this.camera.updateProjectionMatrix();
+    }
     // A long frame must not let the camera catch up all at once: that reads as the picture jumping.
     const dt = Math.min(dtRaw, 1 / 30);
     const snap = this.snap;
@@ -363,6 +384,96 @@ export class Camera {
     this.finish('chase', dtRaw, 0.6, cp);
   }
 
+  /* ───────────────────────── cockpit (0.5x POV) ───────────────────────── */
+
+  /**
+   * First-person rally cockpit camera.
+   * Uses ultra-wide 0.5x vertical FOV (~102 deg) in portrait and ~66 deg in landscape with near=0.05
+   * so stretched racing sleeves/gloves, steering wheel, LED dash, red kill-switch and wide road ahead all fit cleanly.
+   */
+  cockpit(car: CarState, dtRaw: number, lead: number, portrait: boolean, eyeLocal: THREE.Vector3): void {
+    const dt = Math.min(dtRaw || 0.016, 1 / 30);
+    if (Math.abs(this.camera.near - 0.05) > 0.005 || this.camera.far < 3500) {
+      this.camera.near = 0.05;
+      this.camera.far = 4200;
+      this.camera.updateProjectionMatrix();
+    }
+
+    const cp = _cp.copy(car.position).addScaledVector(car.velocity, lead);
+    _carQ.copy(car.quaternion);
+    const wv = car.angularVelocity;
+    const wl = wv.length() * lead;
+    if (wl > 1e-6) {
+      _v1.copy(wv).multiplyScalar(lead / wl);
+      _q.setFromAxisAngle(_v1, wl);
+      _carQ.premultiply(_q);
+    }
+
+    const speedK = smooth(8, 44, car.speedAbs);
+    const push = Math.min(1, car.engine.exitBoost ?? 0);
+    this.push += (push - this.push) * ease(6, dt);
+    if (push > 0.05 && !this.boostOn) this.onBoost(push);
+    this.boostOn = push > 0.05;
+    this.flash = Math.max(0, this.flash - dt * 3.2);
+
+    // Head suspension dynamics inside seat
+    const gLong = clamp(car.localAccel.z / 9.81, -1.2, 1.2);
+    const gLat = clamp(car.localAccel.x / 9.81, -1.5, 1.5);
+    const yaw0 = yawOf(car.quaternion);
+    const dir0 = car.speedAbs > 5 ? Math.atan2(car.velocity.x, car.velocity.z) : yaw0;
+    const slip = clamp(wrapPi(dir0 - yaw0), -0.9, 0.9);
+    const steer = car.wheels[0]?.steerAngle ?? 0;
+
+    // Look target in car-local space aimed cleanly over wheel rim, hood, pods and road ahead
+    const targetLookYaw = clamp(slip * 0.32 + steer * 0.18, -0.2, 0.2);
+    const targetPitchOff = portrait ? -1.15 - gLong * 0.16 : -0.72 - gLong * 0.14;
+    const targetRoll = clamp(-gLat * 0.022, -0.04, 0.04);
+
+    const k = ease(10, dt);
+    this.cockpitLookYaw += (targetLookYaw - this.cockpitLookYaw) * k;
+    this.cockpitPitch += (targetPitchOff - this.cockpitPitch) * k;
+    this.cockpitRoll += (targetRoll - this.cockpitRoll) * k;
+
+    // Gravel road micro-buzz
+    this.buzzT += dt;
+    const b = this.buzzT;
+    const hit = this.fx.shake;
+    const buzzAmp = (0.0025 * speedK + 0.02 * hit) * CAM.buzz;
+    const bx = Math.sin(b * 43.1) * buzzAmp;
+    const by = Math.sin(b * 51.7 + 0.8) * buzzAmp;
+    const bz = -clamp(gLong * 0.015, -0.02, 0.02);
+
+    _v1.set(eyeLocal.x + bx - gLat * 0.012, eyeLocal.y + by, eyeLocal.z + bz);
+    _v1.applyQuaternion(_carQ).add(cp);
+    this.camera.position.copy(_v1);
+
+    // Local forward target shifted slightly toward car centerline (-0.09m) so left pillar, wheel, dash & kill-switch all frame like ref video
+    const lookZ = 10.0;
+    const lookX = eyeLocal.x - 0.34 + Math.sin(this.cockpitLookYaw) * lookZ;
+    _v2.set(lookX, eyeLocal.y + this.cockpitPitch, eyeLocal.z + lookZ);
+    _v2.applyQuaternion(_carQ).add(cp);
+    _upVec.set(Math.sin(this.cockpitRoll), Math.cos(this.cockpitRoll), 0).applyQuaternion(_carQ);
+    this.camera.up.copy(_upVec);
+    this.camera.lookAt(_v2);
+
+    const baseFov = portrait ? 100 : 65;
+    const fovWant = clamp(baseFov * CAM.fov + 3.5 * speedK + 3 * this.push * CAM.boost, 52, 112);
+    this.fovNow = this.snap ? fovWant : this.fovNow + (fovWant - this.fovNow) * ease(7, dt);
+    this.setFov(this.fovNow);
+
+    const blurWant = clamp(speedK * 0.6 + this.push * 0.45 * CAM.boost, 0, 1.1) * CAM.blur;
+    this.post.blur += (blurWant - this.post.blur) * ease(4, dt);
+    this.post.flash = this.flash;
+
+    this.debug.dist = 0;
+    this.debug.height = eyeLocal.y;
+    this.debug.fov = this.camera.fov;
+    this.debug.roll = this.cockpitRoll;
+    this.mode = 'cockpit';
+    this.blendT = 1;
+    this.snap = false;
+  }
+
   /* ───────────────────────── before the start ───────────────────────── */
 
   /** Before the start: a slow sweep from the front quarter round to exactly where the chase camera will start. */
@@ -402,6 +513,11 @@ export class Camera {
 
   /** The garage turntable. */
   garage(target: THREE.Vector3, portrait: boolean, angle: number): void {
+    if (Math.abs(this.camera.near - 0.35) > 0.01) {
+      this.camera.near = 0.35;
+      this.camera.far = 7000;
+      this.camera.updateProjectionMatrix();
+    }
     const dist = portrait ? 9.2 : 7.6;
     this.camera.position.set(target.x + Math.sin(angle) * dist, target.y + (portrait ? 2.6 : 1.9), target.z + Math.cos(angle) * dist);
     this.camera.up.set(0, 1, 0);
@@ -488,5 +604,7 @@ const _cp = new THREE.Vector3();
 const _v1 = new THREE.Vector3();
 const _v2 = new THREE.Vector3();
 const _q = new THREE.Quaternion();
+const _carQ = new THREE.Quaternion();
+const _upVec = new THREE.Vector3();
 const _loc = { s: 0, lateral: 0 };
 const _corr = { kind: 'track' as 'track' | 'pit' | 'merged', minLateral: 0, maxLateral: 0 };
