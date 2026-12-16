@@ -25,13 +25,17 @@ import { TUNABLES } from '../game/settings';
 const args = (globalThis as { process?: { argv: string[] } }).process?.argv.slice(2) ?? [];
 const want = (name: string): boolean => args.length === 0 || args.includes(name);
 const log = (s: string): void => console.log(s);
+// Feel-model overrides for experiments, e.g. arc.roadCap=1.2 (same names as race.js).
+for (const a of args) {
+  const m = /^arc\.(\w+)=([-\d.]+)$/.exec(a);
+  if (m && m[1] in ARC) (ARC as Record<string, number>)[m[1]] = Number(m[2]);
+}
 
 type RawPoint = [number, number, number] | [number, number, number, { width?: number; barrierL?: number; barrierR?: number }];
 
 /** Two 2.4 km straights joined by 200 m radius semicircles, 380 m of asphalt across so there is room to slide and to straighten up again (the barrier is 230 m out). */
-const padPoints = (): RawPoint[] => {
+const padPoints = (o: { barrierL: number; barrierR: number; width?: number } = { barrierL: 230, barrierR: 230 }): RawPoint[] => {
   const pts: RawPoint[] = [];
-  const o = { barrierL: 230, barrierR: 230 };
   for (let z = 0; z <= 2300; z += 500) pts.push([0, 0, z, o]);
   for (let k = 1; k <= 5; k++) {
     const th = (Math.PI * k) / 6;
@@ -469,6 +473,7 @@ const pilotRun = (spec: CarSpec, assists: Assists, v0Kmh: number, thumb: (tt: nu
   let rec = -1;
   let relT = -1;
   let wallAt = -1;
+  let bodyMax = 0;
   const trace: string[] = [];
   for (let k = 0; k < 120 * seconds; k++) {
     const tt = k / 120;
@@ -476,6 +481,7 @@ const pilotRun = (spec: CarSpec, assists: Assists, v0Kmh: number, thumb: (tt: nu
     inp.steer = x;
     stepAll(s);
     const b = rearSlip(car, t);
+    if (car.speedAbs > 2) bodyMax = Math.max(bodyMax, Math.abs(sideslip(car)));
     // (What the feel model asks for this thumb position, for this car: see feelSteer.)
     const tgt = Math.sign(x) * Math.pow(Math.abs(x), 1.4) * max * (spec.slide ?? 1);
     if (x !== 0) {
@@ -505,7 +511,7 @@ const pilotRun = (spec: CarSpec, assists: Assists, v0Kmh: number, thumb: (tt: nu
   }
   const mean = sum / Math.max(1, n);
   const sd = Math.sqrt(Math.max(0, sq / Math.max(1, n) - mean * mean));
-  log(`${spec.name} ${label} @${v0Kmh}: reach80% ${reach < 0 ? '--' : f2(reach)}s, peak ${f1(peak * deg)}°, hold ${f1(mean * deg)}°±${f1(sd * deg)}, speed ${kmh(v0)}→${kmh(vHold)} km/h, kicks ${kicks}, straight after release ${rec < 0 ? '--' : f2(rec)}s${wallAt >= 0 ? ` (barrier at ${f2(wallAt)}s)` : ''}${spun ? '  ** SPUN **' : ''}`);
+  log(`${spec.name} ${label} @${v0Kmh}: reach80% ${reach < 0 ? '--' : f2(reach)}s, peak ${f1(peak * deg)}°, hold ${f1(mean * deg)}°±${f1(sd * deg)}, speed ${kmh(v0)}→${kmh(vHold)} km/h, kicks ${kicks}, straight after release ${rec < 0 ? '--' : f2(rec)}s, body max ${f1(bodyMax * deg)}°${wallAt >= 0 ? ` (barrier at ${f2(wallAt)}s)` : ''}${spun ? '  ** SPUN **' : ''}`);
   if (args.includes('trace')) log('     ' + trace.join('\n     '));
 };
 
@@ -718,4 +724,165 @@ if (args.includes('presets')) {
   }
   const def = FEEL_PRESETS.find((p) => Object.entries(p.values).every(([k, v]) => TUNABLES.find((t) => t.id === k)?.value === v));
   log(`presets: ${bad === 0 ? 'ok' : `${bad} unknown keys`}; the slider defaults are preset ${def ? def.id : 'NONE'}`);
+}
+
+/* ───────────────── barrier scrape: hands off into a straight barrier at 5° / 15° / 30° / 90° ───────────────── */
+// The playtest said "稍微贴墙就会掉速到 0–2.8 km/h": a glancing touch should cost some speed, not stop the car; only a
+// head-on hit stops it. The car is put on a straight 10 m road (barriers 6 m out) already moving at v0, pointing
+// θ towards the left barrier, thumb off. Reports the speed kept: lowest speed in the 1.5 s after the first contact
+// and the speed 1.5 s after it, as a share of the speed just before the contact.
+//   roadtests.js scrape [car=jifeng] [edge=0] (edge=0 switches the roadside help off, so every run really touches)
+const WALL_DEF: TrackDefinition = {
+  ...PAD_DEF,
+  id: 'wallpad',
+  name: 'Wall Pad',
+  defaultWidth: 10,
+  controlPoints: buildControlPoints(padPoints({ width: 10, barrierL: 6, barrierR: 6 })),
+};
+export const scrapeRun = (specId: string, v0Kmh: number, deg: number, assists: Assists, slipDeg = 0): { keepMin: number; keep15: number; contact: number; v0: number; backing: boolean; stopped: boolean; hitDeg: number } => {
+  const s = session(WALL_DEF, [specId], assists);
+  const car = s.cars[0];
+  const inp = s.inputs[0];
+  place(s, 0, 300);
+  const ph = s.physics as unknown as { cars: { wheelOmega: Float64Array; state: CarState; backTimer: number }[]; placePose: (car: unknown, p: THREE.Vector3, q: THREE.Quaternion, s: number, lat: number, r: boolean) => void };
+  const pc = ph.cars[0];
+  const sm = s.track.sample(300);
+  const yaw = sm.heading + (deg * Math.PI) / 180;
+  const pos = sm.position.clone();
+  // The body can point further round than it travels (a car sliding into the barrier: slipDeg).
+  ph.placePose(pc, pos, new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0, 1, 0), yaw + (slipDeg * Math.PI) / 180), 300, 0, false);
+  // A few steps standing so the springs settle, then launch.
+  inp.steer = 0;
+  for (let k = 0; k < 60; k++) {
+    car.velocity.set(0, car.velocity.y, 0);
+    stepAll(s);
+  }
+  const v0 = v0Kmh / 3.6;
+  const fwd = new THREE.Vector3(Math.sin(yaw), 0, Math.cos(yaw));
+  car.velocity.set(fwd.x * v0, car.velocity.y, fwd.z * v0);
+  car.angularVelocity.set(0, 0, 0);
+  const R = buildTune(CAR_SPECS.find((c) => c.id === specId)!).R;
+  pc.wheelOmega.fill(v0 / R);
+  car.engine.gear = Math.max(1, Math.min(4, Math.round(v0Kmh / 40)));
+  let first = -1;
+  let vBefore = v0;
+  let vMin = 1e9;
+  let v15 = 0;
+  let contact = 0;
+  let backing = false;
+  let hitDeg = 0;
+  let travelPrev = yaw;
+  for (let k = 0; k < 120 * 6; k++) {
+    inp.steer = 0;
+    const vPrev = car.speedAbs;
+    stepAll(s);
+    const hit = car.collision.active && car.collision.withCar < 0;
+    if (hit && first < 0) {
+      first = k;
+      vBefore = vPrev;
+      hitDeg = Math.abs(wrapAngle(travelPrev - sm.heading)) * 57.3;
+    }
+    travelPrev = Math.atan2(car.velocity.x, car.velocity.z);
+    if (first >= 0 && k - first <= 180) {
+      vMin = Math.min(vMin, car.speedAbs);
+      if (hit) contact += PHYSICS_DT;
+      if (pc.backTimer > 0) backing = true;
+      if (k - first === 180) v15 = car.speedAbs;
+    }
+    if (args.includes('trace') && k % 12 === 0) log(`   ${f2(k / 120)}s v${kmh(car.speedAbs)} lat${f1(car.track.lateral)} yaw${f1((wrapAngle(carYaw(car) - sm.heading) * 180) / Math.PI)} ${hit ? 'WALL' : ''} g${car.engine.gear} thr${f2(car.engine.throttle)} brk${f2(car.engine.brake)} yawR${f2(car.angularVelocity.y)} vlat${f1(car.velocity.x)} vfwd${f1(car.velocity.z)}`);
+  }
+  if (first < 0) return { keepMin: 1, keep15: 1, contact: 0, v0: vBefore, backing: false, stopped: false, hitDeg: 0 };
+  return { keepMin: vMin / vBefore, keep15: v15 / vBefore, contact, v0: vBefore, backing, stopped: vMin < 3 / 3.6, hitDeg };
+};
+if (args.includes('scrape')) {
+  const only = args.find((a) => a.startsWith('car='))?.slice(4) ?? 'jifeng';
+  const edge = args.find((a) => a.startsWith('edge='));
+  const assists: Assists = { ...THUMB, ...(edge ? { edgeHelp: Number(edge.slice(5)) } : {}) };
+  log(`=== SCRAPE: ${only} hands off into a straight barrier (edgeHelp ${assists.edgeHelp}) — speed kept after the touch ===`);
+  const slip = Number(args.find((a) => a.startsWith('slip='))?.slice(5) ?? 0);
+  const vs = args.find((a) => a.startsWith('v='));
+  const ds = args.find((a) => a.startsWith('deg='));
+  for (const v of vs ? [Number(vs.slice(2))] : [30, 60, 100]) {
+    const cells: string[] = [];
+    for (const deg of ds ? [Number(ds.slice(4))] : [5, 15, 30, 45, 90]) {
+      const r = scrapeRun(only, v, deg, assists, slip);
+      cells.push(`${deg}°: ${r.contact > 0 ? `@${r.hitDeg.toFixed(0)}° ${kmh(r.v0)}k min ${(r.keepMin * 100).toFixed(0)}% 1.5s ${(r.keep15 * 100).toFixed(0)}% touch ${f2(r.contact)}s${r.stopped ? ' STOP' : ''}${r.backing ? ' BACK' : ''}` : 'no touch'}`);
+    }
+    log(`scrape @${v}${slip ? ` slip ${slip}°` : ''}: ${cells.join(' | ')}`);
+  }
+}
+
+/* ───────────────── full lock held: a beginner holds the thumb hard over at low speed ───────────────── */
+// The playtest: "新手低速 60 km/h 向左满舵 1.8 s 会过度横甩到 108°–154°". Thumb full over for 1.8 s, then released.
+if (args.includes('lock')) {
+  const P = CONTROL_PRESETS.thumb;
+  const only = args.find((a) => a.startsWith('car='))?.slice(4);
+  const hold = Number(args.find((a) => a.startsWith('hold='))?.slice(5) ?? 1.8);
+  log(`=== FULL LOCK: thumb 1.0 left for ${hold} s, then released (pad, no barrier) ===`);
+  for (const spec of CAR_SPECS.filter((c) => !only || c.id === only)) for (const v of [40, 60, 80]) pilotRun(spec, P, v, (tt) => (tt < hold ? 1 : 0), hold + 3, 'lock');
+}
+// The same on a real stage (barriers, auto brake on, as the game ships): how far round the body goes against the
+// road (not against its own travel), whether it reaches the barrier, and the speed it keeps.
+//   roadtests.js lockroad [track=rally-test] [car=jifeng] [hold=1.8]
+if (args.includes('lockroad')) {
+  const tid = args.find((a) => a.startsWith('track='))?.slice(6);
+  const only = args.find((a) => a.startsWith('car='))?.slice(4) ?? 'jifeng';
+  const hold = Number(args.find((a) => a.startsWith('hold='))?.slice(5) ?? 1.8);
+  for (const def of COURSES.filter((c) => (tid ? c.id === tid : c.id === 'rally-test' || c.id === 'brands-touge' || c.id === 'alpine-snow'))) {
+    const tr0 = new TrackSpline(def);
+    // The longest nearly straight stretch to start on.
+    let bestS = 0;
+    let bestLen = 0;
+    for (let s0 = 0; s0 < tr0.length; s0 += 10) {
+      let len = 0;
+      while (len < 150 && Math.abs(tr0.cornerSpeed(s0 + len, 1)) >= 99) len += 2;
+      if (len > bestLen) {
+        bestLen = len;
+        bestS = s0;
+      }
+    }
+    const cells: string[] = [];
+    for (const v0 of [40, 60, 80]) {
+      for (const dir of [1, -1]) {
+        const s = session(def, [only], THUMB);
+        const car = s.cars[0];
+        const inp = s.inputs[0];
+        const tr = s.track;
+        place(s, 0, bestS - 80);
+        for (let k = 0; k < 120 * 30; k++) {
+          tr.forwardAt(car.track.s + 10, _t);
+          const err = wrapAngle(Math.atan2(_t.x, _t.z) - Math.atan2(car.velocity.x, car.velocity.z));
+          inp.steer = clamp(err * 3 - car.track.lateral * 0.05, -0.4, 0.4);
+          inp.brake = car.speedAbs * 3.6 > v0 ? 0.3 : 0;
+          stepAll(s);
+          if (car.speedAbs * 3.6 >= v0 && car.track.s > bestS - 10) break;
+        }
+        inp.brake = 0;
+        const sm = makeScratchSample();
+        let bodyMax = 0;
+        let travMax = 0;
+        let wallT = -1;
+        let vEnd = 0;
+        const v1 = car.speedAbs;
+        for (let k = 0; k < 120 * (hold + 3); k++) {
+          const tt = k / 120;
+          inp.steer = tt < hold ? dir : 0;
+          stepAll(s);
+          tr.sample(car.track.s, sm);
+          const road = Math.atan2(sm.tangent.x, sm.tangent.z);
+          const body = Math.abs(wrapAngle(carYaw(car) - road));
+          const trav = car.speedAbs > 2 ? Math.abs(wrapAngle(Math.atan2(car.velocity.x, car.velocity.z) - road)) : 0;
+          if (tt < hold + 0.5) {
+            bodyMax = Math.max(bodyMax, body);
+            travMax = Math.max(travMax, trav);
+          }
+          if (wallT < 0 && car.collision.active && car.collision.withCar < 0) wallT = tt;
+          if (args.includes('trace') && k % 15 === 0) log(`   ${f2(tt)}s v${kmh(car.speedAbs)} body${f1(body * 57.3)} trav${f1(trav * 57.3)} β${f1(sideslip(car) * 57.3)} lat${f1(car.track.lateral)} ${car.collision.active ? 'WALL' : ''} thr${f2(car.engine.throttle)} brk${f2(car.engine.brake)}`);
+          vEnd = car.speedAbs;
+        }
+        cells.push(`${v0}${dir > 0 ? 'L' : 'R'}: body ${f1(bodyMax * 57.3)}° travel ${f1(travMax * 57.3)}° ${kmh(v1)}→${kmh(vEnd)}k${wallT >= 0 ? ` wall@${f1(wallT)}s` : ''}`);
+      }
+    }
+    log(`lockroad ${def.id} ${only} hold ${hold}s: ${cells.join(' | ')}`);
+  }
 }

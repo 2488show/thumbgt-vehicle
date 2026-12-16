@@ -20,10 +20,12 @@ import { pilotBot } from './bots';
 import { ARC, FEEL_STATS, PILOT } from '../physics/Feel';
 import { FEEL_PRESETS } from '../physics/feelPresets';
 import { CAR_SPEC_BY_ID } from '../core/cars';
+import type { PhysCar } from '../physics/PhysCar';
+import { lineSpeed, meanGrip } from '../physics/Feel';
 
 export const ALL_CIRCUITS: TrackDefinition[] = [...COURSES, ...CORE_CIRCUITS];
 
-export type PlayerKind = 'ai' | 'pilot' | 'none';
+export type PlayerKind = 'ai' | 'pilot' | 'none' | 'hands';
 
 export interface RaceOptions {
   circuitId: string;
@@ -50,6 +52,13 @@ export interface RaceOptions {
   /** Dev: replace the road surface (asphalt) with this one, e.g. 'dirt'. */
   surface?: string;
   assists?: Partial<Assists>;
+  /**
+   * player=hands: the thumb stays off the screen (steer 0). With handsWall > 0 it only steers (as the pilot bot
+   * would) while the car is within this many metres of a barrier or would reach it within 0.8 s.
+   */
+  handsWall?: number;
+  /** Time series of the player car every `series` seconds (speed, pedals, auto brake, room, next corner, gear). */
+  series?: number;
 }
 
 export interface CarReport {
@@ -137,11 +146,29 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
   let slideT = 0;
   let blipDone = false;
   let blips = 0;
+  const _hs = spline.sample(0);
+  const pcar = (physics as unknown as { cars: PhysCar[] }).cars[0];
+  let nextSeries = 0;
   const maxSteps = Math.round((o.maxSeconds ?? 1200) / PHYSICS_DT);
   let steps = 0;
   for (; steps < maxSteps; steps++) {
     world.time += PHYSICS_DT;
-    if (o.player === 'pilot') {
+    if (o.player === 'hands') {
+      pilotBot(cars[0], world, input, botState, PHYSICS_DT, o.eager ?? 1.2, CONTROL_PRESETS.thumb.driftMax ?? 0.72, o.lag ?? 9, 0);
+      const c = cars[0];
+      let keep = 0;
+      if (o.handsWall && o.handsWall > 0) {
+        const smp = spline.sample(c.track.s, _hs);
+        const side = c.track.lateral >= 0 ? 1 : -1;
+        const barrier = side > 0 ? smp.barrierL : smp.barrierR;
+        const out = (c.velocity.x * smp.left.x + c.velocity.z * smp.left.z) * side;
+        const gap = barrier - Math.abs(c.track.lateral) - 1;
+        if (barrier > 0 && (gap < o.handsWall || (out > 0 && gap < out * 0.8))) keep = 1;
+      }
+      input.steer = keep ? input.steer : 0;
+      if (!keep) botState.steer = 0;
+      physics.setInput(0, input);
+    } else if (o.player === 'pilot') {
       pilotBot(cars[0], world, input, botState, PHYSICS_DT, o.eager ?? 1.2, CONTROL_PRESETS.thumb.driftMax ?? 0.72, o.lag ?? 9, o.lineShare ?? 0);
       if (o.blip) {
         const [hold, gap] = o.blip;
@@ -172,6 +199,24 @@ export const runRace = (o: RaceOptions): { reports: CarReport[]; seconds: number
     for (const id of aiIds) physics.setInput(id, ai.getInput(id));
     physics.step(world, PHYSICS_DT);
     race.update(world, PHYSICS_DT);
+    if (o.series && o.log && world.race.phase === 'racing' && world.time >= nextSeries) {
+      nextSeries = world.time + o.series;
+      const c = cars[0];
+      const heat = (playerAssists.entryHeat ?? 1);
+      const mu = 1;
+      // Next corner: first point ahead where the drivable line is tighter than 250 m; its line speed at the current grip.
+      let dc = -1;
+      let vc = 0;
+      for (let dd = 0; dd <= 400; dd += 2) {
+        const v = lineSpeed(spline, c.track.s + dd, ARC.grip * mu * ARC.entry) * heat;
+        if (v < 99) {
+          dc = dd;
+          vc = v;
+          break;
+        }
+      }
+      o.log(`T t=${world.time.toFixed(2)} s=${c.track.s.toFixed(0)} lat=${c.track.lateral.toFixed(1)} v=${(c.speedAbs * 3.6).toFixed(1)} fwd=${(c.track.forwardSpeed * 3.6).toFixed(1)} g=${c.engine.gear} rpm=${c.engine.rpm.toFixed(0)} thr=${c.engine.throttle.toFixed(2)} brk=${c.engine.brake.toFixed(2)} ab=${c.engine.autoBrake ? 1 : 0} room=${pcar.feelRoom.toFixed(2)} plan=${pcar.brakePlan.toFixed(2)} mu=${meanGrip(pcar).toFixed(2)} grade=${spline.sample(c.track.s, _hs).grade.toFixed(3)} contact=${c.wheels.map((w) => (w.contact ? 1 : 0)).join("")} short=${pcar.feelShort.toFixed(2)} boost=${pcar.boostTimer > 0 ? pcar.boostTimer.toFixed(2) : 0} lonG=${(c.localAccel.z / 9.81).toFixed(2)} latG=${(c.localAccel.x / 9.81).toFixed(2)} steer=${input.steer.toFixed(2)} corner=${dc}m@${(vc * 3.6).toFixed(0)} wall=${c.collision.active && c.collision.withCar < 0 ? 1 : 0} back=${pcar.backTimer > 0 ? 1 : 0} surf=${c.wheels.map((w) => w.surface[0]).join('')} off=${c.track.wheelsOff}`);
+    }
     for (const c of cars) {
       if (c.speed > stats[c.id].maxSpeed) stats[c.id].maxSpeed = c.speed;
       if (world.racingLine && world.race.phase === 'racing' && c.speed > 8) {
@@ -305,7 +350,7 @@ if (proc && proc.argv[1] && proc.argv[1].includes('race')) {
   }
 
   if (kv.stat) FEEL_STATS.on = stat as unknown as Record<string, number>;
-  const res = runRace({ circuitId: pos[0] || 'kingsmere', laps: Number(pos[1] || 3), player, playerDriverId: driver.id, aiCount: Number(kv.ai ?? 7), difficulty: Number(kv.diff ?? 0.8), sessionType: (kv.session as 'race' | 'practice') || 'race', maxSeconds: Number(kv.max ?? 1500), eager: kv.eager ? Number(kv.eager) : undefined, lineShare: kv.bline ? Number(kv.bline) : undefined, surface: kv.surf, lag: kv.lag ? Number(kv.lag) : undefined, react: kv.react ? Number(kv.react) : undefined, blip: kv.blip ? (kv.blip.split(',').map(Number) as [number, number]) : undefined, assists: { ...(kv.heat ? { entryHeat: Number(kv.heat) } : {}), ...(kv.edge ? { edgeHelp: Number(kv.edge) } : {}), ...(kv.boost ? { exitBoost: Number(kv.boost) } : {}) }, log: kv.log || kv.trace ? (m) => console.log(m) : undefined, trace: kv.trace ? { carId: Number(kv.trace.split(',')[0]), from: Number(kv.trace.split(',')[1]), to: Number(kv.trace.split(',')[2]) } : undefined });
+  const res = runRace({ circuitId: pos[0] || 'kingsmere', laps: Number(pos[1] || 3), player, playerDriverId: driver.id, aiCount: Number(kv.ai ?? 7), difficulty: Number(kv.diff ?? 0.8), sessionType: (kv.session as 'race' | 'practice') || 'race', maxSeconds: Number(kv.max ?? 1500), eager: kv.eager ? Number(kv.eager) : undefined, lineShare: kv.bline ? Number(kv.bline) : undefined, surface: kv.surf, lag: kv.lag ? Number(kv.lag) : undefined, react: kv.react ? Number(kv.react) : undefined, blip: kv.blip ? (kv.blip.split(',').map(Number) as [number, number]) : undefined, handsWall: kv.wall ? Number(kv.wall) : undefined, series: kv.series ? Number(kv.series) : undefined, assists: { ...(kv.heat ? { entryHeat: Number(kv.heat) } : {}), ...(kv.edge ? { edgeHelp: Number(kv.edge) } : {}), ...(kv.boost ? { exitBoost: Number(kv.boost) } : {}) }, log: kv.log || kv.trace || kv.series ? (m) => console.log(m) : undefined, trace: kv.trace ? { carId: Number(kv.trace.split(',')[0]), from: Number(kv.trace.split(',')[1]), to: Number(kv.trace.split(',')[2]) } : undefined });
   const fmt = (t: number): string => (t > 0 && t < 1e6 ? `${Math.floor(t / 60)}:${(t % 60).toFixed(2).padStart(5, '0')}` : '--');
   console.log(`${pos[0] || 'kingsmere'} ${(res.trackLength / 1000).toFixed(2)} km · ${res.seconds.toFixed(0)} s simulated in ${((Date.now() - t0) / 1000).toFixed(1)} s · player=${player} (${carId})`);
   if (kv.stat) {

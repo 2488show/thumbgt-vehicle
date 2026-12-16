@@ -83,7 +83,8 @@ export function resolveWalls(car: PhysCar, track: TrackSpline): void {
   const fwd = car.fwd;
   const left = car.left;
   const centreLat = st.track.lateral;
-  const Iyy = car.inertia.y;
+  // 撞墙时按放大的转动惯量算偏航（COLLISION.wallYawInertia）：护栏把车推开、擦着走，而不是被角上的冲量弹得打转。
+  const Iyy = car.inertia.y * COLLISION.wallYawInertia;
   const invM = car.invMass;
 
   for (let c = 0; c < 4; c++) {
