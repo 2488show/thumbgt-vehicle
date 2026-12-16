@@ -7,6 +7,8 @@ import type { DriverInput, IAIDrivers, RacingLinePoint, World } from '../core/ty
 import { createDefaultInput } from '../core/world';
 import { CarBrain, type AIContext } from './CarBrain';
 import { RacingLine } from './RacingLine';
+import { configureVehicleModel } from './VehicleModel';
+import { specOf } from '../core/cars';
 
 export class AIDrivers implements IAIDrivers {
   private ctx: AIContext | null = null;
@@ -18,11 +20,14 @@ export class AIDrivers implements IAIDrivers {
   private profileTimer = 0;
 
   createSession(world: World, aiCarIds: number[]): RacingLinePoint[] {
+    // The envelope is a reference car averaged over the cars taking part; the line's speed profile is built from it.
+    const specs = [...new Set(world.cars.map((c) => specOf(world.teamById[c.teamId]?.carId)))];
+    configureVehicleModel(specs);
     const line = new RacingLine(world.track);
     this.difficulty = clamp(world.config.aiDifficulty, 0, 1);
-    const ref = world.trackDef.referenceLapTime;
-    const paceScale = line.calibrate(ref);
-    const paceScaleEasy = Math.min(paceScale - 0.03, line.calibrate(ref * 1.15));
+    // Top difficulty drives the envelope's corner speeds; the easiest gives away more than a quarter (a beginner on a phone needs someone to race).
+    const paceScale = 1.0;
+    const paceScaleEasy = 0.72;
     this.ctx = { line, difficulty: this.difficulty, paceScale, paceScaleEasy };
     this.brains = new Array(Math.max(world.cars.length, 1));
     this.aiIds = aiCarIds.slice();

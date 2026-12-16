@@ -8,6 +8,7 @@ import { Rng, angleDelta, clamp, damp, hashString, lerp, smoothstep } from '../c
 import type { PitLaneSample, TrackSample, TrackSpline } from '../core/track/TrackSpline';
 import type { CarState, DriverInput, EntryStatus, ErsMode, PitPhase, RaceEntry, RaceState, World } from '../core/types';
 import { carForward, createDefaultInput } from '../core/world';
+import { specOf } from '../core/cars';
 import { buildDriverModel, type DriverModel } from './DriverModel';
 import type { RacingLine } from './RacingLine';
 import { IN_PATH, computeNeighbours, createNeighbours, type Neighbours } from './Traffic';
@@ -20,6 +21,7 @@ import {
   compoundGrip,
   dragAccel,
   driveAccel,
+  gripOf,
   isSlick,
   latAccel,
   throttleCapFor,
@@ -105,6 +107,8 @@ export class CarBrain {
   private tc = 1;
   private abs = 1;
   private gripTrim = 1;
+  /** This car's grip relative to the reference envelope the racing line was computed for. */
+  private readonly carGrip: number;
 
   private speedNoise = 0;
   private brakeNoise = 0;
@@ -149,6 +153,7 @@ export class CarBrain {
     this.rng = new Rng(hashString(car ? car.driverId : `car${id}`) ^ (id * 0x9e3779b9));
     this.model = buildDriverModel(driver, this.rng);
     const team = car ? world.teamById[car.teamId] : undefined;
+    this.carGrip = gripOf(specOf(team?.carId));
     this.boxS = world.track.pitBox(team ? team.pitBoxIndex : 0).s;
     this.startState = world.race.sessionType === 'race' ? 'grid' : 'running';
     this.strategyTimer = this.rng.range(0.2, 1.2);
@@ -233,7 +238,7 @@ export class CarBrain {
     if (this.mistake === 'wide') mult *= 1.03;
     if (offTrack) mult *= 0.6;
 
-    const gripMul = compoundGrip(car.tyres.compound, wet) * wearGrip(car.tyres.wear) * this.gripTrim;
+    const gripMul = compoundGrip(car.tyres.compound, wet) * wearGrip(car.tyres.wear) * this.gripTrim * this.carGrip;
     const gripSpeed = Math.sqrt(gripMul / line.profileGrip);
     this.updateGripTrim(car, dt, s, v, offTrack);
 
@@ -374,7 +379,7 @@ export class CarBrain {
         inp.brake = 0;
         this.brake = 0;
         if (phase === 'lights' && race.lightsOn >= 2) {
-          this.blip = clamp(this.blip + (7000 - car.engine.rpm) * 0.000025 * dt * 120, 0.05, 0.5);
+          this.blip = clamp(this.blip + (car.engine.maxRpm * 0.55 - car.engine.rpm) * 0.00005 * dt * 120, 0.05, 0.6);
           inp.throttle = this.blip;
         } else inp.throttle = 0;
         this.throttle = inp.throttle;
@@ -453,7 +458,7 @@ export class CarBrain {
 
     const w = car.wheels;
     // Longitudinal slip ratio only (peak ≈ 0.1): the combined `slip` saturates laterally mid-corner and must not cut power.
-    const rs = Math.max(w[2].slipRatio, w[3].slipRatio) / 0.1;
+    const rs = Math.max(w[0].slipRatio, w[1].slipRatio, w[2].slipRatio, w[3].slipRatio) / 0.11;
     if (rs > 1.3 && th > 0.1) this.tc = Math.max(0.2, this.tc - (rs - 1.3) * 5 * dt);
     else this.tc = Math.min(1, this.tc + 1.2 * dt);
     const aLatMeasured = Math.max(Math.abs(car.localAccel.x), va * Math.abs(car.angularVelocity.y));
@@ -464,7 +469,6 @@ export class CarBrain {
     if (br > 0.2 && (w[0].locked || w[1].locked || w[0].slipRatio < -0.2 || w[1].slipRatio < -0.2)) this.abs = Math.max(0.4, this.abs - 4 * dt);
     else this.abs = Math.min(1, this.abs + 1.5 * dt);
     br *= this.abs;
-    (globalThis as any).__dbg = { aReq, aCap, brRaw: br / Math.max(this.abs, 1e-3), abs: this.abs, sr: w.map((x) => x.slipRatio), vT: vTarget, v: va, hold, latUse, thCap, tc: this.tc };
     if (this.mistake === 'lockup' && br > 0.3) br = 1;
 
     this.throttle = damp(this.throttle, th, 14, dt);
@@ -526,7 +530,7 @@ export class CarBrain {
       const nb = this.nb;
       const wait = nb.behindId >= 0 && nb.behindDs < 40 && nb.behindSpeed > 8 && ahe > 0.6;
       if (wait) br = 0.7;
-      else th = beached ? 0.16 : v < 6 ? 0.28 : 0.1;
+      else th = beached ? 0.34 : v < 6 ? 0.4 : 0.15;
     }
     inp.steer = this.steer;
     this.throttle = damp(this.throttle, th, 14, dt);
@@ -774,6 +778,8 @@ export class CarBrain {
 
   private updateStrategy(world: World, car: CarState, entry: RaceEntry | undefined): void {
     const race = world.race;
+    // Sprint races are run without stops.
+    if (race.totalLaps <= 20 && world.env.weather.wetness < 0.3) return;
     if (!entry || race.sessionType !== 'race' || this.pitWanted) return;
     const phase = race.phase;
     if (phase !== 'racing' && phase !== 'safety-car' && phase !== 'vsc') return;

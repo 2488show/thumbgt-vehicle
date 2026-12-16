@@ -33,6 +33,8 @@ export interface TeamDef {
   performance: { power: number; aero: number; reliability: number; pitCrew: number };
   /** Index into the pit lane boxes (0 = first box after pit entry). */
   pitBoxIndex: number;
+  /** The car this entry drives: id of a CarSpec in core/cars.ts. */
+  carId: string;
 }
 
 export interface DriverDef {
@@ -52,7 +54,7 @@ export interface DriverDef {
 }
 
 export type SurfaceType = 'asphalt' | 'kerb' | 'grass' | 'gravel' | 'runoff' | 'pit' | 'wall';
-export type TrackTheme = 'permanent' | 'street' | 'desert' | 'forest' | 'coastal';
+export type TrackTheme = 'permanent' | 'street' | 'desert' | 'forest' | 'coastal' | 'touge';
 export type WeatherPreset = 'dry' | 'light-rain' | 'heavy-rain' | 'dynamic';
 
 export interface TrackControlPoint {
@@ -71,6 +73,9 @@ export interface TrackControlPoint {
   /** Distance from centreline to the barrier on each side (metres). Default from theme run-off width. */
   barrierL?: number;
   barrierR?: number;
+  /** What stands beyond the verge on each side for the segment starting here (scenery only; physics ignores it). */
+  sideL?: 'cliff' | 'rail' | 'trees' | 'open' | 'wall' | 'field';
+  sideR?: 'cliff' | 'rail' | 'trees' | 'open' | 'wall' | 'field';
 }
 
 export interface TrackCorner {
@@ -123,6 +128,12 @@ export interface TrackDefinition {
   };
   /** Short description shown in track select. */
   description: string;
+  /** No pit lane on this course (the pitLane fields are then only placeholders). */
+  noPit?: boolean;
+  /** Flat ground: no rock cuts or drops beside the road, hills only in the distance. */
+  flat?: boolean;
+  /** Where the layout comes from (shown in the menu). */
+  credit?: string;
 }
 
 /* ────────────────────────────────────────────────────────────────────────────────────────────
@@ -132,7 +143,8 @@ export interface TrackDefinition {
 export type GameMode = 'quick-race' | 'grand-prix' | 'time-trial';
 export type SessionType = 'practice' | 'qualifying' | 'race';
 export type GridOrderRule = 'performance' | 'random' | 'reverse' | 'qualifying';
-export type TractionControlLevel = 'off' | 'medium' | 'full';
+/** 'front': only ease off for spinning FRONT driven wheels (keeps the steering alive, leaves rear wheelspin to the driver). */
+export type TractionControlLevel = 'off' | 'front' | 'medium' | 'full';
 export type RacingLineAssist = 'off' | 'corners' | 'full';
 
 export interface Assists {
@@ -150,6 +162,56 @@ export interface Assists {
   ersAssist: boolean;
   /** DRS opens automatically when available. */
   drsAssist: boolean;
+  /** The throttle is held wide open by the car; the driver never touches a pedal. */
+  autoThrottle?: boolean;
+  /** Sequential shifts are queued: a downshift that would over-rev brakes the car until the gear fits ("downshift = braking point"). */
+  shiftBrake?: boolean;
+  /** No neutral and no reverse: the car only ever drives forward (reset instead of backing up). */
+  forwardOnly?: boolean;
+  /** A hard, fast steering flick pulls the handbrake for a moment (one-thumb drift initiation). */
+  flickHandbrake?: boolean;
+  /** 0..1 caster self-alignment: with hands light on the wheel the front wheels follow the direction of travel. */
+  selfAlign?: number;
+  /**
+   * Rear slide angle (rad) at which the automatic right foot starts to ease off, the way a driver feathers the
+   * throttle to hold a drift instead of spinning. 0 or undefined = the throttle stays pinned whatever the car does.
+   */
+  driftAngle?: number;
+  /** With the braking assist: corner entry speed as a multiple of the grip-limited speed (1 = tidy, above 1 = arrives hot and slides). */
+  entryHeat?: number;
+  /**
+   * Slide angle (rad) beyond which steering further INTO the slide is progressively ignored, so a held thumb cannot
+   * wind the car into a spin. 0 or undefined = no guard: hold the lock and the car will go round.
+   */
+  spinGuard?: number;
+  /** Steering input speed (full locks per second) above which a flick counts as a handbrake pull (default 3.5). */
+  flickRate?: number;
+  /** With selfAlign: how far full steering input reaches, as a multiple of the tyre's peak slip angle (default 1.7). */
+  steerReach?: number;
+  /**
+   * The driver's hands and feet are automatic. The steering input is no longer a wheel position: it is the attitude
+   * the player wants, as a rear slide angle from 0 (straight) to ±driftMax. A controller steers, counter-steers,
+   * feathers the throttle and pulls the handbrake to put the car there and hold it.
+   */
+  driftPilot?: boolean;
+  /** Rear slide angle (rad) asked for by a full input. */
+  driftMax?: number;
+  /** 0..1: how much invisible help the pilot gets in rotating the car (0 = tyres only). */
+  yawAssist?: number;
+  /** 0..1: share of the speed a slide scrubs off that is given back (0 = real, 0.5 = half the loss). */
+  slideComp?: number;
+  /** 0..1: a slide stores a push that is released when the car straightens, so the speed comes back quickly. */
+  exitBoost?: number;
+  /** 0..1: in a slide, extra sideways grip that swings the direction of travel round towards where the nose points. */
+  driftGrip?: number;
+  /** 0..1: near the edge of the road and still heading out, a pull back towards the middle. */
+  edgeHelp?: number;
+  /**
+   * Feel model. The path of the car is no longer the outcome of tyre forces: the nose follows the thumb, the
+   * direction of travel follows the nose, and a slide costs a set amount of speed (see ARC in CarSim). Engine,
+   * gearbox, suspension and body motion are still simulated; they are what the player sees and hears.
+   */
+  arcade?: boolean;
 }
 
 export interface SessionConfig {
@@ -173,6 +235,8 @@ export interface SessionConfig {
   gridDriverIds?: string[];
   /** Enable random mechanical failures / crashes for AI. */
   randomEvents: boolean;
+  /** 'street': no DRS, pit stops, flags, safety car or penalties. */
+  rules?: 'street';
 }
 
 export type EntryStatus = 'racing' | 'finished' | 'retired' | 'dnf' | 'dsq';
@@ -240,6 +304,8 @@ export interface DriverInput {
   pitCompound: TyreCompound | null;
   /** EDGE: player asks to be reset onto the track. */
   reset: boolean;
+  /** Hold: handbrake (rear brakes on, clutch out). */
+  handbrake?: boolean;
 }
 
 export interface WheelState {
@@ -299,7 +365,27 @@ export interface CarState {
     powerKw: number;
     /** 0..1 engine health. */
     health: number;
+    /** Rev range and gear count of this car (static, from its CarSpec). */
+    idleRpm: number;
+    maxRpm: number;
+    gears: number;
+    /** 0..1 turbo boost (always 0 for naturally aspirated engines). */
+    boost: number;
+    /** Gear the driver has asked for; differs from `gear` while a downshift waits for the revs to fit. */
+    targetGear: number;
+    /** True while the car brakes by itself to make a queued downshift (or a corner, with the braking assist) possible. */
+    autoBrake: boolean;
+    /** True while the handbrake is on. */
+    handbrake: boolean;
+    /** 0..1 while the push out of a finished slide is on (see Assists.exitBoost). */
+    exitBoost?: number;
+    /** 0..1: how full the push is while a slide is charging it. */
+    driftCharge?: number;
   };
+  /** Air the car is running in: 0..1 drag reduction from a car ahead and 0..1 front downforce loss. */
+  aero: { slipstream: number; dirtyAir: number };
+  /** Id of the CarSpec this car is built from. */
+  specId: string;
   ers: {
     /** 0..1 battery charge. */
     battery: number;
@@ -498,6 +584,8 @@ export interface RacingLinePoint {
   speed: number;
   /** True in braking zones. */
   braking: boolean;
+  /** Signed curvature of the line here (1/m, + = left). */
+  kappa: number;
 }
 
 export type WorldMode = 'live' | 'replay';

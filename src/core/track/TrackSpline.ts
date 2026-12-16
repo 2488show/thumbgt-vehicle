@@ -107,6 +107,7 @@ const SURFACE_RUNOFF_BY_THEME: Record<TrackTheme, SurfaceType> = {
   desert: 'runoff',
   forest: 'grass',
   coastal: 'runoff',
+  touge: 'grass',
 };
 
 const _v = new THREE.Vector3();
@@ -500,6 +501,7 @@ export class TrackSpline {
 
   /** Forward distance from pit entry, or -1 if s is not within the pit lane range. */
   pitD(s: number): number {
+    if (this.def.noPit) return -1;
     const d = this.distanceForward(this.pitLane.entryS, s);
     return d <= this.pitLane.length ? d : -1;
   }

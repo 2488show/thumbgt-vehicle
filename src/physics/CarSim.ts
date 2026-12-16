@@ -1,17 +1,16 @@
 /**
- * Per-car simulation: input processing & assists, powertrain, suspension, tyres, aero, integration and bookkeeping.
+ * Per-car simulation: input processing & driver aids, powertrain, suspension, tyres, aero, integration and bookkeeping.
  * Split into three phases called by VehiclePhysics: prepareCar (once per step), substepCar (SUBSTEPS × per step),
- * finishCar (once per step). No allocations in any of them.
+ * finishCar (once per step). No allocations in any of them. Every number a car uses comes from its CarTune.
  */
 import * as THREE from 'three';
-import { CAR, DRS, GRAVITY, TYRE_DATA, WHEEL_LOCAL_POSITIONS } from '../core/constants';
+import { CAR, DRS, GRAVITY, TYRE_DATA } from '../core/constants';
 import { events } from '../core/events';
 import { TAU, clamp, clamp01, lerp, smoothstep } from '../core/math';
 import type { TrackProjection, TrackSample, TrackSpline } from '../core/track/TrackSpline';
 import type { PhysCar } from './PhysCar';
-import { GEAR_RATIOS, RADS_TO_RPM, engineBrakeTorque, engineTorque, ratioFor } from './Powertrain';
+import { RADS_TO_RPM, engineBrakeTorque, engineTorque, ratioFor } from './Powertrain';
 import {
-  MF_SLOPE0,
   SURFACE_GRIP,
   SURFACE_ROLL,
   SURFACE_ROLL_V,
@@ -25,7 +24,7 @@ import {
   tempFactor,
   wearFactor,
 } from './Tyres';
-import { AERO, BRAKES, COM_HEIGHT, COM_Z, ENGINE, ERS, MISC, STEER, SUSP, TYRE } from './tuning';
+import { MISC, type CarTune } from './tuning';
 
 export interface SimContext {
   track: TrackSpline;
@@ -71,6 +70,72 @@ const _qi = new THREE.Quaternion();
 const _fdir = new THREE.Vector3();
 
 /**
+ * The feel model (Assists.arcade): every number here is something the player feels directly.
+ * Angles in rad, accelerations in g.
+ */
+export const ARC = {
+  /** Angle of the nose to the direction of travel at the end of the steering zone. */
+  steerAngle: 0.1,
+  /** How hard the nose is driven to the asked angle (1/s²) and how firmly it is damped (1/s). Higher = snappier. */
+  kb: 110,
+  kd: 16.5,
+  /** How fast the asked angle may grow and shrink (rad/s): the swing of the tail. */
+  easeOut: 2.6,
+  easeBack: 3.6,
+  yawMax: 30,
+  /** Sideways acceleration at the end of the steering zone, and the extra a full slide adds. */
+  grip: 2.2,
+  gripDrift: 0.35,
+  /** Deceleration a full-angle slide costs. */
+  scrub: 0.03,
+  /** Extra push (g) while the angle is inside the sweet zone: sliding well is the fastest way round. */
+  sweetPush: 0.22,
+  /** Extra acceleration (g) at a standstill on full throttle, fading to nothing at topSpeed (m/s). */
+  thrust: 0.5,
+  topSpeed: 90,
+  /** Share of the corner the pilot brakes for (1 = arrives at exactly the speed the model can turn). */
+  entry: 0.84,
+  /** The sweet zone of slide angle, as shares of the car's full angle: the push charges fastest inside it. */
+  sweetLo: 0.45,
+  sweetHi: 0.9,
+};
+
+const KICK = true;
+/** Gains of the drift pilot (Assists.driftPilot). Angles in rad. */
+export const PILOT = {
+  /** Share of the travel that is plain steering, and the curve of the slide zone beyond it. */
+  gripZone: 0.55,
+  curve: 1.15,
+  /** Hands: front slip command per rad of attitude error, and per rad/s of tail speed. */
+  kp: 5.5,
+  kd: 0.55,
+  /** Extra steering lock (x the car's own). */
+  lockGain: 1.3,
+  /** Handbrake: attitude error that calls for a pull, tail speed below which it is still needed, gap between pulls (s). */
+  kickErr: 0.2,
+  kickRate: 0.5,
+  kickGap: 0.4,
+  /** Yaw help: rad/s² per rad of error, per rad/s of tail speed, and its ceiling. */
+  ka: 26,
+  kad: 5,
+  aMax: 7,
+  /** Throttle starts to ease this far past the asked angle. */
+  footMargin: 0.07,
+  /** Tightening: input beyond which the pilot sheds speed, brake at full input, and the speed (m/s) it will not go below. */
+  tightFrom: 0.88,
+  tightBrake: 0.25,
+  tightFloor: 12,
+  /** Exit push: seconds of slide for a full charge, and its acceleration (m/s²). */
+  /** Drift grip and edge help at full strength (m/s²). */
+  gripAcc: 7,
+  edgeAcc: 6,
+  boostCharge: 1.0,
+  boostAcc: 7,
+  /** Share of (lateral g × tan slide) that is rear-tyre scrub. */
+  compShare: 0.5,
+};
+
+/**
  * Exact centre projection, cached as a local track frame (tangent/left/curvature at s). `track.project` allocates a
  * closure per call, so it is done once per car per step; wheels and body corners are then mapped through
  * `frameCoords`, a curvature-corrected linearisation that is accurate to a few cm within one car length.
@@ -113,13 +178,6 @@ export function frameCoords(car: PhysCar, track: TrackSpline, p: THREE.Vector3, 
   out.distance = Math.abs(lateral);
 }
 
-const FLOOR_CORNERS: ReadonlyArray<readonly [number, number, number]> = [
-  [0.75, 1.9, 0],
-  [-0.75, 1.9, 1],
-  [0.75, -1.9, 2],
-  [-0.75, -1.9, 3],
-];
-
 export const updateAxes = (car: PhysCar): void => {
   const q = car.state.quaternion;
   car.fwd.set(0, 0, 1).applyQuaternion(q);
@@ -129,25 +187,39 @@ export const updateAxes = (car: PhysCar): void => {
 
 /** World position of the car origin (centre of wheelbase on the ground plane) from the centre of mass. */
 export const originOf = (car: PhysCar, out: THREE.Vector3): THREE.Vector3 =>
-  out.copy(car.com).addScaledVector(car.up, -COM_HEIGHT).addScaledVector(car.fwd, -COM_Z);
+  out.copy(car.com).addScaledVector(car.up, -car.tune.comHeight).addScaledVector(car.fwd, -car.tune.comZ);
 
-const approachRpm = (rpm: number, target: number, h: number): number =>
-  target > rpm ? Math.min(target, rpm + ENGINE.revUpRate * h) : Math.max(target, rpm - ENGINE.revDownRate * h);
+const approachRpm = (t: CarTune, rpm: number, target: number, h: number): number =>
+  target > rpm ? Math.min(target, rpm + t.ENGINE.revUpRate * h) : Math.max(target, rpm - t.ENGINE.revDownRate * h);
 
 /** Engine spinning freely (neutral / held on the grid): rpm follows the throttle and bounces on the limiter. */
 const freeRev = (car: PhysCar, h: number): void => {
+  const E = car.tune.ENGINE;
   const eng = car.state.engine;
   const throttle = car.throttleEff;
-  const target = ENGINE.idle + throttle * (ENGINE.limiter + 400 - ENGINE.idle);
-  let rpm = approachRpm(eng.rpm, target, h);
+  const target = E.idle + throttle * (E.limiter + 400 - E.idle);
+  let rpm = approachRpm(car.tune, eng.rpm, target, h);
   let limiter = false;
-  if (rpm > ENGINE.limiter) {
-    rpm = ENGINE.limiter - 350;
+  if (rpm > E.limiter) {
+    rpm = E.limiter - 350;
     limiter = true;
   }
   eng.rpm = rpm;
-  eng.limiter = limiter || (throttle > 0.5 && rpm > ENGINE.limiter - 400);
+  eng.limiter = limiter || (throttle > 0.5 && rpm > E.limiter - 400);
   eng.powerKw = 0;
+  // Revving against no load (launch revs held on the line) spools the turbo most of the way, not all of it.
+  updateBoost(car, rpm, Math.min(1, throttle * 2) * 0.75, h);
+};
+
+/** Turbo boost follows exhaust flow (rpm × throttle) with a lag; naturally aspirated engines stay at 0. */
+const updateBoost = (car: PhysCar, rpm: number, throttle: number, h: number): number => {
+  const tb = car.tune.ENGINE.turbo;
+  if (!tb) return 1;
+  const flow = clamp01((rpm - tb.spoolStart) / (tb.spoolFull - tb.spoolStart));
+  const target = flow * throttle;
+  const tau = target > car.boost ? tb.lagUp : tb.lagDown;
+  car.boost += (target - car.boost) * Math.min(1, h / tau);
+  return tb.offBoost + (1 - tb.offBoost) * car.boost;
 };
 
 /* ────────────────────────────────────────────────────────────────────────────────────────────
@@ -155,6 +227,9 @@ const freeRev = (car: PhysCar, h: number): void => {
  * ──────────────────────────────────────────────────────────────────────────────────────────── */
 
 export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
+  const T = car.tune;
+  const E = T.ENGINE;
+  const S = T.STEER;
   const st = car.state;
   const input = st.input;
   const assists = car.assists;
@@ -173,28 +248,110 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
   const racing = st.status === 'racing' || st.status === 'finished';
 
   /* ── steering ── */
-  const lock = assists.steeringAssist ? lerp(STEER.lockRest, STEER.lockHighSpeed, smoothstep(0, 300 / 3.6, speedAbs)) : STEER.lockFixed;
-  car.steerLock = lock;
-  let target = clamp(input.steer, -1, 1) * lock;
-  if (assists.steeringAssist && speedAbs > 8) {
-    const rearSlip = 0.5 * (st.wheels[2].slipAngle + st.wheels[3].slipAngle);
-    const excess = Math.abs(rearSlip) - STEER.counterSteerDeadband;
-    if (excess > 0) target += clamp(Math.sign(rearSlip) * excess * STEER.counterSteerGain, -0.12, 0.12);
+  const steerIn = clamp(input.steer, -1, 1);
+  const align = clamp01(assists.selfAlign ?? 0);
+  const vel = st.velocity;
+  const angVel = st.angularVelocity;
+  const yawRate = angVel.x * car.up.x + angVel.y * car.up.y + angVel.z * car.up.z;
+  const vLatCom = vel.x * car.left.x + vel.y * car.left.y + vel.z * car.left.z;
+  const vLong = vel.x * car.fwd.x + vel.y * car.fwd.y + vel.z * car.fwd.z;
+  /** Slide angle at the rear axle (rad): how far the tail is hanging out (+ = tail out to the right, nose turning left). */
+  const betaRearSigned = Math.atan2(-(vLatCom + yawRate * (T.rearAxleZ - T.comZ)), Math.max(Math.abs(vLong), 3));
+  const betaRear = Math.abs(betaRearSigned);
+  // How fast the slide is growing (rad/s), lightly filtered: the foot and the hands react to where the tail is going.
+  const betaRate = (betaRear - car.betaPrev) / dt;
+  car.betaPrev = betaRear;
+  car.betaRate += (betaRate - car.betaRate) * Math.min(1, dt * 12);
+  const betaAhead = betaRear + 0.22 * Math.max(0, car.betaRate);
+  let lock: number;
+  let target: number;
+  let rate = S.rate;
+  /* ── drift pilot: the input is an attitude, not a wheel angle ── */
+  const pilot = !!assists.driftPilot && !car.frozen && racing;
+  const pilotFade = smoothstep(4, 11, speedAbs);
+  const arcade = !!assists.driftPilot && !car.frozen && racing && !!assists.arcade;
+  car.arcBlend = arcade ? pilotFade : 0;
+  car.arcRoll = 0;
+  if (!arcade) car.arcSlide = 0;
+  let pilotTarget = 0;
+  if (pilot) {
+    // Two zones. Up to PILOT.gripZone of the travel is steering: the ask stays inside what the tyres grip, so the
+    // car changes line quickly without sliding. Beyond it is the slide, from the edge of grip up to the full angle.
+    const ax = Math.abs(steerIn);
+    const grip = arcade ? ARC.steerAngle : Math.atan(S.tanPeak) * 0.8;
+    const full = Math.max(grip + 0.05, (assists.driftMax ?? 0.7) * T.slide);
+    const z = PILOT.gripZone;
+    if (arcade) {
+      // One smooth curve, no corner in it: gentle near the middle (steering), steepening into the slide. PILOT.gripZone
+      // is where the ask reaches the edge of the steering range; the curve and its slope are continuous through it.
+      const k = clamp(ARC.steerAngle / (full * Math.max(z, 0.1)), 0.05, 0.9);
+      const want = Math.sign(steerIn) * full * (k * ax + (1 - k) * ax * ax * ax);
+      // The tail swings to it rather than snapping: a rate limit, quicker to gather the car up than to throw it.
+      const d = want - car.pilotEase;
+      const back = Math.abs(want) < Math.abs(car.pilotEase);
+      const lim = (back ? ARC.easeBack : ARC.easeOut) * T.arcTurn * dt;
+      car.pilotEase += clamp(d, -lim, lim);
+      pilotTarget = car.pilotEase;
+    } else {
+      pilotTarget = Math.sign(steerIn) * (ax <= z ? (ax / z) * grip : grip + Math.pow((ax - z) / (1 - z), PILOT.curve) * (full - grip));
+    }
+    const rs = (betaRearSigned - car.betaSPrev) / dt;
+    car.betaSRate += (rs - car.betaSRate) * Math.min(1, dt * 14);
+  } else {
+    car.betaSRate = 0;
+    car.pilotEase = 0;
   }
+  car.betaSPrev = betaRearSigned;
+  car.pilotTarget = pilotTarget;
+  if (align > 0) {
+    // Caster: with light hands the front wheels follow the direction the front axle is actually travelling, so the
+    // steering input commands a front slip angle (how hard the nose is pulled sideways) rather than a wheel angle.
+    // A sliding car counter-steers by itself; the driver adds or removes angle on top.
+    const vLat = vLatCom + yawRate * (T.frontAxleZ - T.comZ);
+    const k = align * smoothstep(3, 10, speedAbs);
+    const beta = Math.atan2(vLat, Math.max(Math.abs(vLong), 2.5));
+    lock = lerp(S.lockRest, Math.atan(S.tanPeak * (assists.steerReach ?? 1.7)) * (1 + 0.6 * (1 - align)), smoothstep(3, 10, speedAbs));
+    let cmd = steerIn;
+    const guard = assists.spinGuard ?? 0;
+    if (pilot) {
+      // The hands: front slip angle = what a steady slide at the asked angle needs, plus a correction for where the
+      // tail is now and how fast it is moving. Positive = pull the nose further in, negative = counter-steer.
+      const slipLock = Math.atan(S.tanPeak * (assists.steerReach ?? 1.7));
+      const e = pilotTarget - betaRearSigned;
+      const hands = clamp((pilotTarget / slipLock) * 0.7, -0.8, 0.8) + e * PILOT.kp - car.betaSRate * PILOT.kd;
+      cmd = lerp(steerIn, clamp(hands, -1.15, 1.15), pilotFade);
+    } else if (guard > 0 && cmd * betaRearSigned > 0) cmd *= 1 - clamp01((betaAhead - guard) / 0.22);
+    target = cmd * lock + k * beta;
+    rate = lerp(S.rate, S.alignRate, k);
+  } else if (assists.steeringAssist) {
+    lock = lerp(S.lockRest, S.lockHighSpeed, smoothstep(0, 230 / 3.6, speedAbs));
+    target = steerIn * lock;
+    if (speedAbs > 8) {
+      const rearSlip = 0.5 * (st.wheels[2].slipAngle + st.wheels[3].slipAngle);
+      const excess = Math.abs(rearSlip) - S.counterSteerDeadband;
+      if (excess > 0) target += clamp(Math.sign(rearSlip) * excess * S.counterSteerGain, -0.12, 0.12);
+    }
+  } else {
+    lock = S.lockFixed;
+    target = steerIn * lock;
+  }
+  car.steerLock = lock;
   const dmg = st.damage.suspension;
   target += 0.03 * (dmg[0] + dmg[2] - dmg[1] - dmg[3]) * clamp01(speedAbs / 20);
-  target = clamp(target, -STEER.lockRest, STEER.lockRest);
-  const maxDelta = STEER.rate * dt;
+  // (The pilot's car has the extra steering lock a drift car is built with.)
+  const lockMax = S.lockRest * (pilot ? PILOT.lockGain : 1);
+  target = clamp(target, -lockMax, lockMax);
+  const maxDelta = rate * dt;
   car.steer += clamp(target - car.steer, -maxDelta, maxDelta);
-  eng.steer = clamp(car.steer / lock, -1, 1);
+  eng.steer = clamp(car.steer / S.lockRest, -1.4, 1.4);
   const d = car.steer;
   if (Math.abs(d) > 1e-4) {
-    const R = CAR.wheelbase / Math.tan(Math.abs(d));
-    const tw = CAR.frontTrackHalf * 2;
-    const inner = Math.atan(CAR.wheelbase / Math.max(0.5, R - tw / 2));
-    const outer = Math.atan(CAR.wheelbase / (R + tw / 2));
-    const ai = lerp(Math.abs(d), inner, STEER.ackermann);
-    const ao = lerp(Math.abs(d), outer, STEER.ackermann);
+    const R = T.wheelbase / Math.tan(Math.abs(d));
+    const tw = T.frontTrackHalf * 2;
+    const inner = Math.atan(T.wheelbase / Math.max(0.5, R - tw / 2));
+    const outer = Math.atan(T.wheelbase / (R + tw / 2));
+    const ai = lerp(Math.abs(d), inner, S.ackermann);
+    const ao = lerp(Math.abs(d), outer, S.ackermann);
     if (d > 0) {
       car.wheelSteer[0] = ai;
       car.wheelSteer[1] = ao;
@@ -209,9 +366,138 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
   st.wheels[0].steerAngle = car.wheelSteer[0];
   st.wheels[1].steerAngle = car.wheelSteer[1];
 
-  /* ── pedals & assists ── */
+  /* ── flick handbrake: throwing the steering hard and fast yanks the rear brakes for a moment ── */
+  const dIn = (steerIn - car.steerInPrev) / dt;
+  car.steerInPrev = steerIn;
+  car.steerRate += (dIn - car.steerRate) * Math.min(1, dt * 30);
+  if (car.handbrakeCooldown > 0) car.handbrakeCooldown -= dt;
+  if (car.handbrakeTimer > 0) car.handbrakeTimer -= dt;
+  if (assists.flickHandbrake && car.handbrakeCooldown <= 0 && !car.frozen && speedAbs > 11 && Math.abs(steerIn) > 0.72 && car.steerRate * Math.sign(steerIn) > (assists.flickRate ?? 3.5)) {
+    car.handbrakeTimer = 0.36;
+    car.handbrakeCooldown = 1.1;
+  }
+  car.assistYawAcc = 0;
+  car.compAccel = 0;
+  car.helpAx = 0;
+  car.helpAz = 0;
+  // (The push waits while the player is still turning hard: it is spent on the straight, not into the outside wall.)
+  const pushHeld = !assists.arcade && Math.abs(steerIn) > 0.32;
+  if (car.boostTimer > 0 && !pushHeld) car.boostTimer -= dt;
+  eng.driftCharge = car.driftCharge / PILOT.boostCharge;
+  eng.exitBoost = car.boostTimer > 0 && !pushHeld ? car.boostLevel * Math.min(1, car.boostTimer / 0.3) : 0;
+  if (arcade && speedAbs > 3) {
+    // ── the feel model ──
+    const bC = Math.atan2(-vLatCom, Math.max(Math.abs(vLong), 3));
+    const ab = Math.abs(bC);
+    const full = Math.max(ARC.steerAngle + 0.05, (assists.driftMax ?? 0.7) * T.slide);
+    const dr = smoothstep(ARC.steerAngle, full, ab);
+    // 1. The nose goes where the thumb asks.
+    if (car.anyContact) car.assistYawAcc = clamp((pilotTarget - bC) * ARC.kb * T.arcTurn - car.betaSRate * ARC.kd, -ARC.yawMax, ARC.yawMax) * car.arcBlend;
+    // 2. The direction of travel swings round after the nose: sideways acceleration that grows with the angle.
+    const inv = 1 / Math.max(speedAbs, 1);
+    const onRoad = st.track.wheelsOff < 3;
+    const aLat = Math.sign(bC) * 9.81 * ARC.grip * T.arcGrip * (onRoad ? 1 : 0.55) * Math.tanh((ab / ARC.steerAngle) * 1.15) * (1 + ARC.gripDrift * dr) * car.arcBlend * (car.anyContact ? 1 : 0);
+    car.helpAx += aLat * vel.z * inv;
+    car.helpAz += -aLat * vel.x * inv;
+    // The body leans as if cornering at no more than ~0.8 g: the model turns harder than that, but the real load
+    // transfer of such a corner would lift the inside wheels and the brakes and diff would then spin the car.
+    car.arcRoll = car.mass * clamp(aLat, -7.5, 7.5) * T.comHeight * Math.cos(bC) * 0.8;
+    // 3. A slide costs speed, by a set amount.
+    car.compAccel -= 9.81 * ARC.scrub * dr * dr * car.arcBlend;
+    car.arcSlide = dr;
+    const fz = ab / full;
+    if (fz >= ARC.sweetLo && fz <= ARC.sweetHi && onRoad && car.anyContact) car.compAccel += 9.81 * ARC.sweetPush * car.arcBlend;
+    // 4. The car pulls harder than its engine alone would (the engine is still what you hear).
+    if (car.anyContact && onRoad && eng.throttle > 0.2 && !eng.autoBrake) car.compAccel += 9.81 * ARC.thrust * T.arcThrust * eng.throttle * Math.max(0, 1 - speedAbs / (ARC.topSpeed * T.arcTop)) * car.arcBlend;
+    car.latAccFilt += (Math.abs(aLat) - car.latAccFilt) * Math.min(1, dt * 10);
+  }
+  if (pilot && speedAbs > 8) {
+    const e = pilotTarget - betaRearSigned;
+    const dir = Math.sign(pilotTarget);
+    const peak = Math.atan(S.tanPeak);
+    // Asked for a slide the tyres will not give by steering alone: a short pull on the handbrake breaks the rear loose.
+    const wantSlide = Math.abs(pilotTarget) > peak * 1.25;
+    if (!arcade && wantSlide && e * dir > PILOT.kickErr && car.betaSRate * dir < PILOT.kickRate && car.handbrakeCooldown <= 0 && st.track.wheelsOff < 3) {
+      const dur = clamp(0.06 + e * dir * 0.4, 0.1, 0.24);
+      car.handbrakeTimer = dur;
+      car.handbrakeCooldown = dur + PILOT.kickGap;
+    }
+    // The invisible hand (see Assists.yawAssist): only once the car is being asked to slide or already is.
+    const ya = assists.yawAssist ?? 0;
+    if (!arcade && ya > 0 && car.anyContact) {
+      const gate = smoothstep(peak * 0.8, peak * 1.5, Math.max(Math.abs(pilotTarget), betaRear));
+      car.assistYawAcc = clamp(e * PILOT.ka - car.betaSRate * PILOT.kad, -PILOT.aMax, PILOT.aMax) * ya * gate * pilotFade;
+    }
+    // Half the speed a slide costs is given back (see Assists.slideComp): the scrub of the rear tyres along the
+    // direction of travel is their cornering force times the tangent of the slide angle.
+    const comp = assists.slideComp ?? 0;
+    const aw = car.accelW;
+    const inv = 1 / Math.max(speedAbs, 1);
+    // Leftward acceleration in the frame of the velocity.
+    const aLat = (aw.x * (vel.z * inv) - aw.z * (vel.x * inv)) * 1;
+    if (!arcade) car.latAccFilt += (Math.abs(aLat) - car.latAccFilt) * Math.min(1, dt * 10);
+    if (!arcade && comp > 0 && car.anyContact) car.compAccel += comp * PILOT.compShare * car.latAccFilt * Math.tan(Math.min(betaRear, 0.95)) * smoothstep(peak * 0.9, peak * 1.6, betaRear);
+    // Two helpers that keep a slide on the road (both are slider-controlled and off at 0).
+    // 1. Drift grip: sideways acceleration, across the direction of travel, towards the side the nose points.
+    //    The direction of travel then follows the nose the way the player expects, instead of the car sailing on.
+    const dg = assists.driftGrip ?? 0;
+    if (!arcade && dg > 0 && car.anyContact && st.track.wheelsOff < 3) {
+      const a = dg * PILOT.gripAcc * Math.sin(clamp(betaRearSigned, -1, 1)) * smoothstep(peak * 0.9, peak * 1.8, betaRear);
+      car.helpAx += a * vel.z * inv;
+      car.helpAz += -a * vel.x * inv;
+    }
+    // 2. Edge help: in the outer part of the road and still moving outwards, a pull back towards the middle.
+    const eh = assists.edgeHelp ?? 0;
+    if (eh > 0 && car.anyContact) {
+      const sm = track.sample(st.track.s, _sample);
+      const half = sm.width * 0.5;
+      const lat = st.track.lateral;
+      const out = (vel.x * sm.left.x + vel.z * sm.left.z) * Math.sign(lat);
+      const near = smoothstep(0.45, 0.95, Math.abs(lat) / half);
+      if (near > 0 && out > -1) {
+        const a = -Math.sign(lat) * eh * PILOT.edgeAcc * near * clamp01((out + 1) / 4);
+        car.helpAx += a * sm.left.x;
+        car.helpAz += a * sm.left.z;
+      }
+    }
+    // A slide winds up a push that comes out as the car straightens: the corner costs speed, the exit gives it back.
+    const push = assists.exitBoost ?? 0;
+    if (push > 0) {
+      const onRoad = st.track.wheelsOff < 3;
+      // The better the slide (more angle, more speed), the faster it charges.
+      if (arcade) {
+        // Feel model: the push charges fast inside the sweet zone of angle, slowly outside it.
+        const full = Math.max(ARC.steerAngle + 0.05, (assists.driftMax ?? 0.7) * T.slide);
+        const f = betaRear / full;
+        if (f > 0.3 && onRoad) car.driftCharge = Math.min(PILOT.boostCharge, car.driftCharge + dt * (f >= ARC.sweetLo && f <= ARC.sweetHi ? 1.5 : 0.45));
+        else if (car.driftCharge > 0.2 && f < 0.3 && onRoad) {
+          // Out of the slide: the push goes in at once, and on top of whatever is left of the last one.
+          car.boostLevel = Math.min(1.4, clamp01(car.driftCharge / PILOT.boostCharge) * push + (car.boostTimer > 0 ? 0.35 * car.boostLevel : 0));
+          car.boostTimer = 0.7 + 0.9 * Math.min(1, car.boostLevel);
+          car.driftCharge = 0;
+        } else if (f <= 0.3) car.driftCharge = Math.max(0, car.driftCharge - dt * 0.6);
+      } else if (betaRear > peak * 1.6 && onRoad) car.driftCharge = Math.min(PILOT.boostCharge, car.driftCharge + dt * (0.55 + 0.9 * clamp01(betaRear / 0.6) * clamp01(speedAbs / 22)));
+      else if (car.driftCharge > 0.2 && betaRear < peak * 1.25 && Math.abs(steerIn) < 0.5 && onRoad) {
+        car.boostLevel = clamp01(car.driftCharge / PILOT.boostCharge) * push;
+        car.boostTimer = 0.7 + 0.9 * car.boostLevel;
+        car.driftCharge = 0;
+      } else car.driftCharge = Math.max(0, car.driftCharge - dt * 0.6);
+      if (car.boostTimer > 0 && !pushHeld && car.anyContact && onRoad) car.compAccel += PILOT.boostAcc * car.boostLevel * Math.min(1, car.boostTimer / 0.3);
+    }
+  }
+  // The lever itself, for those who have a key or a button for it.
+  if (input.handbrake && !car.frozen) car.handbrakeTimer = Math.max(car.handbrakeTimer, 0.1);
+  const handbrake = car.handbrakeTimer > 0 && !car.frozen ? 1 : 0;
+
+  /* ── pedals & aids ── */
+  const autoThr = !!assists.autoThrottle;
   let throttle = clamp01(input.throttle);
   let brake = clamp01(input.brake);
+  let autoBrake = false;
+  if (autoThr) {
+    // The right foot is automatic: flat unless the driver is on the brake.
+    throttle = brake > 0.05 ? 0 : 1;
+  }
   if (!racing) {
     throttle = 0;
     brake = speedAbs > 0.3 ? Math.max(brake, 0.25) : 1;
@@ -232,71 +518,183 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
       throttle = Math.min(throttle, clamp((lim - v) * 1.0, 0.15, 1));
     }
   }
-  if (assists.brakingAssist && !car.frozen && st.track.forwardSpeed > 12) {
+  if (assists.brakingAssist && racing && !car.frozen && st.track.forwardSpeed > 9) {
+    // Looks down the road and brakes for the slowest corner in reach, using what this car can actually do; once at
+    // that speed the foot holds it there instead of charging the corner.
     const v = st.track.forwardSpeed;
-    const aB = 28 + 0.2 * v;
+    // Downhill, part of the tyres' grip is already spent holding the car back.
+    const aB = Math.max(3, (T.ASSIST.brakeG + Math.min(0, track.sample(st.track.s, _sample).grade) * 1.5) * GRAVITY);
+    const heat = assists.entryHeat ?? 1;
     let vAllow = 1e9;
-    for (let dd = 0; dd <= 160; dd += 10) {
-      const vc = track.cornerSpeed(st.track.s + dd, 3.6);
-      const va = Math.sqrt(vc * vc + 2 * aB * dd);
+    // Planned on the radius of the road itself, not of an ideal line: whatever line the thumb takes inside the
+    // road is then at least as wide as what the foot braked for.
+    // The braking is done a car length and a half early, in a straight line; what is left of it fades as the
+    // steering goes on (trail braking), so the front tyres are free to turn the car in.
+    const early = pilot ? 11 : 7;
+    for (let dd = 0; dd <= 157.5; dd += 7.5) {
+      const vc = track.cornerSpeed(st.track.s + dd, arcade ? ARC.grip * T.arcGrip * ARC.entry : T.ASSIST.latG) * heat;
+      const va = Math.sqrt(vc * vc + 2 * aB * Math.max(0, dd - early));
       if (va < vAllow) vAllow = va;
     }
-    if (v > vAllow + 0.5) {
-      brake = Math.max(brake, clamp((v - vAllow) * 0.5, 0.25, 1));
+    if (pilot) {
+      // One smooth pedal instead of a switch: full throttle with room in hand, easing off as the limit comes up,
+      // and brake pressure that grows from nothing once over it. No threshold to chatter across.
+      const over = v - vAllow;
+      throttle = Math.min(throttle, clamp01(0.15 - (over + 0.6) * 0.5));
+      const b = clamp01((over - 0.2) * 0.45) * (1 - 0.6 * Math.abs(steerIn));
+      if (b > 0.02) {
+        brake = Math.max(brake, b);
+        throttle = 0;
+        autoBrake = true;
+      }
+    } else if (v > vAllow + 0.3) {
+      brake = Math.max(brake, clamp((v - vAllow) * 0.45, 0.12, 1) * (1 - 0.6 * Math.abs(steerIn)));
       throttle = 0;
+      autoBrake = true;
+    } else {
+      throttle = Math.min(throttle, clamp01((vAllow - v) * 0.6 + 0.12));
+    }
+    // Off the road the foot eases up: full power on grass only digs holes.
+    if (st.track.wheelsOff >= 2) throttle = Math.min(throttle, 0.5);
+  }
+  if (autoThr && !arcade && (assists.driftAngle ?? 0) > 0 && !car.frozen && speedAbs > 6) {
+    // The automatic foot is a driver's foot: flat while the car can take it, feathered as the tail swings past the
+    // angle it is asked to hold. Only the rear-drive share is eased; front-drive torque pulls a slide straight.
+    // Hold the steering into the corner and the foot lets the tail hang out; let go and it gathers the car up.
+    const b0 = pilot ? Math.abs(pilotTarget) + PILOT.footMargin : lerp(0.1, assists.driftAngle as number, clamp01(Math.abs(steerIn) * 1.5));
+    const ease = clamp01((betaAhead - b0) / 0.2);
+    throttle = Math.min(throttle, 1 - ease * (1 - 0.06) * Math.sqrt(T.rearDrive));
+  }
+  if (pilot && !arcade && speedAbs > 6) {
+    // Asking for more than the tyres can turn at this speed means "tighter": past the middle of the travel the
+    // pilot comes off the throttle and then leans on the brakes, so pulling further always turns the car harder.
+    const ask = Math.abs(steerIn);
+    const dump = smoothstep(PILOT.tightFrom, 1, ask);
+    const crawl = 1 - smoothstep(PILOT.tightFloor, PILOT.tightFloor + 5, speedAbs);
+    throttle = Math.min(throttle, Math.max(1 - dump * 1.1, crawl));
+    const b = PILOT.tightBrake * dump * dump * smoothstep(PILOT.tightFloor + 1, PILOT.tightFloor + 7, speedAbs);
+    if (b > 0.03) {
+      brake = Math.max(brake, b);
+      throttle = 0;
+      autoBrake = true;
     }
   }
-  if (car.fuelEmpty || car.failed) throttle = 0;
-  if (assists.tractionControl !== 'off') throttle *= car.tcFactor;
-  else car.tcFactor = 1;
-  car.throttleEff = throttle;
-  eng.throttle = throttle;
-  eng.brake = brake;
 
   /* ── gearbox ── */
   if (car.shiftTimer > 0) car.shiftTimer -= dt;
   if (car.autoShiftTimer > 0) car.autoShiftTimer -= dt;
+  const nG = T.gears;
   const gear = eng.gear;
   const rpm = eng.rpm;
   // Shift decisions use the rpm implied by road speed so spinning or locked wheels don't trigger shifts.
-  const rpmRoad = gear > 0 ? (speedAbs / CAR.wheelRadius) * GEAR_RATIOS[gear - 1] * RADS_TO_RPM : rpm;
+  const rpmRoad = gear > 0 ? (speedAbs / T.R) * T.ratios[gear - 1] * RADS_TO_RPM : rpm;
   const auto = assists.autoGears;
+  const forwardOnly = !!assists.forwardOnly;
   const stopped = speedAbs < 0.4;
   if (stopped && brake > 0.5 && throttle < 0.1 && !car.frozen) car.brakeHold += dt;
   else car.brakeHold = 0;
   if (brake < 0.3) car.reverseLatch = false;
   let newGear = gear;
-  // Brake-hold reverse is a player convenience only: an AI car braking behind a stopped car would otherwise toggle
-  // into reverse after 0.8 s and back into the queue.
-  if (car.brakeHold > 0.8 && !car.reverseLatch && st.isPlayer) {
+  if (forwardOnly && gear < 1) {
+    newGear = 1;
+  } else if (assists.shiftBrake && !auto) {
+    // Sequential box with a queue: the driver asks for a gear; a downshift that would over-rev waits, and the car
+    // brakes at the limit until the revs fit. Asking for the gear early is the braking point.
+    if (input.gearUp) car.targetGear = Math.min(nG, car.targetGear + 1);
+    if (input.gearDown) car.targetGear = Math.max(1, car.targetGear - 1);
+    const tg = car.targetGear;
+    if (tg < gear) {
+      const rpmWheel = Math.max(rpmRoad, rpm);
+      const rpmInTarget = (rpmWheel * T.ratios[tg - 1]) / T.ratios[gear - 1];
+      if (rpmInTarget > E.downshiftMaxRpm) {
+        brake = Math.max(brake, 1 - 0.55 * Math.abs(steerIn));
+        throttle = 0;
+        autoBrake = true;
+      }
+      if (car.shiftTimer <= 0 && (rpmWheel * T.ratios[gear - 2]) / T.ratios[gear - 1] <= E.downshiftMaxRpm) newGear = gear - 1;
+    } else if (tg > gear && car.shiftTimer <= 0) {
+      newGear = gear + 1;
+    }
+  } else if (car.brakeHold > 0.8 && !car.reverseLatch && st.isPlayer && !forwardOnly) {
+    // Brake-hold reverse is a player convenience only: an AI car braking behind a stopped car would otherwise toggle
+    // into reverse after 0.8 s and back into the queue.
     car.reverseLatch = true;
     newGear = gear === -1 ? (auto ? 1 : 0) : -1;
   } else if (!auto) {
-    if (input.gearUp && gear < CAR.gears && car.shiftTimer <= 0) newGear = gear + 1;
+    if (input.gearUp && gear < nG && car.shiftTimer <= 0) newGear = gear + 1;
     else if (input.gearDown && car.shiftTimer <= 0) {
       if (gear > 1) {
-        if ((rpmRoad * GEAR_RATIOS[gear - 2]) / GEAR_RATIOS[gear - 1] < 15200) newGear = gear - 1;
-      } else if (gear === 1) newGear = 0;
+        if ((rpmRoad * T.ratios[gear - 2]) / T.ratios[gear - 1] < E.limiter + 200) newGear = gear - 1;
+      } else if (gear === 1 && !forwardOnly) newGear = 0;
       else if (gear === 0 && speedAbs < 1) newGear = -1;
     }
   } else {
     if (gear === 0 && throttle > 0.05) newGear = 1;
     else if (gear > 0 && car.shiftTimer <= 0 && car.autoShiftTimer <= 0) {
-      if (rpmRoad > ENGINE.autoUpRpm && gear < CAR.gears && throttle > 0.05) newGear = gear + 1;
-      else if (gear > 1) {
-        const rpmAfter = (rpmRoad * GEAR_RATIOS[gear - 2]) / GEAR_RATIOS[gear - 1];
-        if (rpmRoad < ENGINE.autoDownRpm || (throttle > 0.9 && rpmRoad < ENGINE.kickdownRpm && rpmAfter < ENGINE.kickdownMaxRpm)) newGear = gear - 1;
-      }
+      const sliding = car.arcSlide > 0.3;
+      if (!sliding) car.arcKicked = false;
+      // Into a slide the pilot bangs it down a gear (once), and holds that gear to the limiter while the tail is out.
+      if (KICK && sliding && !car.arcKicked && gear > 1 && (rpmRoad * T.ratios[gear - 2]) / T.ratios[gear - 1] <= E.limiter * 0.96) {
+        newGear = gear - 1;
+        car.arcKicked = true;
+      } else if (rpmRoad > (sliding ? E.limiter * 0.985 : T.upRpm[gear]) && gear < nG && throttle > 0.05) newGear = gear + 1;
+      else if (gear > 1 && rpmRoad < (gear === 2 && (car.tcMode === 'off' || car.tcMode === 'front') ? T.crawlDown2 : T.downRpm[gear])) newGear = gear - 1;
     }
   }
   if (newGear !== gear) {
+    car.shiftFromGear = gear;
     eng.gear = newGear;
-    car.shiftTimer = ENGINE.shiftTime;
-    car.autoShiftTimer = ENGINE.autoHold;
+    car.shiftTimer = gear > 0 && newGear > 0 ? E.shiftTime : 0.1;
+    car.clutchOpen = true;
+    car.autoShiftTimer = E.autoHold;
     events.emit('car:gear', { carId: st.id, gear: newGear, up: newGear > gear });
   }
+  if (!assists.shiftBrake || auto) car.targetGear = Math.max(1, eng.gear);
 
-  /* ── DRS ── */
+  /* ── automatic pedals: a foot takes time to travel ── */
+  if (autoThr) {
+    if (car.frozen) {
+      // Held on the grid: sit at launch revs instead of on the limiter.
+      throttle = clamp01((E.launchRpm - E.idle) / (E.limiter + 400 - E.idle));
+      car.autoThrottleLevel = throttle;
+      car.autoBrakeLevel = 0;
+    } else {
+      car.autoBrakeLevel += clamp(brake - car.autoBrakeLevel, -12 * dt, 9 * dt);
+      const thrTarget = car.autoBrakeLevel > 0.04 || handbrake > 0 ? 0 : throttle;
+      car.autoThrottleLevel += clamp(thrTarget - car.autoThrottleLevel, -14 * dt, 5.5 * dt);
+      brake = car.autoBrakeLevel;
+      throttle = car.autoThrottleLevel;
+    }
+  }
+  if (handbrake > 0) throttle = 0;
+  if (car.fuelEmpty || car.failed) throttle = 0;
+  // Launch control: with automatic throttle the car meters first gear in a straight line so a standing start is not a
+  // burnout (see computeDrive). Any steering, or any gear above first, and the full torque is back.
+  car.launchCap = autoThr && eng.gear === 1 && Math.abs(steerIn) < 0.3 && speedAbs < 28;
+  car.tcMode = assists.tractionControl;
+  car.throttleDemand = throttle;
+  if (car.tcMode !== 'off') throttle *= car.tcFactor;
+  else car.tcFactor = 1;
+  car.throttleEff = throttle;
+  car.handbrake = handbrake;
+  eng.throttle = throttle;
+  eng.brake = brake;
+  eng.autoBrake = autoBrake;
+  eng.handbrake = handbrake > 0;
+  eng.targetGear = car.targetGear;
+
+  /* ── nobody has a reverse gear here: a car that cannot drive out of trouble is put back on the road ── */
+  // (AI cars never use reverse either; they get a little longer, so that their own spin-turn recovery goes first.)
+  if (racing && !car.frozen) {
+    if (speedAbs < 1.2 || st.track.forwardSpeed < -2.5) car.stuckTimer += dt;
+    else car.stuckTimer = 0;
+    if (car.stuckTimer > (st.isPlayer ? MISC.stuckSeconds : MISC.stuckSeconds + 1.4)) {
+      car.stuckTimer = 0;
+      car.wantReset = true;
+    }
+  } else car.stuckTimer = 0;
+
+  /* ── DRS (only ever available if a circuit defines zones) ── */
   const drs = st.drs;
   let open = drs.open;
   if (!drs.available || brake > 0.2) open = false;
@@ -305,40 +703,13 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
     drs.open = open;
     events.emit('car:drs', { carId: st.id, open });
   }
-
-  /* ── ERS ── */
-  const ers = st.ers;
-  const mode = assists.ersAssist ? 'balanced' : input.ersMode;
-  ers.mode = mode;
-  const speed = st.speed;
-  const moving = speed > 5 && eng.gear > 0 && !car.frozen;
-  let deploy = false;
-  if (moving) {
-    if (mode === 'balanced') deploy = throttle > 0.9 && speed > ERS.balancedMinSpeed && ers.battery > ERS.balancedMinBattery;
-    else if (mode === 'overtake') deploy = throttle > 0.5 && ers.battery > ERS.overtakeMinBattery;
-    if (!deploy && assists.ersAssist && throttle > 0.7 && speed > 25 && ers.battery > 0.1) {
-      deploy = Math.abs(track.sample(st.track.s, _sample).curvature) < 0.004;
-    }
-  }
-  let harvestPower = 0;
-  if (!car.frozen) {
-    if (brake > 0.1 && speed > 8) harvestPower = ERS.harvestW * clamp01(brake * 2);
-    else if (mode === 'harvest' && throttle < 0.1 && speed > 15) harvestPower = ERS.harvestW * 0.5;
-  }
-  if (ers.battery >= 1) harvestPower = 0;
-  car.ersDeploy = deploy;
-  car.ersHarvestPower = harvestPower;
-  ers.deploying = deploy;
-  ers.harvesting = harvestPower > 0;
-  let energy = ers.battery * ERS.capacityJ;
-  if (deploy) energy -= ERS.deployW * dt;
-  energy += harvestPower * ERS.harvestEff * dt;
-  if (throttle > 0.5 && rpm > 6000 && !car.frozen) energy += ERS.mguhW * dt;
-  ers.battery = clamp01(energy / ERS.capacityJ);
+  st.ers.mode = input.ersMode;
+  st.ers.deploying = false;
+  st.ers.harvesting = false;
 
   /* ── fuel & engine health ── */
   if (!car.frozen && throttle > 0) {
-    st.fuel -= ENGINE.fuelRate * throttle * (0.6 + (0.4 * rpm) / ENGINE.limiter) * dt;
+    st.fuel -= E.fuelRate * throttle * (0.3 + (0.7 * rpm) / E.limiter) * dt;
     if (st.fuel < ctx.fuelFloor) st.fuel = ctx.fuelFloor;
   }
   car.fuelEmpty = st.fuel <= 0;
@@ -374,55 +745,121 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
  * substep
  * ──────────────────────────────────────────────────────────────────────────────────────────── */
 
+/**
+ * Engine, clutch, gearbox and differentials → a drive torque for each wheel.
+ * The engine is locked to the driven wheels through the gear ratio (its inertia is reflected onto them) except while
+ * the clutch is open for a shift or slipping for a launch. When the clutch bites again after a shift, any difference
+ * between engine speed and road speed is exchanged as an angular-momentum kick on the driven wheels: an unmatched
+ * downshift drags them (shift-lock), a hot upshift shoves them.
+ */
 const computeDrive = (car: PhysCar, h: number): void => {
+  const T = car.tune;
+  const E = T.ENGINE;
   const st = car.state;
   const eng = st.engine;
+  const om = car.wheelOmega;
   const gear = eng.gear;
-  const ratio = ratioFor(gear);
+  const ratio = ratioFor(T, gear);
+  // `throttle` is what reaches the wheels (after traction control, which cuts torque the way an ignition cut does);
+  // `demand` is the driver's foot, which is what holds the launch revs and keeps the turbo lit.
   const throttle = car.throttleEff;
-  const wAxle = 0.5 * (car.wheelOmega[2] + car.wheelOmega[3]);
-  car.reflectedInertia = 0.5 * ENGINE.inertia * ratio * ratio;
+  const demand = car.throttleDemand;
+  const fd = T.frontDrive;
+  const rd = T.rearDrive;
+  const wF = 0.5 * (om[0] + om[1]);
+  const wR = 0.5 * (om[2] + om[3]);
+  // Gearbox output speed: the centre differential averages the axles by their torque share.
+  const wDrive = fd * wF + rd * wR;
+  const IwF = T.TYRE.inertiaF;
+  const IwR = T.TYRE.inertiaR;
   let tAxle = 0;
+  let refl = 0;
+
   if (gear === 0) {
     freeRev(car, h);
+  } else if (car.shiftTimer > 0 || car.handbrake > 0) {
+    // Clutch open: no drive, the engine free-revs. On a downshift the driver blips towards the revs the lower gear
+    // needs (how well depends on the gearbox / driver: revMatch); on an upshift the revs simply fall.
+    car.clutchOpen = true;
+    const rpmNeed = Math.max(E.idle, wDrive * ratio * RADS_TO_RPM);
+    const down = gear < car.shiftFromGear;
+    // (With the handbrake on, the driver holds the revs so the clutch kicks the wheels back to life on release.)
+    const targetRpm = car.handbrake > 0 ? eng.rpm : down ? lerp(Math.min(eng.rpm, rpmNeed), rpmNeed, E.revMatch) : rpmNeed;
+    eng.rpm = approachRpm(T, eng.rpm, targetRpm, h);
+    eng.limiter = false;
+    eng.powerKw = 0;
+    updateBoost(car, eng.rpm, 0, h);
   } else {
-    const shiftFactor = car.shiftTimer > 0 ? 0 : 1;
-    const rpmWheels = wAxle * ratio * RADS_TO_RPM;
+    if (car.clutchOpen) {
+      // Clutch bites: exchange angular momentum between the engine and the driven wheels.
+      car.clutchOpen = false;
+      const mismatch = eng.rpm / RADS_TO_RPM - wDrive * ratio;
+      const invJs = (fd * fd) / (2 * IwF) + (rd * rd) / (2 * IwR);
+      const P = (0.8 * mismatch) / (ratio * invJs + 1 / (ratio * E.inertia));
+      const dF = (fd * P) / (2 * IwF);
+      const dR = (rd * P) / (2 * IwR);
+      om[0] += dF;
+      om[1] += dF;
+      om[2] += dR;
+      om[3] += dR;
+    }
+    const wD = fd * 0.5 * (om[0] + om[1]) + rd * 0.5 * (om[2] + om[3]);
+    const rpmWheels = wD * ratio * RADS_TO_RPM;
+    // Clutch slip: full launch revs in first, just enough to avoid a stall in the other gears (a high gear at low
+    // speed bogs, as it should).
+    const slipRpm = gear === 1 ? E.idle + demand * (E.launchRpm - E.idle) : E.idle * 1.15;
     let rpm: number;
-    if (rpmWheels < ENGINE.idle) {
-      // Clutch slipping (launch / crawl): revs follow the throttle and blend into the wheel speed.
-      const launch = ENGINE.idle + throttle * ENGINE.launchRevs;
-      const target = Math.max(ENGINE.idle, rpmWheels, lerp(launch, rpmWheels, clamp01(rpmWheels / ENGINE.idle)));
-      rpm = approachRpm(eng.rpm, target, h);
+    let slipping = false;
+    if (rpmWheels < slipRpm) {
+      slipping = true;
+      rpm = approachRpm(T, eng.rpm, Math.max(slipRpm, rpmWheels), h);
     } else {
       rpm = rpmWheels;
     }
-    const limiter = rpm > ENGINE.limiter;
-    const cut = limiter ? 0 : 1;
+    // Soft limiter: torque fades out over the last 120 rpm and the engine drags above it.
+    const cut = clamp01((E.limiter + 40 - rpm) / 120);
+    const boostF = updateBoost(car, rpm, Math.max(throttle, 0.7 * demand), h);
     const health = car.failed ? 0 : 1;
-    const ebScale = clamp01(rpmWheels / ENGINE.idle);
-    const tEng = (throttle * engineTorque(rpm) * car.powerFactor * cut * health - (1 - throttle) * engineBrakeTorque(rpm) * ebScale) * shiftFactor;
-    tAxle = tEng * ratio * ENGINE.drivelineEff;
-    const wAbs = Math.max(Math.abs(wAxle), 25);
-    if (car.ersDeploy && shiftFactor > 0) tAxle += Math.sign(ratio) * Math.min(ERS.deployTorqueCap, ERS.deployW / wAbs);
-    car.harvestTorque = car.ersHarvestPower > 0 && wAxle > 1 ? Math.min(1500, car.ersHarvestPower / wAbs) : 0;
-    tAxle -= car.harvestTorque;
+    const ebScale = clamp01(rpmWheels / E.idle);
+    const drive = throttle * cut;
+    const tEng = drive * engineTorque(T, rpm) * boostF * car.powerFactor * health - (1 - demand * cut) * engineBrakeTorque(T, rpm) * ebScale;
+    tAxle = tEng * ratio * E.drivelineEff;
+    if (car.launchCap && tAxle > 0) {
+      // The automatic foot feeds in only what the driven tyres can put down right now (their load × grip), the way
+      // a good driver rides the edge of wheelspin off the line.
+      const W = st.wheels;
+      const TY = T.TYRE;
+      const capOf = (i: number): number => car.wheelMu[i] * Math.pow(TY.loadRef / Math.max(W[i].load, 300), TY.loadSens) * W[i].load;
+      const capF = (capOf(0) + capOf(1)) * T.R;
+      const capR = (capOf(2) + capOf(3)) * T.R;
+      const cap = 0.95 * (fd > 0 && rd > 0 ? capF + capR : fd > 0 ? capF : capR);
+      if (tAxle > cap) tAxle = cap;
+    }
+    refl = slipping ? 0 : E.inertia * ratio * ratio;
     eng.rpm = rpm;
-    eng.limiter = limiter || (throttle > 0.5 && rpm > ENGINE.limiter - 150);
-    eng.powerKw = Math.max(0, tAxle * wAxle) / 1000;
+    eng.limiter = demand > 0.5 && rpm > E.limiter - 110;
+    eng.powerKw = Math.max(0, tAxle * wD) / 1000;
   }
-  const td = ENGINE.diffLock * (car.wheelOmega[2] - car.wheelOmega[3]);
-  car.driveTorque[0] = 0;
-  car.driveTorque[1] = 0;
-  car.driveTorque[2] = 0.5 * tAxle - td;
-  car.driveTorque[3] = 0.5 * tAxle + td;
+
+  const tF = tAxle * fd;
+  const tR = tAxle * rd;
+  const tdF = T.diffLockF * (om[0] - om[1]);
+  const tdR = T.diffLockR * (om[2] - om[3]);
+  // (The handbrake opens the centre coupling, as a rally car's does, so locked rears do not drag the fronts.)
+  const tc = car.handbrake > 0 ? 0 : T.centreLock * (0.5 * (om[0] + om[1]) - 0.5 * (om[2] + om[3]));
+  car.driveTorque[0] = 0.5 * tF - tdF - 0.5 * tc;
+  car.driveTorque[1] = 0.5 * tF + tdF - 0.5 * tc;
+  car.driveTorque[2] = 0.5 * tR - tdR + 0.5 * tc;
+  car.driveTorque[3] = 0.5 * tR + tdR + 0.5 * tc;
+  car.reflected[0] = car.reflected[1] = 0.5 * fd * refl;
+  car.reflected[2] = car.reflected[3] = 0.5 * rd * refl;
 };
 
 /** Ground height / normal / surface and the resulting grip factors under one wheel. Returns true on a kerb. */
 function wheelGround(car: PhysCar, i: number, track: TrackSpline): boolean {
   const st = car.state;
   const wet = car.wet;
-  const wl = WHEEL_LOCAL_POSITIONS[i];
+  const wl = car.tune.wl[i];
   _p.copy(_o).addScaledVector(car.left, wl[0]).addScaledVector(car.fwd, wl[2]);
   frameCoords(car, track, _p, _proj);
   car.wheelS[i] = _proj.s;
@@ -465,9 +902,10 @@ function wheelGround(car: PhysCar, i: number, track: TrackSpline): boolean {
 function wheelGrip(car: PhysCar, i: number): void {
   const st = car.state;
   const w = st.wheels[i];
+  const TY = car.tune.TYRE;
   car.wheelMu[i] =
-    TYRE.muPeak *
-    TYRE.muAxle[i] *
+    TY.muPeak *
+    TY.muAxle[i] *
     car.compoundGrip *
     car.aquaF *
     tempFactor(w.temp, car.optimalTemp) *
@@ -482,6 +920,9 @@ function wheelGrip(car: PhysCar, i: number): void {
  * Expects `_o` = chassis origin and car axes up to date. Returns true if the wheel is in contact.
  */
 function wheelSubstep(car: PhysCar, i: number): boolean {
+  const T = car.tune;
+  const SUSP = T.SUSP;
+  const TYRE = T.TYRE;
   const st = car.state;
   const h = car.stepH;
   const upY = car.upY;
@@ -492,8 +933,9 @@ function wheelSubstep(car: PhysCar, i: number): boolean {
   const fwd = car.fwd;
   const left = car.left;
   const up = car.up;
-  const R = CAR.wheelRadius;
-  const wl = WHEEL_LOCAL_POSITIONS[i];
+  const R = T.R;
+  const wl = T.wl[i];
+  const front = i < 2;
   const n = car.groundNormal[i];
   const nx = n.x;
   const ny = n.y;
@@ -509,7 +951,7 @@ function wheelSubstep(car: PhysCar, i: number): boolean {
   if (t < -SUSP.maxDroop) {
     t = -SUSP.maxDroop;
     contact = false;
-  } else if (t > 0.14) t = 0.14;
+  } else if (t > SUSP.maxTravel) t = SUSP.maxTravel;
   const rx = hx + up.x * t - com.x;
   const ry = hy + up.y * t - com.y;
   const rz = hz + up.z * t - com.z;
@@ -527,9 +969,10 @@ function wheelSubstep(car: PhysCar, i: number): boolean {
   let fZ = 0;
   let load = 0;
   if (contact) {
-    const k = i < 2 ? SUSP.springF : SUSP.springR;
-    let f = k * t * (1 + SUSP.progressive * t * t) + car.preload[i] + (tRate > 0 ? SUSP.bump : SUSP.rebound) * tRate;
-    f += (i < 2 ? SUSP.arbF : SUSP.arbR) * (t - car.travelPrev[i ^ 1]);
+    const k = front ? SUSP.springF : SUSP.springR;
+    const c = tRate > 0 ? (front ? SUSP.bumpF : SUSP.bumpR) : front ? SUSP.reboundF : SUSP.reboundR;
+    let f = k * t * (1 + SUSP.progressive * t * t) + car.preload[i] + c * tRate;
+    f += (front ? SUSP.arbF : SUSP.arbR) * (t - car.travelPrev[i ^ 1]);
     if (t > SUSP.bumpStopTravel) f += SUSP.bumpStopK * (t - SUSP.bumpStopTravel);
     if (f < 0) f = 0;
     load = f;
@@ -567,16 +1010,27 @@ function wheelSubstep(car: PhysCar, i: number): boolean {
   const sx = kappa / TYRE.kappaPeak;
   const sy = vy / (vRef * TYRE.tanAlphaPeak);
   const s = Math.sqrt(sx * sx + sy * sy);
+  // Under the feel model the tyres only drive and brake: their side force is replaced by the model's.
+  const keepLat = 1 - car.arcBlend;
+  const sF = car.arcBlend > 0 ? Math.sqrt(sx * sx + sy * sy * keepLat * keepLat) : s;
   let fx = 0;
   let fy = 0;
   let mu = 0;
+  let Kx = 0;
   if (contact && load > 1) {
-    mu = car.wheelMu[i] * Math.pow(TYRE.loadRef / Math.max(load, 400), TYRE.loadSens);
-    const fMag = mu * load * magicFormula(s);
-    if (s > 1e-6) {
-      fx = (fMag * sx) / s;
-      fy = (-fMag * sy) / s;
+    mu = car.wheelMu[i] * Math.pow(TYRE.loadRef / Math.max(load, 300), TYRE.loadSens);
+    const mf = magicFormula(sF);
+    const fMag = mu * load * mf;
+    const sc = sF > 1e-4 ? sF : 1e-4;
+    const cx = sx / sc;
+    if (sF > 1e-6) {
+      fx = fMag * cx;
+      fy = ((-fMag * sy) / sF) * keepLat * keepLat;
     }
+    // Secant longitudinal stiffness Fx/κ of the combined-slip curve: equal to the tyre's true stiffness at small slip
+    // and falling away as it saturates. The wheel-speed update below is implicit in this stiffness, which keeps
+    // crawling speeds stable without holding a wheel back once it is asked for more than the tyre can give.
+    Kx = (mu * load * mf) / (sc * TYRE.kappaPeak);
     fX += fwx * fx + lwx * fy;
     fY += fwy * fx + lwy * fy;
     fZ += fwz * fx + lwz * fy;
@@ -590,30 +1044,36 @@ function wheelSubstep(car: PhysCar, i: number): boolean {
   }
   if (contact) {
     const F = car.force;
-    const T = car.torque;
+    const Tq = car.torque;
     F.x += fX;
     F.y += fY;
     F.z += fZ;
-    T.x += ry * fZ - rz * fY;
-    T.y += rz * fX - rx * fZ;
-    T.z += rx * fY - ry * fX;
+    Tq.x += ry * fZ - rz * fY;
+    Tq.y += rz * fX - rx * fZ;
+    Tq.z += rx * fY - ry * fX;
   }
 
   // Wheel spin: implicit in the linearised tyre stiffness so low speeds stay stable.
-  const Iw = (i < 2 ? TYRE.inertiaF : TYRE.inertiaR) + (i >= 2 ? car.reflectedInertia : 0);
-  const invS = 1 / Math.max(s, 1e-3);
-  const Kx = contact && load > 1 ? ((mu * load * MF_SLOPE0) / TYRE.kappaPeak) * (invS < 0.2 ? 0.2 : invS > 1 ? 1 : invS) : 0;
-  const denom = 1 + (h * Kx * R * R) / (Iw * vRef);
-  let omega1 = omega + (h * (car.driveTorque[i] - fx * R)) / Iw / denom;
+  const Iw = (front ? TYRE.inertiaF : TYRE.inertiaR) + car.reflected[i];
+  // The road under the wheel is itself accelerating with the car. Solving for the slip at the END of the step needs
+  // that term too; without it every wheel trails the road by one step's worth of speed, which the stiff low-speed
+  // tyre turns into hundreds of newtons of phantom drag under acceleration (and phantom thrust under braking).
+  const aw = car.accelW;
+  const aRoad = aw.x * fwx + aw.y * fwy + aw.z * fwz;
+  const hl = (h * Kx * R * R) / (Iw * vRef);
+  const denom = 1 + hl;
+  let omega1 = omega + ((h * (car.driveTorque[i] - fx * R)) / Iw + ((aRoad * h) / R) * hl) / denom;
   const tb = car.brakeTorque[i];
   if (tb > 0) {
     // The brake torque is part of the same implicit balance (otherwise the tyre has to produce `denom`× the brake
-    // force to hold the wheel, which locked the fronts at 20 % pedal below 100 km/h).
+    // force to hold the wheel, which locks it far too early at low speed).
     const dw = (tb * h) / Iw / denom;
     if (Math.abs(omega1) <= dw) omega1 = 0;
     else omega1 -= (omega1 > 0 ? 1 : -1) * dw;
   }
   car.wheelOmega[i] = omega1;
+  car.tyreFx[i] = fx;
+  car.tyreFy[i] = fy;
   car.slipPower[i] += Math.abs(fx * (omega * R - vx)) + Math.abs(fy * vy);
 
   wheel.slipRatio = kappa;
@@ -621,13 +1081,16 @@ function wheelSubstep(car: PhysCar, i: number): boolean {
   wheel.slip = contact ? s : 0;
   wheel.load = load;
   wheel.contact = contact;
-  wheel.locked = contact && Math.abs(omega1) < 0.5 && Math.abs(vx) > 3 && st.engine.brake > 0.05;
-  wheel.spinning = contact && i >= 2 && kappa > 0.25 && car.throttleEff > 0.1;
+  wheel.locked = contact && Math.abs(omega1) < 0.5 && Math.abs(vx) > 3 && (st.engine.brake > 0.05 || car.handbrake > 0);
+  wheel.spinning = contact && (front ? T.frontDrive > 0 : T.rearDrive > 0) && kappa > 0.25 && car.throttleEff > 0.1;
   return contact;
 }
 
-/** Downforce, drag and plank contact. Separate function so its vector calls stay within V8's inlining budget. */
+/** Downforce, drag and floor contact. Separate function so its vector calls stay within V8's inlining budget. */
 function aeroAndFloor(car: PhysCar): void {
+  const T = car.tune;
+  const AERO = T.AERO;
+  const SUSP = T.SUSP;
   const st = car.state;
   const v = st.velocity;
   const w = st.angularVelocity;
@@ -641,28 +1104,28 @@ function aeroAndFloor(car: PhysCar): void {
   const dfFront = aeroBase * AERO.frontShare * (1 - 0.8 * dmg.frontWing) * (1 - car.dirtyAir);
   const dfRear = aeroBase * (1 - AERO.frontShare) * (1 - 0.8 * dmg.rearWing) * (st.drs.open ? DRS.downforceLossFactor : 1);
   if (v2 > 1) {
-    _p.copy(_o).addScaledVector(fwd, CAR.frontAxleZ);
+    _p.copy(_o).addScaledVector(fwd, T.frontAxleZ);
     _r.subVectors(_p, com);
     _f.copy(up).multiplyScalar(-dfFront);
     car.applyForce(_f, _r);
-    _p.copy(_o).addScaledVector(fwd, CAR.rearAxleZ);
+    _p.copy(_o).addScaledVector(fwd, T.rearAxleZ);
     _r.subVectors(_p, com);
     _f.copy(up).multiplyScalar(-dfRear);
     car.applyForce(_f, _r);
 
     const bottoming = st.chassis.bottoming;
-    const drag = AERO.cd * v2 * (st.drs.open ? DRS.dragReductionFactor : 1) * (1 - car.slipstream) * (1 - 0.15 * dmg.frontWing) + bottoming * AERO.bottomingDrag;
+    const drag = AERO.cd * v2 * (st.drs.open ? DRS.dragReductionFactor : 1) * (1 - car.slipstream) * (1 + 0.25 * dmg.frontWing) + bottoming * AERO.bottomingDrag;
     const vLen = Math.sqrt(v2);
     _f.copy(v).multiplyScalar(-drag / vLen);
     _r.copy(up).multiplyScalar(AERO.dragHeight);
     car.applyForce(_f, _r);
   }
 
-  /* ── floor / plank ── */
+  /* ── floor ── */
   let minClear = 1;
   for (let c = 0; c < 4; c++) {
-    const fc = FLOOR_CORNERS[c];
-    _p.copy(_o).addScaledVector(left, fc[0]).addScaledVector(fwd, fc[1]).addScaledVector(up, CAR.rideHeight);
+    const fc = T.floor[c];
+    _p.copy(_o).addScaledVector(left, fc[0]).addScaledVector(fwd, fc[1]).addScaledVector(up, T.rideHeight);
     const clearance = _p.y - car.groundY[fc[2]];
     if (clearance < minClear) minClear = clearance;
     if (clearance < 0 && car.anyContact) {
@@ -677,6 +1140,8 @@ function aeroAndFloor(car: PhysCar): void {
 }
 
 export function substepCar(car: PhysCar, h: number): void {
+  const T = car.tune;
+  const B = T.BRAKES;
   const st = car.state;
   const q = st.quaternion;
   const v = st.velocity;
@@ -687,10 +1152,7 @@ export function substepCar(car: PhysCar, h: number): void {
   const throttle = car.throttleEff;
 
   updateAxes(car);
-  const fwd = car.fwd;
-  const left = car.left;
-  const up = car.up;
-  car.upY = Math.max(0.35, up.y);
+  car.upY = Math.max(0.35, car.up.y);
   car.stepH = h;
   originOf(car, _o);
   car.force.set(0, -car.mass * GRAVITY, 0);
@@ -698,24 +1160,34 @@ export function substepCar(car: PhysCar, h: number): void {
 
   computeDrive(car, h);
 
-  /* ── assists that modulate wheel torques (use last substep's slip) ── */
-  const absOn = car.assists.abs && brake > 0.05 && st.speedAbs > 2;
+  /* ── aids that modulate wheel torques (use last substep's slip) ── */
+  const absOn = (car.assists.abs || st.engine.autoBrake) && brake > 0.05 && st.speedAbs > 2;
   for (let i = 0; i < 4; i++) {
     if (absOn) {
-      if (wheels[i].slipRatio < BRAKES.absRelease) car.absFactor[i] = Math.max(0.05, car.absFactor[i] - 14 * h);
+      if (wheels[i].slipRatio < B.absRelease) car.absFactor[i] = Math.max(0.05, car.absFactor[i] - 14 * h);
       else car.absFactor[i] = Math.min(1, car.absFactor[i] + 5 * h);
     } else car.absFactor[i] = 1;
-    // Brake-by-wire: MGU-K harvest torque is taken out of the rear hydraulic budget.
-    const hydraulic = i < 2 ? BRAKES.torqueF : Math.max(0, BRAKES.torqueR - 0.5 * car.harvestTorque);
-    car.brakeTorque[i] = brake * hydraulic * car.absFactor[i];
+    car.brakeTorque[i] = brake * (i < 2 ? B.torqueF : B.torqueR) * car.absFactor[i] + (i >= 2 ? car.handbrake * B.handbrake : 0);
   }
-  const tc = car.assists.tractionControl;
+  const tc = car.tcMode;
   if (tc !== 'off') {
-    const threshold = tc === 'full' ? 0.08 : 0.12;
-    const rearSlip = Math.max(wheels[2].slipRatio, wheels[3].slipRatio);
+    const threshold = tc === 'full' ? 0.1 : 0.13;
+    let slip = 0;
+    if (T.frontDrive > 0) slip = Math.max(wheels[0].slipRatio, wheels[1].slipRatio);
+    // ('front' still catches the rear wheels at a crawl or off the road, where spinning them only digs the car in.)
+    if (T.rearDrive > 0 && (tc !== 'front' || st.speedAbs < 7 || st.track.wheelsOff >= 2)) slip = Math.max(slip, wheels[2].slipRatio, wheels[3].slipRatio);
     // Floor at 0.25 so a car buried in gravel can still dig itself out.
-    const target = rearSlip > threshold && throttle > 0.05 ? clamp(1 - (rearSlip - threshold) / 0.1, 0.25, 1) : 1;
-    car.tcFactor += clamp(target - car.tcFactor, -40 * h, 6 * h);
+    const target = slip > threshold && throttle > 0.05 ? clamp(1 - (slip - threshold) / 0.12, 0.2, 1) : 1;
+    car.tcFactor += clamp(target - car.tcFactor, -30 * h, 5 * h);
+  }
+
+  /* ── the pilot's helpers ── */
+  if (car.assistYawAcc !== 0) car.torque.addScaledVector(car.up, car.assistYawAcc / car.invInertia.y);
+  if (car.compAccel !== 0 && st.speedAbs > 1) car.force.addScaledVector(v, (car.mass * car.compAccel) / st.speedAbs);
+  if (car.arcRoll !== 0) car.torque.addScaledVector(car.fwd, car.arcRoll);
+  if (car.helpAx !== 0 || car.helpAz !== 0) {
+    car.force.x += car.mass * car.helpAx;
+    car.force.z += car.mass * car.helpAz;
   }
 
   /* ── wheels: suspension + tyres ── */
@@ -729,6 +1201,7 @@ export function substepCar(car: PhysCar, h: number): void {
   aeroAndFloor(car);
 
   /* ── integrate ── */
+  car.accelW.copy(car.force).multiplyScalar(car.invMass);
   v.addScaledVector(car.force, car.invMass * h);
   _qi.copy(q).conjugate();
   _tl.copy(car.torque).applyQuaternion(_qi);
@@ -752,7 +1225,7 @@ export function substepCar(car: PhysCar, h: number): void {
   // Emergency: fell through the world.
   const gMin = Math.min(car.groundY[0], car.groundY[1], car.groundY[2], car.groundY[3]);
   if (com.y < gMin - 0.6) {
-    com.y = gMin + COM_HEIGHT;
+    com.y = gMin + T.comHeight;
     if (v.y < 0) v.y = 0;
   }
 }
@@ -762,6 +1235,9 @@ export function substepCar(car: PhysCar, h: number): void {
  * ──────────────────────────────────────────────────────────────────────────────────────────── */
 
 export function finishCar(car: PhysCar, ctx: SimContext, dt: number): void {
+  const T = car.tune;
+  const TYRE = T.TYRE;
+  const SUSP = T.SUSP;
   const st = car.state;
   const track = ctx.track;
   const v = st.velocity;
@@ -781,6 +1257,9 @@ export function finishCar(car: PhysCar, ctx: SimContext, dt: number): void {
   st.position.copy(_o);
   st.speed = v.dot(car.fwd);
   st.speedAbs = v.length();
+  eng.boost = car.boost;
+  st.aero.slipstream = car.slipstream;
+  st.aero.dirtyAir = car.dirtyAir;
 
   _a.subVectors(v, car.prevVel).multiplyScalar(1 / dt);
   car.prevVel.copy(v);
@@ -830,8 +1309,8 @@ export function finishCar(car: PhysCar, ctx: SimContext, dt: number): void {
   let spinning = false;
   for (let i = 0; i < 4; i++) {
     const w = st.wheels[i];
-    const wl = WHEEL_LOCAL_POSITIONS[i];
-    w.worldPos.copy(_o).addScaledVector(car.left, wl[0]).addScaledVector(car.fwd, wl[2]).addScaledVector(car.up, CAR.wheelRadius + car.travel[i]);
+    const wl = T.wl[i];
+    w.worldPos.copy(_o).addScaledVector(car.left, wl[0]).addScaledVector(car.fwd, wl[2]).addScaledVector(car.up, T.R + car.travel[i]);
     w.suspensionTravel = car.travel[i];
     w.spinRate = car.wheelOmega[i];
     w.spinAngle += car.wheelOmega[i] * dt;

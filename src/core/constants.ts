@@ -14,40 +14,43 @@
  */
 
 export const PHYSICS_DT = 1 / 120; // fixed physics step
-export const MAX_PHYSICS_STEPS_PER_FRAME = 8;
+export const MAX_PHYSICS_STEPS_PER_FRAME = 18;
 
 export const GRAVITY = 9.81;
 
 /** Fixed-size grid. 20 cars: 10 teams x 2 drivers. */
 export const GRID_SIZE = 20;
 
-/** F1 2022+ regulation-inspired car geometry (metres). */
+/**
+ * Generic road-car dimensions (metres). Per-car numbers live in core/cars.ts (CarSpec); these are the fallbacks used by
+ * modules that only need a typical size (cameras, particle emitters, AI spacing).
+ */
 export const CAR = {
-  length: 5.6,
-  width: 2.0,
-  wheelbase: 3.6,
+  length: 4.3,
+  width: 1.75,
+  wheelbase: 2.52,
   /** Z of front/rear axle in car-local space (origin at centre of wheelbase). */
-  frontAxleZ: 1.8,
-  rearAxleZ: -1.8,
+  frontAxleZ: 1.26,
+  rearAxleZ: -1.26,
   /** Lateral (X) position of wheel centres. */
-  frontTrackHalf: 0.83,
-  rearTrackHalf: 0.78,
-  wheelRadius: 0.36,
-  frontTyreWidth: 0.305,
-  rearTyreWidth: 0.405,
+  frontTrackHalf: 0.745,
+  rearTrackHalf: 0.745,
+  wheelRadius: 0.315,
+  frontTyreWidth: 0.22,
+  rearTyreWidth: 0.235,
   /** Static ride height of the floor above ground. */
-  rideHeight: 0.05,
+  rideHeight: 0.125,
   /** Height of the centre of gravity above ground. */
-  cgHeight: 0.28,
-  /** Mass without fuel (kg, includes driver). */
-  dryMass: 798,
-  maxFuel: 110,
-  /** Pit lane speed limit (m/s) = 80 km/h. */
-  pitSpeedLimit: 80 / 3.6,
-  /** Gearbox: 8 forward gears + reverse. */
-  gears: 8,
-  maxRpm: 15000,
-  idleRpm: 4000,
+  cgHeight: 0.5,
+  /** Typical mass without fuel (kg, includes driver). */
+  dryMass: 1340,
+  maxFuel: 30,
+  /** Pit lane speed limit (m/s) = 60 km/h. */
+  pitSpeedLimit: 60 / 3.6,
+  /** Fallback gearbox / rev range; real values come from the car's spec via CarState.engine. */
+  gears: 6,
+  maxRpm: 8000,
+  idleRpm: 900,
 } as const;
 
 /** Wheel local positions (x, y, z) at rest, index order FL, FR, RL, RR. */
@@ -63,7 +66,7 @@ export const TRACK = {
   defaultWidth: 13, // full asphalt width
   kerbWidth: 1.6,
   /** Default distance from track edge (outer edge of kerb) to barrier by theme. */
-  runoffWidth: { street: 2.5, permanent: 14, desert: 18, forest: 10, coastal: 8 } as Record<string, number>,
+  runoffWidth: { street: 2.5, permanent: 14, desert: 18, forest: 10, coastal: 8, touge: 2.6 } as Record<string, number>,
   /** Lateral distance of the pit lane centreline from the track centreline. */
   pitLaneOffset: 16,
   pitLaneWidth: 9,
@@ -89,12 +92,13 @@ export const DRS = {
 export const TYRE_COMPOUNDS = ['soft', 'medium', 'hard', 'intermediate', 'wet'] as const;
 export type TyreCompound = (typeof TYRE_COMPOUNDS)[number];
 
+/** Road tyre compounds (the keys are kept from the original data model: soft / medium / hard are the three dry choices). */
 export const TYRE_DATA: Record<TyreCompound, { label: string; short: string; color: string; grip: number; wearRate: number; optimalTemp: number; wetGrip: number }> = {
-  soft: { label: 'Soft', short: 'S', color: '#ff2a2a', grip: 1.0, wearRate: 1.0, optimalTemp: 100, wetGrip: 0.45 },
-  medium: { label: 'Medium', short: 'M', color: '#ffd600', grip: 0.965, wearRate: 0.62, optimalTemp: 95, wetGrip: 0.45 },
-  hard: { label: 'Hard', short: 'H', color: '#f2f2f2', grip: 0.93, wearRate: 0.4, optimalTemp: 90, wetGrip: 0.45 },
-  intermediate: { label: 'Intermediate', short: 'I', color: '#3ad83a', grip: 0.86, wearRate: 0.7, optimalTemp: 70, wetGrip: 0.9 },
-  wet: { label: 'Wet', short: 'W', color: '#2f7cff', grip: 0.8, wearRate: 0.55, optimalTemp: 60, wetGrip: 1.0 },
+  soft: { label: '半热熔', short: 'R', color: '#ff5a3c', grip: 1.06, wearRate: 1.7, optimalTemp: 88, wetGrip: 0.42 },
+  medium: { label: '运动胎', short: 'S', color: '#ffd600', grip: 1.0, wearRate: 1.0, optimalTemp: 80, wetGrip: 0.5 },
+  hard: { label: '街胎', short: 'T', color: '#f2f2f2', grip: 0.93, wearRate: 0.55, optimalTemp: 72, wetGrip: 0.6 },
+  intermediate: { label: '半雨胎', short: 'I', color: '#3ad83a', grip: 0.88, wearRate: 0.9, optimalTemp: 62, wetGrip: 0.9 },
+  wet: { label: '雨胎', short: 'W', color: '#2f7cff', grip: 0.82, wearRate: 0.8, optimalTemp: 52, wetGrip: 1.0 },
 };
 
 export const QUALITY_LEVELS = ['low', 'medium', 'high', 'ultra'] as const;

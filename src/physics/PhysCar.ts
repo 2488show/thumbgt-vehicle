@@ -4,16 +4,17 @@
  */
 import * as THREE from 'three';
 import type { Assists, CarState, DriverDef, SurfaceType, TeamDef } from '../core/types';
-import { BODY_BOX, INERTIA_SCALE } from './tuning';
+import type { CarTune } from './tuning';
 
 export class PhysCar {
   readonly state: CarState;
   readonly team: TeamDef;
   readonly driver: DriverDef;
   readonly assists: Assists;
+  readonly tune: CarTune;
 
-  mass = 900;
-  invMass = 1 / 900;
+  mass = 1300;
+  invMass = 1 / 1300;
   /** Diagonal inertia tensor in the car frame and its inverse. */
   readonly inertia = new THREE.Vector3();
   readonly invInertia = new THREE.Vector3();
@@ -22,6 +23,8 @@ export class PhysCar {
   readonly force = new THREE.Vector3();
   readonly torque = new THREE.Vector3();
   readonly prevVel = new THREE.Vector3();
+  /** Linear acceleration of the body over the last substep (world, m/s²): where the ground under each wheel is heading. */
+  readonly accelW = new THREE.Vector3();
   /** Body axes (world), refreshed at the start of every substep. */
   readonly fwd = new THREE.Vector3(0, 0, 1);
   readonly left = new THREE.Vector3(1, 0, 0);
@@ -46,6 +49,11 @@ export class PhysCar {
   readonly driveTorque = new Float64Array(4);
   readonly brakeTorque = new Float64Array(4);
   readonly absFactor = new Float64Array(4);
+  /** Engine inertia seen at each wheel through the driveline (0 for undriven wheels or an open clutch). */
+  readonly reflected = new Float64Array(4);
+  /** Tyre forces of the last substep in the wheel frame (N): longitudinal (+ = drive) and lateral (+ = left). */
+  readonly tyreFx = new Float64Array(4);
+  readonly tyreFy = new Float64Array(4);
   readonly lockedPrev: [boolean, boolean, boolean, boolean] = [false, false, false, false];
 
   /** Road-wheel steering angle after rate limiting (rad, + = left) and the current lock. */
@@ -53,9 +61,57 @@ export class PhysCar {
   steerLock = 0.3;
   shiftTimer = 0;
   autoShiftTimer = 0;
+  /** True from the moment a shift starts until the clutch bites again. */
+  clutchOpen = false;
+  /** Gear the engine was in before the shift in progress (to tell an upshift from a downshift). */
+  shiftFromGear = 1;
   tcFactor = 1;
+  tcMode: 'off' | 'front' | 'medium' | 'full' = 'off';
+  /** True while launch control limits first-gear torque to what the driven tyres can carry. */
+  launchCap = false;
   brakeHold = 0;
   reverseLatch = false;
+  /** Gear requested by a sequential-shift driver (see Assists.shiftBrake). */
+  targetGear = 1;
+  /** Smoothed automatic pedals (0..1). */
+  autoBrakeLevel = 0;
+  autoThrottleLevel = 0;
+  /** 0..1 turbo boost. */
+  boost = 0;
+  /** Seconds of handbrake left, cooldown before the next flick, and the filtered steering-input rate. */
+  handbrakeTimer = 0;
+  handbrakeCooldown = 0;
+  steerInPrev = 0;
+  steerRate = 0;
+  /** Rear slide angle last step and its filtered rate of change. */
+  betaPrev = 0;
+  betaRate = 0;
+  /** Drift pilot: signed rear slide angle last step, its filtered rate, the angle asked for, and what the pilot adds. */
+  betaSPrev = 0;
+  betaSRate = 0;
+  pilotTarget = 0;
+  /** Yaw acceleration (rad/s²) and along-velocity acceleration (m/s²) the pilot's helpers add this step. */
+  assistYawAcc = 0;
+  compAccel = 0;
+  latAccFilt = 0;
+  /** Seconds of slide stored, and the push being paid out. */
+  /** World-space acceleration (m/s²) the grip and edge helpers add this step. */
+  /** Feel model: how much of it is in charge (0 = tyres, 1 = model), and the roll moment of its side force. */
+  arcBlend = 0;
+  /** Feel model: 0..1 how far into a slide the car is, and whether the pilot has kicked down a gear for it. */
+  arcSlide = 0;
+  /** The asked angle after easing: a thumb can jump, a car's tail swings. */
+  pilotEase = 0;
+  arcKicked = false;
+  arcRoll = 0;
+  helpAx = 0;
+  helpAz = 0;
+  driftCharge = 0;
+  boostTimer = 0;
+  boostLevel = 0;
+  /** Seconds spent stuck / facing the wrong way (forward-only cars reset themselves). */
+  stuckTimer = 0;
+  wantReset = false;
   /** Seconds of remaining ghosting after a reset (no car-car contact). */
   ghostTimer = 0;
   /** Retired and stopped: permanently ghosted and frozen. */
@@ -70,7 +126,7 @@ export class PhysCar {
   stepH = 0;
   upY = 1;
   wet = 0;
-  optimalTemp = 100;
+  optimalTemp = 80;
   /** Local track frame from the last exact centre projection (see CarSim frameCoords). */
   frameValid = false;
   frameX = 0;
@@ -89,11 +145,10 @@ export class PhysCar {
   failed = false;
   aeroFactor = 1;
   powerFactor = 1;
-  reflectedInertia = 0;
   throttleEff = 0;
-  ersDeploy = false;
-  ersHarvestPower = 0;
-  harvestTorque = 0;
+  /** The driver's (or the automatic foot's) throttle before traction control. */
+  throttleDemand = 0;
+  handbrake = 0;
   minClearance = 1;
   kerbWheels = 0;
   aquaF = 1;
@@ -104,25 +159,26 @@ export class PhysCar {
   anyContact = true;
   accelSmooth = new THREE.Vector3();
 
-  constructor(state: CarState, team: TeamDef, driver: DriverDef, assists: Assists) {
+  constructor(state: CarState, team: TeamDef, driver: DriverDef, assists: Assists, tune: CarTune) {
     this.state = state;
     this.team = team;
     this.driver = driver;
     this.assists = { ...assists };
+    this.tune = tune;
     this.groundNormal = [new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 1, 0)];
     this.absFactor.fill(1);
-    this.wheelMu.fill(1.7);
+    this.wheelMu.fill(tune.TYRE.muPeak);
     this.wheelRoll.fill(0.012);
     this.wheelWearMult.fill(1);
     this.setMass(state.fuel);
   }
 
   setMass(fuel: number): void {
-    const m = 798 + Math.max(0, fuel);
+    const m = this.tune.spec.mass + Math.max(0, fuel);
     this.mass = m;
     this.invMass = 1 / m;
-    const { w, h, l } = BODY_BOX;
-    const k = (m / 12) * INERTIA_SCALE;
+    const { w, h, l } = this.tune.box;
+    const k = (m / 12) * this.tune.inertiaScale;
     this.inertia.set(k * (h * h + l * l), k * (w * w + l * l), k * (w * w + h * h));
     this.invInertia.set(1 / this.inertia.x, 1 / this.inertia.y, 1 / this.inertia.z);
   }

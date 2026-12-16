@@ -22,11 +22,12 @@ const _rb = new THREE.Vector3();
 const _pa = new THREE.Vector3();
 const _pb = new THREE.Vector3();
 
+/** Body corner signs (x left, z forward); scaled by each car's half extents. */
 const CORNERS: ReadonlyArray<readonly [number, number]> = [
-  [COLLISION.halfWidth, COLLISION.halfLength],
-  [-COLLISION.halfWidth, COLLISION.halfLength],
-  [COLLISION.halfWidth, -COLLISION.halfLength],
-  [-COLLISION.halfWidth, -COLLISION.halfLength],
+  [1, 1],
+  [-1, 1],
+  [1, -1],
+  [-1, -1],
 ];
 
 type DamagePart = 'frontWing' | 'rearWing' | 'floor' | 'suspension';
@@ -39,12 +40,13 @@ export function applyImpactDamage(car: PhysCar, impulse: number, localX: number,
   if (amount <= 0.005) return;
   const dmg = st.damage;
   let part: DamagePart;
-  if (localZ > 1.9) {
+  const noseZ = car.tune.halfLength * 0.72;
+  if (localZ > noseZ) {
     part = 'frontWing';
     dmg.frontWing = clamp01(dmg.frontWing + amount * 1.2);
     const i = localX >= 0 ? 0 : 1;
     dmg.suspension[i] = clamp01(dmg.suspension[i] + amount * 0.5);
-  } else if (localZ < -1.9) {
+  } else if (localZ < -noseZ) {
     part = 'rearWing';
     dmg.rearWing = clamp01(dmg.rearWing + amount);
   } else {
@@ -85,8 +87,9 @@ export function resolveWalls(car: PhysCar, track: TrackSpline): void {
   const invM = car.invMass;
 
   for (let c = 0; c < 4; c++) {
-    const cz = CORNERS[c];
-    _p.set(com.x + left.x * cz[0] + fwd.x * cz[1], com.y, com.z + left.z * cz[0] + fwd.z * cz[1]);
+    const cx = CORNERS[c][0] * car.tune.halfWidth;
+    const cz = CORNERS[c][1] * car.tune.halfLength;
+    _p.set(com.x + left.x * cx + fwd.x * cz, com.y, com.z + left.z * cx + fwd.z * cz);
     frameCoords(car, track, _p, _proj);
     track.corridorAt(_proj.s, centreLat, _corr);
     let pen = 0;
@@ -128,7 +131,7 @@ export function resolveWalls(car: PhysCar, track: TrackSpline): void {
     w.z *= 0.5;
 
     recordCollision(car, j, -1, _p, _n);
-    applyImpactDamage(car, j, cz[0], cz[1]);
+    applyImpactDamage(car, j, cx, cz);
   }
 }
 
@@ -142,13 +145,15 @@ export function resolveCarPair(a: PhysCar, b: PhysCar): number {
   const cb = b.com;
   const dx = cb.x - ca.x;
   const dz = cb.z - ca.z;
-  const reach = 2 * Math.sqrt(COLLISION.halfLength * COLLISION.halfLength + COLLISION.halfWidth * COLLISION.halfWidth);
+  const HLa = a.tune.halfLength;
+  const HWa = a.tune.halfWidth;
+  const HLb = b.tune.halfLength;
+  const HWb = b.tune.halfWidth;
+  const reach = Math.sqrt(HLa * HLa + HWa * HWa) + Math.sqrt(HLb * HLb + HWb * HWb);
   if (dx * dx + dz * dz > reach * reach) return 0;
 
   updateAxes(a);
   updateAxes(b);
-  const HL = COLLISION.halfLength;
-  const HW = COLLISION.halfWidth;
   // Horizontal unit axes of both boxes.
   let afx = a.fwd.x;
   let afz = a.fwd.z;
@@ -178,8 +183,8 @@ export function resolveCarPair(a: PhysCar, b: PhysCar): number {
     const lx = k === 0 ? afx : k === 1 ? alx : k === 2 ? bfx : blx;
     const lz = k === 0 ? afz : k === 1 ? alz : k === 2 ? bfz : blz;
     const d = dx * lx + dz * lz;
-    const ra = HL * Math.abs(afx * lx + afz * lz) + HW * Math.abs(alx * lx + alz * lz);
-    const rb = HL * Math.abs(bfx * lx + bfz * lz) + HW * Math.abs(blx * lx + blz * lz);
+    const ra = HLa * Math.abs(afx * lx + afz * lz) + HWa * Math.abs(alx * lx + alz * lz);
+    const rb = HLb * Math.abs(bfx * lx + bfz * lz) + HWb * Math.abs(blx * lx + blz * lz);
     const overlap = ra + rb - Math.abs(d);
     if (overlap < 0) return 0;
     if (overlap < minOverlap) {
@@ -196,8 +201,8 @@ export function resolveCarPair(a: PhysCar, b: PhysCar): number {
   const sa2 = alx * nx + alz * nz >= 0 ? 1 : -1;
   const sb1 = bfx * nx + bfz * nz >= 0 ? -1 : 1;
   const sb2 = blx * nx + blz * nz >= 0 ? -1 : 1;
-  _pa.set(ca.x + afx * HL * sa1 + alx * HW * sa2, ca.y, ca.z + afz * HL * sa1 + alz * HW * sa2);
-  _pb.set(cb.x + bfx * HL * sb1 + blx * HW * sb2, cb.y, cb.z + bfz * HL * sb1 + blz * HW * sb2);
+  _pa.set(ca.x + afx * HLa * sa1 + alx * HWa * sa2, ca.y, ca.z + afz * HLa * sa1 + alz * HWa * sa2);
+  _pb.set(cb.x + bfx * HLb * sb1 + blx * HWb * sb2, cb.y, cb.z + bfz * HLb * sb1 + blz * HWb * sb2);
   _p.addVectors(_pa, _pb).multiplyScalar(0.5);
 
   const invA = a.frozen ? 0 : a.invMass;

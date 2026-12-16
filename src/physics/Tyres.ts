@@ -35,6 +35,15 @@ let yPeak = 1;
 /** Normalised magic formula: input = combined slip in units of "peak slip" (1 = peak), output = grip fraction (1 at peak, ~0.81 sliding). */
 export const magicFormula = (s: number): number => mfRaw(s * xPeak) / yPeak;
 
+/** d(magicFormula)/ds at any s (negative past the peak, where the tyre is sliding). */
+export const magicFormulaSlope = (s: number): number => {
+  const x = s * xPeak;
+  const bx = MF_B * x;
+  const u = bx - MF_E * (bx - Math.atan(bx));
+  const du = MF_B * (1 - MF_E + MF_E / (1 + bx * bx));
+  return ((Math.cos(MF_C * Math.atan(u)) * MF_C) / (1 + u * u)) * du * (xPeak / yPeak);
+};
+
 /** d(magicFormula)/ds at s = 0. */
 export const MF_SLOPE0 = (MF_C * MF_B * xPeak) / yPeak;
 

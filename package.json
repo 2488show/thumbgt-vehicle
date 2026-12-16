@@ -1,14 +1,17 @@
 {
-  "name": "f1",
+  "name": "thumb-gt",
   "private": true,
-  "version": "1.0.0",
+  "version": "0.1.0",
   "type": "module",
-  "description": "APEX FORMULA - a AAA-quality Formula 1 racing game built with Three.js. Fully procedural: no external assets.",
+  "description": "拇指 GT — 漫画画风的竖屏漂移赛车：一根拇指给角度，自动车手开一台真实物理的车。模拟核心源自 APEX FORMULA (MIT)，赛道线形取自 TUMFTM racetrack-database (LGPL-3.0)。",
   "scripts": {
     "dev": "vite --host",
     "build": "vite build",
     "preview": "vite preview --host",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "roadtests": "vite build --ssr src/physics/roadtests.ts --outDir .tmp/rt && node .tmp/rt/roadtests.js",
+    "race": "vite build --ssr src/sim/race.ts --outDir .tmp/race && node .tmp/race/race.js",
+    "regress": "bash scripts/regress.sh"
   },
   "dependencies": {
     "three": "^0.185.1"

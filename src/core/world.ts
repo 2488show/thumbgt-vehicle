@@ -31,6 +31,7 @@ export const copyInput = (from: DriverInput, to: DriverInput): DriverInput => {
   to.pitRequest = from.pitRequest;
   to.pitCompound = from.pitCompound;
   to.reset = from.reset;
+  to.handbrake = from.handbrake;
   return to;
 };
 
@@ -66,7 +67,9 @@ export const createEmptyCarState = (id: number, driverId: string, teamId: string
   speedAbs: 0,
   localAccel: new THREE.Vector3(),
   wheels: [createWheelState(0), createWheelState(1), createWheelState(2), createWheelState(3)],
-  engine: { rpm: CAR.idleRpm, gear: 0, throttle: 0, brake: 0, steer: 0, limiter: false, powerKw: 0, health: 1 },
+  engine: { rpm: CAR.idleRpm, gear: 0, throttle: 0, brake: 0, steer: 0, limiter: false, powerKw: 0, health: 1, idleRpm: CAR.idleRpm, maxRpm: CAR.maxRpm, gears: CAR.gears, boost: 0, targetGear: 1, autoBrake: false, handbrake: false },
+  aero: { slipstream: 0, dirtyAir: 0 },
+  specId: '',
   ers: { battery: 1, mode: 'balanced', deploying: false, harvesting: false },
   drs: { available: false, open: false },
   fuel: CAR.maxFuel,
@@ -109,6 +112,8 @@ export const copyCarState = (from: CarState, to: CarState): CarState => {
     b.spinning = a.spinning;
   }
   Object.assign(to.engine, from.engine);
+  Object.assign(to.aero, from.aero);
+  to.specId = from.specId;
   Object.assign(to.ers, from.ers);
   Object.assign(to.drs, from.drs);
   to.fuel = from.fuel;

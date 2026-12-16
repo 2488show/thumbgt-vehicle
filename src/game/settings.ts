@@ -1,0 +1,183 @@
+/**
+ * What the player chose, kept between visits, and the feel numbers that can be turned while the game runs.
+ *
+ * The tunables follow the ohmygame "game-tuning" convention: a flat list of { id, label, value, min, max, step }
+ * (the same list is shipped as public/tuning.json) and a global `window.__OHMYGAME_TUNING__.set(id, value)`.
+ */
+import { CONTROL_PRESETS } from '../core/controls';
+import { ARC, PILOT } from '../physics/CarSim';
+
+export interface Settings {
+  carId: string;
+  trackId: string;
+  laps: number;
+  rivals: number;
+  /** 0 新手, 1 熟练, 2 老手 */
+  level: number;
+  volume: number;
+  muted: boolean;
+  /** Render scale 0.6..1 (multiplies the device pixel ratio, itself capped at 2). */
+  quality: number;
+  best: Record<string, number>;
+  tuning: Record<string, number>;
+  seenHelp: boolean;
+}
+
+const KEY = 'thumb-gt.v5';
+
+export const defaultSettings = (): Settings => ({ carId: 'jifeng', trackId: 'brands-touge', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false });
+
+export const loadSettings = (): Settings => {
+  const s = defaultSettings();
+  try {
+    const raw = window.localStorage.getItem(KEY);
+    if (raw) Object.assign(s, JSON.parse(raw) as Partial<Settings>);
+  } catch {
+    /* private mode or sandbox without storage: play with defaults */
+  }
+  return s;
+};
+
+export const saveSettings = (s: Settings): void => {
+  try {
+    window.localStorage.setItem(KEY, JSON.stringify(s));
+  } catch {
+    /* nothing to do */
+  }
+};
+
+export const LEVELS = [
+  { name: '新手', ai: 0.12 },
+  { name: '熟练', ai: 0.62 },
+  { name: '老手', ai: 1 },
+];
+
+export interface Tunable {
+  id: string;
+  label: string;
+  value: number;
+  min: number;
+  max: number;
+  step: number;
+}
+
+/** Things outside the driver aids that a tunable can reach. */
+export interface TuningTargets {
+  range(share: number): void;
+  camera(key: 'dist' | 'height' | 'fov' | 'slide', v: number): void;
+}
+
+export const TUNABLES: Tunable[] = [
+  { id: 'touch.range', label: '拇指行程（占屏幕宽度的比例，越小越灵敏）', value: 0.22, min: 0.15, max: 0.6, step: 0.01 },
+  { id: 'pilot.gripZone', label: '行程里有多少是“只转向不甩尾”', value: 0.55, min: 0.15, max: 0.7, step: 0.01 },
+  { id: 'pilot.driftMax', label: '拉到底的甩尾角（弧度，0.72 ≈ 41°）', value: 0.72, min: 0.4, max: 1.05, step: 0.01 },
+  { id: 'arc.kb', label: '车头跟手的快慢（越大越跟手）', value: 120, min: 40, max: 260, step: 5 },
+  { id: 'arc.kd', label: '车头的稳重感（越大越不晃）', value: 20, min: 8, max: 40, step: 1 },
+  { id: 'arc.grip', label: '转弯能力（g，越大弯越好过）', value: 2.2, min: 0.7, max: 2.6, step: 0.05 },
+  { id: 'arc.gripDrift', label: '甩尾时多出来的转弯能力', value: 0.35, min: 0, max: 1, step: 0.05 },
+  { id: 'arc.scrub', label: '甩尾掉速（g，0 = 不掉）', value: 0.03, min: 0, max: 0.6, step: 0.01 },
+  { id: 'arc.sweetPush', label: '甜区里甩尾时的加速（g）', value: 0.22, min: 0, max: 0.6, step: 0.01 },
+  { id: 'arc.thrust', label: '额外加速（g，0 = 只靠发动机）', value: 0.5, min: 0, max: 0.8, step: 0.01 },
+  { id: 'arc.entry', label: '自动入弯速度（越大进弯越快，越要自己收）', value: 0.84, min: 0.5, max: 1.3, step: 0.01 },
+  { id: 'pilot.exitBoost', label: '出弯助推（0 = 关）', value: 1, min: 0, max: 1.5, step: 0.05 },
+  { id: 'pilot.edgeHelp', label: '路边回拉（快碰边时往路中间带；0 = 关）', value: 1, min: 0, max: 1.2, step: 0.05 },
+  { id: 'game.arcade', label: '手感模型（1 = 开；0 = 硬核模式，真实轮胎物理）', value: 1, min: 0, max: 1, step: 1 },
+  { id: 'game.timeScale', label: '整体速度（1 = 真实时间）', value: 1.3, min: 1, max: 2.5, step: 0.05 },
+  { id: 'camera.dist', label: '镜头·距离（倍数）', value: 1, min: 0.6, max: 1.8, step: 0.02 },
+  { id: 'camera.height', label: '镜头·高度（倍数）', value: 1, min: 0.5, max: 3, step: 0.02 },
+  { id: 'camera.fov', label: '镜头·视角（倍数）', value: 1, min: 0.75, max: 1.3, step: 0.01 },
+  { id: 'camera.blur', label: '速度模糊的强度', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'body.motion', label: '车身动作的夸张程度（1 = 真实幅度）', value: 2.2, min: 1, max: 4, step: 0.1 },
+];
+
+/** Numbers the picture reads directly. */
+export const LOOK = { bodyMotion: 2.2, timeScale: 1.3, blur: 1 };
+
+export const applyTunable = (id: string, value: number, targets: TuningTargets | null): void => {
+  const t = TUNABLES.find((x) => x.id === id);
+  if (!t || !Number.isFinite(value)) return;
+  t.value = Math.min(t.max, Math.max(t.min, value));
+  const v = t.value;
+  const thumb = CONTROL_PRESETS.thumb;
+  switch (id) {
+    case 'touch.range':
+      targets?.range(v);
+      break;
+    case 'pilot.gripZone':
+      PILOT.gripZone = v;
+      break;
+    case 'pilot.driftMax':
+      thumb.driftMax = v;
+      break;
+    case 'arc.kb':
+      ARC.kb = v;
+      break;
+    case 'arc.kd':
+      ARC.kd = v;
+      break;
+    case 'arc.grip':
+      ARC.grip = v;
+      break;
+    case 'arc.gripDrift':
+      ARC.gripDrift = v;
+      break;
+    case 'arc.scrub':
+      ARC.scrub = v;
+      break;
+    case 'arc.sweetPush':
+      ARC.sweetPush = v;
+      break;
+    case 'arc.thrust':
+      ARC.thrust = v;
+      break;
+    case 'arc.entry':
+      ARC.entry = v;
+      break;
+    case 'pilot.exitBoost':
+      thumb.exitBoost = v;
+      break;
+    case 'pilot.edgeHelp':
+      thumb.edgeHelp = v;
+      break;
+    case 'game.arcade':
+      thumb.arcade = v >= 0.5;
+      break;
+    case 'game.timeScale':
+      LOOK.timeScale = v;
+      break;
+    case 'camera.dist':
+      targets?.camera('dist', v);
+      break;
+    case 'camera.height':
+      targets?.camera('height', v);
+      break;
+    case 'camera.fov':
+      targets?.camera('fov', v);
+      break;
+    case 'camera.blur':
+      LOOK.blur = v;
+      break;
+    case 'body.motion':
+      LOOK.bodyMotion = v;
+      break;
+  }
+};
+
+/** Expose the tunables the way the ohmygame tuning panel expects, and re-apply anything saved earlier. */
+export const installTuning = (settings: Settings, targets: TuningTargets, onChange: () => void): void => {
+  for (const [id, v] of Object.entries(settings.tuning)) applyTunable(id, v, targets);
+  for (const t of TUNABLES) applyTunable(t.id, t.value, targets);
+  (window as unknown as { __OHMYGAME_TUNING__: unknown }).__OHMYGAME_TUNING__ = {
+    schemaVersion: 1,
+    values: TUNABLES,
+    set(id: string, value: number): void {
+      applyTunable(id, value, targets);
+      const t = TUNABLES.find((x) => x.id === id);
+      if (t) settings.tuning[id] = t.value;
+      onChange();
+    },
+    get(id: string): number | undefined {
+      return TUNABLES.find((x) => x.id === id)?.value;
+    },
+  };
+};

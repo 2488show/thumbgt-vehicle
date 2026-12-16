@@ -46,6 +46,8 @@ export class RaceDirector implements IRaceDirector {
   private stepCount = 0;
   private isRace = false;
   private isTimeTrial = false;
+  /** Street rules: no DRS, pit lane, flags, safety car, track-limit or contact penalties, radio. Just the race. */
+  private street = false;
   private playerCarId = 0;
 
   private startTimer = 0;
@@ -78,6 +80,7 @@ export class RaceDirector implements IRaceDirector {
     this.playerCarId = world.playerCarId;
     this.isRace = cfg.sessionType === 'race';
     this.isTimeTrial = cfg.mode === 'time-trial';
+    this.street = cfg.rules === 'street';
     this.rng = new Rng((hashString(cfg.circuitId + ':' + cfg.playerDriverId) ^ (Date.now() & 0x7fffffff)) >>> 0);
     this.gaps = new GapTables(world.track.length);
     this.stepCount = 0;
@@ -196,7 +199,7 @@ export class RaceDirector implements IRaceDirector {
     const race = this.state;
     if (!race || !this.isRace || race.phase !== 'idle') return;
     this.setPhase('formation');
-    this.startTimer = FORMATION_SECONDS;
+    this.startTimer = this.street ? 1.0 : FORMATION_SECONDS;
     this.rc('GRID FORMED — STARTING PROCEDURE UNDERWAY', 'info');
   }
 
@@ -349,7 +352,7 @@ export class RaceDirector implements IRaceDirector {
           this.setPhase('lights');
           race.lightsOn = 1;
           events.emit('race:lights', { lightsOn: 1 });
-          this.startTimer = TIMING.lightsIntervalSeconds;
+          this.startTimer = this.street ? 0.7 : TIMING.lightsIntervalSeconds;
         }
         break;
       case 'lights':
@@ -358,7 +361,8 @@ export class RaceDirector implements IRaceDirector {
           if (race.lightsOn < 5) {
             race.lightsOn++;
             events.emit('race:lights', { lightsOn: race.lightsOn });
-            this.startTimer = race.lightsOn === 5 ? this.rng.range(TIMING.lightsHoldMin, TIMING.lightsHoldMax) : TIMING.lightsIntervalSeconds;
+            // Street start: a plain count, no random hold.
+            this.startTimer = this.street ? (race.lightsOn === 5 ? 0.85 : 0.7) : race.lightsOn === 5 ? this.rng.range(TIMING.lightsHoldMin, TIMING.lightsHoldMax) : TIMING.lightsIntervalSeconds;
           } else {
             this.lightsOut();
           }
@@ -722,6 +726,7 @@ export class RaceDirector implements IRaceDirector {
   }
 
   private updateBlueFlags(cars: CarState[], now: number): void {
+    if (this.street) return;
     const race = this.state!;
     const entries = race.entries;
     const n = entries.length;
@@ -772,6 +777,7 @@ export class RaceDirector implements IRaceDirector {
   /* ────────────────────────────────────────── DRS ────────────────────────────────────────── */
 
   private updateDrs(rec: CarRecord, car: CarState, now: number, cars: CarState[]): void {
+    if (this.street) return;
     const race = this.state!;
     const track = this.track!;
     const e = rec.entry;
@@ -834,6 +840,7 @@ export class RaceDirector implements IRaceDirector {
   }
 
   private updateDrsEnabled(now: number): void {
+    if (this.street) return;
     const race = this.state!;
     const wet = this.sw!.env.weather.wetness;
     const enabled = race.phase === 'racing' && wet < 0.3 && (!this.isRace || race.leaderLap >= DRS.enabledFromLap);
@@ -848,6 +855,7 @@ export class RaceDirector implements IRaceDirector {
   /* ────────────────────────────────────────── pit stops ────────────────────────────────────────── */
 
   private updatePit(rec: CarRecord, car: CarState, dt: number, now: number): void {
+    if (this.street) return;
     const race = this.state!;
     const track = this.track!;
     const e = rec.entry;
@@ -1014,6 +1022,7 @@ export class RaceDirector implements IRaceDirector {
   }
 
   private onTrackLimits(rec: CarRecord, car: CarState, surface: SurfaceType, now: number): void {
+    if (this.street) return;
     const race = this.state!;
     const e = rec.entry;
     if (e.status !== 'racing' || car.track.inPitLane) return;
@@ -1071,7 +1080,7 @@ export class RaceDirector implements IRaceDirector {
       if (count >= 3) this.startVsc('MULTI-CAR INCIDENT', now);
     }
 
-    if (impulse <= FAULT_COLLISION) return;
+    if (this.street || impulse <= FAULT_COLLISION) return;
     if (rec.entry.status !== 'racing' || orec.entry.status !== 'racing') return;
     if (car.track.inPitLane || other.track.inPitLane) return;
     if (race.phase !== 'racing' && race.phase !== 'vsc') return;
@@ -1088,6 +1097,7 @@ export class RaceDirector implements IRaceDirector {
   }
 
   private onEngineFailure(carId: number): void {
+    if (this.street) return;
     const rec = this.records[carId];
     const sw = this.sw;
     if (!rec || !sw || !this.state || rec.entry.status !== 'racing') return;
@@ -1095,6 +1105,7 @@ export class RaceDirector implements IRaceDirector {
   }
 
   private maybeRandomFailure(rec: CarRecord, car: CarState, now: number): void {
+    if (this.street) return;
     const race = this.state!;
     const sw = this.sw!;
     if (!sw.config.randomEvents || car.isPlayer || race.phase !== 'racing') return;
@@ -1132,6 +1143,7 @@ export class RaceDirector implements IRaceDirector {
   }
 
   private startVsc(reason: string, now: number): void {
+    if (this.street) return;
     const race = this.state!;
     if (!this.isRace || race.phase !== 'racing') return;
     this.setPhase('vsc');
@@ -1143,6 +1155,7 @@ export class RaceDirector implements IRaceDirector {
   }
 
   private raiseYellow(sector: number, double: boolean, seconds: number): void {
+    if (this.street) return;
     if (sector < 0 || sector > 2) return;
     this.yellowTimer[sector] = Math.max(this.yellowTimer[sector], seconds);
     if (double) this.yellowDouble[sector] = true;
@@ -1354,6 +1367,7 @@ export class RaceDirector implements IRaceDirector {
   }
 
   private playerLapRadio(rec: CarRecord, now: number): void {
+    if (this.street) return;
     const race = this.state!;
     const e = rec.entry;
     if (!this.radio || e.status !== 'racing') return;
@@ -1385,6 +1399,7 @@ export class RaceDirector implements IRaceDirector {
   }
 
   private playerPeriodicRadio(now: number, cars: CarState[]): void {
+    if (this.street) return;
     const race = this.state!;
     const radio = this.radio;
     const rec = this.records[this.playerCarId];

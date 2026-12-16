@@ -1,6 +1,7 @@
 MIT License
 
-Copyright (c) 2026 BridgeMind
+Copyright (c) 2026 BridgeMind (APEX FORMULA: the simulation core this game is built on)
+Copyright (c) 2026 双指 GT contributors
 
 Permission is hereby granted, free of charge, to any person obtaining a copy
 of this software and associated documentation files (the "Software"), to deal
@@ -19,3 +20,8 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
+
+
+Track centreline data in src/core/trackdata.ts is derived from TUMFTM/racetrack-database
+(https://github.com/TUMFTM/racetrack-database), licensed under LGPL-3.0; see
+licenses/racetrack-database-LGPL-3.0.txt. It is kept in that one file so it can be replaced.

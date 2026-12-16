@@ -1,21 +1,78 @@
 <!doctype html>
-<html lang="en">
+<html lang="zh-CN">
   <head>
     <meta charset="UTF-8" />
-    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>APEX FORMULA</title>
+    <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover" />
+    <meta name="theme-color" content="#1a1420" />
+    <link rel="icon" href="data:," />
+    <title>拇指 GT · 黄昏赛道</title>
+    <meta name="claude:search" content="拇指 GT 是一款漫画画风的竖屏 3D 漂移赛车游戏。按住屏幕左右拉决定车尾甩多少，方向、反打、油门、手刹和换挡由自动车手完成，车辆使用真实物理。五条取自真实赛道线形的赛道，六台驱动形式不同的车。" />
     <style>
-      html, body { margin: 0; padding: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
-      #app { position: fixed; inset: 0; }
-      #game-canvas { position: absolute; inset: 0; width: 100%; height: 100%; display: block; }
-      #ui-root { position: absolute; inset: 0; pointer-events: none; }
-      #ui-root > * { pointer-events: auto; }
+      :root {
+        --ink: #1a1420;
+        --paper: #f4ecd8;
+        --hot: #ff5a36;
+        --sun: #ffc65a;
+        --teal: #2aa7a0;
+        --zh: "PingFang SC", "HarmonyOS Sans SC", "MiSans", "Noto Sans SC", "Source Han Sans SC", "Microsoft YaHei", "Heiti SC", system-ui, sans-serif;
+        --num: "DIN Condensed", "Bahnschrift", "Roboto Condensed", "Arial Narrow", "Helvetica Neue", Impact, var(--zh);
+      }
+      html,
+      body {
+        margin: 0;
+        padding: 0;
+        width: 100%;
+        height: 100%;
+        overflow: hidden;
+        background: var(--ink);
+        overscroll-behavior: none;
+        -webkit-text-size-adjust: 100%;
+      }
+      #app {
+        position: fixed;
+        inset: 0;
+        touch-action: none;
+      }
+      #view {
+        position: absolute;
+        inset: 0;
+        width: 100%;
+        height: 100%;
+        display: block;
+      }
+      #touch {
+        position: absolute;
+        inset: 0;
+        touch-action: none;
+      }
+      #ui {
+        position: absolute;
+        inset: 0;
+        pointer-events: none;
+      }
+      #ui .menu {
+        pointer-events: auto;
+      }
+      #boot {
+        position: absolute;
+        inset: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        text-align: center;
+        padding: 24px;
+        color: var(--sun);
+        font: 900 20px var(--zh);
+        background: var(--ink);
+      }
     </style>
   </head>
   <body>
     <div id="app">
-      <canvas id="game-canvas"></canvas>
-      <div id="ui-root"></div>
+      <canvas id="view"></canvas>
+      <div id="touch"></div>
+      <div id="ui"></div>
+      <div id="boot">正在铺山路…</div>
     </div>
     <script type="module" src="/src/main.ts"></script>
   </body>

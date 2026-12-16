@@ -12,7 +12,7 @@ import type { RacingLinePoint } from '../core/types';
 import { V_TOP, brakeAccel, cornerSpeed, driveAccel, paceMultEff, throttleCapFor } from './VehicleModel';
 
 const SPACING = 2;
-const EDGE_MARGIN = 1.6;
+const EDGE_MARGIN = 1.35;
 const KERB_ALLOWANCE = 0.3;
 const SLOW_CORNER_K = 1 / 70;
 const SCALES = [64, 44, 32, 22, 16, 11, 8, 6, 4, 3, 2, 1];
@@ -103,7 +103,7 @@ export class RacingLine {
     this.tmpB = new Float64Array(n);
     this.limitByMult = PACE_MULTS.map(() => new Float64Array(n));
     this.points = new Array(n);
-    for (let i = 0; i < n; i++) this.points[i] = { s: i * this.ds, lateral: 0, speed: 0, braking: false };
+    for (let i = 0; i < n; i++) this.points[i] = { s: i * this.ds, lateral: 0, speed: 0, braking: false, kappa: 0 };
 
     this.sampleTrack(track);
     this.optimise();
@@ -268,6 +268,7 @@ export class RacingLine {
       const p = this.points[i];
       p.speed = this.vProfile[i];
       p.braking = br;
+      p.kappa = this.kappa[i];
     }
   }
 

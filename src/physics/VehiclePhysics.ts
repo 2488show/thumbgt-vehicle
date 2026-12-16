@@ -3,7 +3,8 @@
  * Fixed-step (PHYSICS_DT) with SUBSTEPS internal substeps; zero allocations in step().
  */
 import * as THREE from 'three';
-import { CAR, GRAVITY, GRID_SIZE, WHEEL_LOCAL_POSITIONS, type TyreCompound } from '../core/constants';
+import { GRAVITY, GRID_SIZE, type TyreCompound } from '../core/constants';
+import { specOf } from '../core/cars';
 import { events } from '../core/events';
 import type { TrackProjection, TrackSpline } from '../core/track/TrackSpline';
 import type { Assists, CarEntryConfig, CarState, DriverInput, IVehiclePhysics, World } from '../core/types';
@@ -11,7 +12,7 @@ import { copyInput, createEmptyCarState } from '../core/world';
 import { finishCar, makeScratchSample, originOf, prepareCar, substepCar, updateAxes, type SimContext } from './CarSim';
 import { resolveCarPair, resolveWalls } from './Collisions';
 import { PhysCar } from './PhysCar';
-import { AERO, COM_HEIGHT, COM_Z, ENGINE, MISC, SUBSTEPS, SUSP } from './tuning';
+import { MISC, SUBSTEPS, WAKE, buildTune, type CarTune } from './tuning';
 
 type SessionWorld = Pick<World, 'trackDef' | 'track' | 'teams' | 'drivers' | 'teamById' | 'driverById' | 'config'>;
 
@@ -43,6 +44,7 @@ export class VehiclePhysics implements IVehiclePhysics {
   private ctx: SimContext | null = null;
   private readonly pairCooldown = new Float64Array(GRID_SIZE * GRID_SIZE);
   private time = 0;
+  private readonly tunes = new Map<string, CarTune>();
 
   /* ─────────────────────────────── session ─────────────────────────────── */
 
@@ -65,15 +67,24 @@ export class VehiclePhysics implements IVehiclePhysics {
     for (const e of entries) {
       const st = createEmptyCarState(e.carId, e.driverId, e.teamId, e.isPlayer, e.compound);
       st.gridPosition = e.gridPosition;
-      st.fuel = isRace ? 105 : 30;
-      for (const w of st.wheels) w.temp = 85; // out of the blankets
       const team = world.teamById[e.teamId] ?? world.teams[0];
       const driver = world.driverById[e.driverId] ?? world.drivers[0];
-      const car = new PhysCar(st, team, driver, DEFAULT_ASSISTS);
-      car.aeroFactor = 1 - AERO.aeroPerfSlope * (1 - team.performance.aero);
-      car.powerFactor = 1 - ENGINE.powerPerfSlope * (1 - team.performance.power);
+      const spec = specOf(team.carId);
+      let tune = this.tunes.get(spec.id);
+      if (!tune) {
+        tune = buildTune(spec);
+        this.tunes.set(spec.id, tune);
+      }
+      st.specId = spec.id;
+      st.fuel = isRace ? spec.fuel : spec.fuel * 0.6;
+      st.engine.idleRpm = tune.ENGINE.idle;
+      st.engine.maxRpm = tune.ENGINE.limiter;
+      st.engine.gears = tune.gears;
+      st.engine.rpm = tune.ENGINE.idle;
+      for (const w of st.wheels) w.temp = tune.TYRE.startTemp;
+      const car = new PhysCar(st, team, driver, DEFAULT_ASSISTS, tune);
       const weight = car.mass * GRAVITY;
-      for (let i = 0; i < 4; i++) car.preload[i] = weight * (i < 2 ? SUSP.frontShare : 1 - SUSP.frontShare) * 0.5;
+      for (let i = 0; i < 4; i++) car.preload[i] = weight * (i < 2 ? tune.SUSP.frontShare : 1 - tune.SUSP.frontShare) * 0.5;
       this.cars[e.carId] = car;
       this.states[e.carId] = st;
       this.placeAt(car, world.track.wrapS(-20 - 8 * e.carId), 0, true);
@@ -118,7 +129,10 @@ export class VehiclePhysics implements IVehiclePhysics {
       const car = cars[i];
       if (!car) continue;
       if (ctx.phaseFrozen && !car.state.chassis.held) car.state.chassis.held = true;
-      if (car.state.input.reset) this.resetCar(i);
+      if (car.state.input.reset || car.wantReset) {
+        car.wantReset = false;
+        this.resetCar(i);
+      }
     }
 
     this.computeNeighbours();
@@ -165,7 +179,11 @@ export class VehiclePhysics implements IVehiclePhysics {
     events.emit('car:collision', { carId: b.state.id, withCar: a.state.id, impulse, point: cb.point.clone(), normal: cb.normal.clone() });
   }
 
-  /** Slipstream (drag reduction directly behind a car) and dirty air (front downforce loss following through corners). */
+  /**
+   * Slipstream and dirty air. A car punches a hole in the air that trails behind it along its own direction of
+   * travel, widening and filling back in with distance. Sitting in that hole cuts drag (and the air the wings and
+   * radiator see); following through a corner in it costs front downforce.
+   */
   private computeNeighbours(): void {
     const cars = this.cars;
     const track = this.track!;
@@ -175,7 +193,7 @@ export class VehiclePhysics implements IVehiclePhysics {
       if (!car) continue;
       updateAxes(car);
     }
-    const range = AERO.slipstreamRange;
+    const range = WAKE.range;
     for (let i = 0; i < n; i++) {
       const car = cars[i];
       if (!car) continue;
@@ -183,38 +201,45 @@ export class VehiclePhysics implements IVehiclePhysics {
       car.dirtyAir = 0;
       const st = car.state;
       const speed = st.speed;
-      if (car.frozen || speed < 10) continue;
+      if (car.frozen || speed < 12) continue;
       const curv = Math.abs(track.sample(st.track.s, _sample).curvature);
       const cornering = curv > 0.003 ? Math.min(1, curv / 0.012) : 0;
-      const gapDist = speed * AERO.dirtyAirTime;
+      const gapDist = speed * WAKE.dirtyAirTime;
       let slip = 0;
       let dirty = 0;
       for (let j = 0; j < n; j++) {
         if (j === i) continue;
         const other = cars[j];
         if (!other || other.parked || other.ghostTimer > 0) continue;
-        const dx = other.com.x - car.com.x;
-        const dz = other.com.z - car.com.z;
-        const d2 = dx * dx + dz * dz;
-        if (d2 < range * range) {
-          const along = dx * car.fwd.x + dz * car.fwd.z;
-          if (along > 3) {
-            const latOff = Math.abs(dx * car.left.x + dz * car.left.z);
-            const overlap = Math.min(1, Math.max(0, (2.6 - latOff) / 1.6));
-            const f = (1 - along / range) * overlap;
-            if (f > slip) slip = f;
-          }
-        }
+        const ov = other.state.velocity;
+        const oSpeed = Math.sqrt(ov.x * ov.x + ov.z * ov.z);
+        if (oSpeed < 12) continue;
+        // Position of this car in the wake frame of the other: `behind` along the other's direction of travel.
+        const dx = car.com.x - other.com.x;
+        const dz = car.com.z - other.com.z;
+        if (dx * dx + dz * dz > range * range) continue;
+        const ux = ov.x / oSpeed;
+        const uz = ov.z / oSpeed;
+        const behind = -(dx * ux + dz * uz) - other.tune.halfLength - car.tune.halfLength;
+        if (behind < -1 || behind > range) continue;
+        const d = Math.max(0, behind);
+        const across = Math.abs(dx * -uz + dz * ux);
+        const half = WAKE.halfWidth + WAKE.spread * d;
+        const overlap = Math.exp(-(across * across) / (half * half));
+        // A wake only helps a car that is travelling with it, and a faster hole is a deeper hole.
+        const withIt = Math.max(0, (car.fwd.x * ux + car.fwd.z * uz));
+        const depth = Math.exp(-d / (range * 0.42)) * overlap * withIt * Math.min(1, oSpeed / 30);
+        if (depth > slip) slip = depth;
         if (cornering > 0) {
           const ds = track.deltaS(st.track.s, other.state.track.s);
-          if (ds > 0 && ds < gapDist && Math.abs(other.state.track.lateral - st.track.lateral) < 6) {
+          if (ds > 0 && ds < gapDist && Math.abs(other.state.track.lateral - st.track.lateral) < 5) {
             const f = (1 - ds / gapDist) * cornering;
             if (f > dirty) dirty = f;
           }
         }
       }
-      car.slipstream = slip * AERO.slipstreamMax;
-      car.dirtyAir = dirty * AERO.dirtyAirMax;
+      car.slipstream = slip * WAKE.max;
+      car.dirtyAir = dirty * WAKE.dirtyAirMax;
     }
   }
 
@@ -242,7 +267,7 @@ export class VehiclePhysics implements IVehiclePhysics {
       st.tyres.gripFactor = 1;
       for (const w of st.wheels) {
         w.wear = 0;
-        w.temp = 85;
+        w.temp = c.tune.TYRE.startTemp;
       }
     }
     if (opts.repair) {
@@ -255,7 +280,7 @@ export class VehiclePhysics implements IVehiclePhysics {
       st.engine.health = 1;
       c.failed = false;
     }
-    if (this.world && this.world.config.sessionType !== 'race') st.fuel = Math.max(st.fuel, 30);
+    if (this.world && this.world.config.sessionType !== 'race') st.fuel = Math.max(st.fuel, c.tune.spec.fuel * 0.6);
   }
 
   resetCar(carId: number, s?: number): void {
@@ -269,6 +294,7 @@ export class VehiclePhysics implements IVehiclePhysics {
     }
     this.placeAt(c, track.wrapS(at), 0, false);
     c.state.engine.gear = 1;
+    c.targetGear = 1;
     c.ghostTimer = MISC.resetGhostSeconds;
     events.emit('car:reset', { carId });
   }
@@ -287,6 +313,7 @@ export class VehiclePhysics implements IVehiclePhysics {
     const g = track.gridSlot(slot);
     this.placePose(c, g.position, g.quaternion, g.s, g.lateral, true);
     c.state.engine.gear = 1;
+    c.targetGear = 1;
   }
 
   placeInPitBox(carId: number, boxIndex: number): void {
@@ -319,10 +346,11 @@ export class VehiclePhysics implements IVehiclePhysics {
     st.position.copy(position);
     st.quaternion.copy(quaternion);
     updateAxes(car);
-    car.com.copy(position).addScaledVector(car.up, COM_HEIGHT).addScaledVector(car.fwd, COM_Z);
+    car.com.copy(position).addScaledVector(car.up, car.tune.comHeight).addScaledVector(car.fwd, car.tune.comZ);
     st.velocity.set(0, 0, 0);
     st.angularVelocity.set(0, 0, 0);
     car.prevVel.set(0, 0, 0);
+    car.accelW.set(0, 0, 0);
     car.accelSmooth.set(0, 0, 0);
     st.localAccel.set(0, 0, 0);
     st.speed = 0;
@@ -335,8 +363,27 @@ export class VehiclePhysics implements IVehiclePhysics {
     car.absFactor.fill(1);
     car.steer = 0;
     car.shiftTimer = 0;
+    car.clutchOpen = false;
     car.tcFactor = 1;
     car.brakeHold = 0;
+    car.boost = 0;
+    car.autoBrakeLevel = 0;
+    car.autoThrottleLevel = 0;
+    car.handbrakeTimer = 0;
+    car.handbrake = 0;
+    car.stuckTimer = 0;
+    car.steerInPrev = 0;
+    car.steerRate = 0;
+    car.betaPrev = 0;
+    car.betaRate = 0;
+    car.boostTimer = 0;
+    car.boostLevel = 0;
+    car.driftCharge = 0;
+    car.arcSlide = 0;
+    car.arcKicked = false;
+    car.pilotEase = 0;
+    car.betaSRate = 0;
+    car.reflected.fill(0);
     car.minClearance = 1;
     car.kerbWheels = 0;
     car.anyContact = true;
@@ -360,14 +407,14 @@ export class VehiclePhysics implements IVehiclePhysics {
     st.chassis.kerbRumble = 0;
     st.collision.active = false;
     st.collision.impulse = 0;
-    st.engine.rpm = ENGINE.idle;
+    st.engine.rpm = car.tune.ENGINE.idle;
     st.engine.limiter = false;
     st.engine.powerKw = 0;
     originOf(car, _pt);
     for (let i = 0; i < 4; i++) {
       const w = st.wheels[i];
-      const wl = WHEEL_LOCAL_POSITIONS[i];
-      w.worldPos.copy(_pt).addScaledVector(car.left, wl[0]).addScaledVector(car.fwd, wl[2]).addScaledVector(car.up, CAR.wheelRadius);
+      const wl = car.tune.wl[i];
+      w.worldPos.copy(_pt).addScaledVector(car.left, wl[0]).addScaledVector(car.fwd, wl[2]).addScaledVector(car.up, car.tune.R);
       w.suspensionTravel = 0;
       w.spinRate = 0;
       w.steerAngle = 0;
