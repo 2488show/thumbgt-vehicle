@@ -16,6 +16,7 @@
  * 三角形：两人合计约 4.8k（原来约 2.9k），见 `SeatedCrewKit.triangles`。
  */
 import * as THREE from 'three';
+import { visQuality } from '../quality';
 import { Acc, V, between, clamp, eul, lin, loft, mat, mix, rotAbout, sweep, type RGB } from './geom';
 
 /** CarMesh 的 BodyFrame 里我们用到的那几项（不直接引用 CarMesh，免得循环依赖）。 */
@@ -371,6 +372,8 @@ function buildSeated(acc: Acc, o: SeatedCrewOpts, x: number, driver: boolean): P
   const shZ = head.z - 0.07;
   const hip = V(x, F.hipY, F.seatZ - 0.04);
   const neck = V(x, head.y - 0.12, head.z - 0.025);
+  // 低档：头盔和躯干截面少一些（约省 30%）。
+  const low = visQuality() === 'low';
   const suit = pal.suit;
 
   /* 躯干：放样。局部原点在胯，截面沿 胯→肩 插值。 */
@@ -393,7 +396,7 @@ function buildSeated(acc: Acc, o: SeatedCrewOpts, x: number, driver: boolean): P
     ringAt(0.96, 0.15, 0.095, 0, 2.2),
     ringAt(1.02, 0.075, 0.062, 0, 2),
   ];
-  const torso = loft(rings, 20, true, true);
+  const torso = loft(rings, low ? 14 : 20, true, true);
   const ty = (p: THREE.Vector3): number => p.y / sh.y;
   acc.geo(
     torso,
@@ -464,7 +467,7 @@ function buildSeated(acc: Acc, o: SeatedCrewOpts, x: number, driver: boolean): P
   }
 
   /* 头盔。 */
-  addHelmet(acc, pal, mat(head), HEAD, driver, 1);
+  addHelmet(acc, pal, mat(head), HEAD, driver, low ? 0.7 : 1);
 
   /* 手臂：上臂随上身动（BODY），前臂和手不动。袖子外侧三道纵条纹。 */
   const arm = (s: number, sh0: THREE.Vector3, elbow: THREE.Vector3, hand: THREE.Vector3, handOut: THREE.Vector3): void => {
