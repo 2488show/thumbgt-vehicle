@@ -157,6 +157,8 @@ export class TrackSpline {
   private loose: Loose[] = [];
   /** True if any feature varies across the width (heightAt then depends on lateral). */
   readonly hasLateralRelief: boolean;
+  /** [戊] Washboard stretches (for the scenery to draw their ripples). */
+  readonly washboards: { s0: number; len: number; wavelength: number }[];
 
   constructor(def: TrackDefinition) {
     this.def = def;
@@ -206,6 +208,7 @@ export class TrackSpline {
     }
     for (const z of def.looseZones ?? []) this.loose.push({ s0: resolveS(z.cp, z.at), len: z.len, side: z.side });
     this.hasLateralRelief = this.lateralRelief.length > 0;
+    this.washboards = along.filter((r) => r.kind === 'washboard').map((r) => ({ s0: r.s0, len: r.len, wavelength: r.side || 2 }));
     if (along.length) {
       const sp = this.length / count;
       for (let k = 0; k < count; k++) positions[k].y += reliefAlong(along, k * sp, this.length);
@@ -468,9 +471,12 @@ export class TrackSpline {
         const env = ease(x / ramp) * ease((r.len - x) / ramp);
         h += r.amp * env * clamp(lateral, -8, 8);
       } else {
-        // One-sided bumps: lumps of a few metres on one half, fading in from just off the centre line.
+        // One-sided bumps: lumps of a few metres on one half, fading in from just off the centre line and out at the
+        // road edge.
         const ramp = Math.min(6, r.len / 3);
-        const env = ease(x / ramp) * ease((r.len - x) / ramp) * ease((lateral * r.side - 0.3) / 1.2);
+        const hw = this.sampleAt(s).width / 2;
+        const across = lateral * r.side;
+        const env = ease(x / ramp) * ease((r.len - x) / ramp) * ease((across - 0.3) / 1.2) * ease((hw + 0.6 - across) / 0.8);
         if (env <= 0) continue;
         const wave = 0.5 - 0.5 * Math.cos((x * TAU2) / 5.5) * (0.7 + 0.3 * Math.cos((x * TAU2) / 13));
         h += r.amp * env * wave;

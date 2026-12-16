@@ -46,6 +46,118 @@ const scratch = (): TrackSample => ({
   cpIndex: 0,
 });
 
+/* ── [戊] Hot loops of the scenery build, kept small and separate so the engine compiles them on their own. ── */
+
+/** Bilinear read of a field on a lattice of spacing `g`, `nx` × `nz` cells from (x0, z0). */
+function latticeRead(f: Float32Array | Float64Array, x0: number, z0: number, g: number, nx: number, nz: number, x: number, z: number): number {
+  const fx = Math.min(nx, Math.max(0, (x - x0) / g));
+  const fz = Math.min(nz, Math.max(0, (z - z0) / g));
+  const ix = Math.min(nx - 1, Math.floor(fx));
+  const iz = Math.min(nz - 1, Math.floor(fz));
+  const u = fx - ix;
+  const v = fz - iz;
+  const n00 = iz * (nx + 1) + ix;
+  const n01 = n00 + nx + 1;
+  return (f[n00] * (1 - u) + f[n00 + 1] * u) * (1 - v) + (f[n01] * (1 - u) + f[n01 + 1] * u) * v;
+}
+
+/** Distance from each lattice node to the nearest of every `step`-th centre point. */
+function minDistField(X: Float32Array, Z: Float32Array, n: number, step: number, x0: number, z0: number, g: number, nx: number, nz: number): Float32Array {
+  const out = new Float32Array((nx + 1) * (nz + 1));
+  for (let iz = 0; iz <= nz; iz++) {
+    const z = z0 + iz * g;
+    for (let ix = 0; ix <= nx; ix++) {
+      const x = x0 + ix * g;
+      let m = 1e12;
+      for (let i = 0; i < n; i += step) {
+        const dx = X[i] - x;
+        const dz = Z[i] - z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < m) m = d2;
+      }
+      out[iz * (nx + 1) + ix] = Math.sqrt(m);
+    }
+  }
+  return out;
+}
+
+/** Inverse-distance weight 1/(d² + 40)^1.5 times the far side of a smooth cut-off between r1 and r2. */
+function farField(c: Float64Array, x0: number, z0: number, g: number, nx: number, nz: number, r1: number, r2: number): [Float64Array, Float64Array] {
+  const W = new Float64Array((nx + 1) * (nz + 1));
+  const Hs = new Float64Array((nx + 1) * (nz + 1));
+  const a2 = r1 * r1;
+  const b2 = r2 * r2;
+  for (let iz = 0; iz <= nz; iz++) {
+    const z = z0 + iz * g;
+    for (let ix = 0; ix <= nx; ix++) {
+      const x = x0 + ix * g;
+      let sw = 0;
+      let sh = 0;
+      for (let k = 0; k < c.length; k += 3) {
+        const dx = c[k] - x;
+        const dz = c[k + 1] - z;
+        const d2 = dx * dx + dz * dz;
+        if (d2 < a2) continue;
+        const q = d2 + 40;
+        let w = 1 / (q * Math.sqrt(q));
+        if (d2 < b2) {
+          const f = (Math.sqrt(d2) - r1) / (r2 - r1);
+          w *= f * f * (3 - 2 * f);
+        }
+        sw += w;
+        sh += w * c[k + 2];
+      }
+      W[iz * (nx + 1) + ix] = sw;
+      Hs[iz * (nx + 1) + ix] = sh;
+    }
+  }
+  return [W, Hs];
+}
+
+/** The near side of the same weights, summed over the listed control points; result in out[0] (Σw), out[1] (Σw·h). */
+function nearSum(c: Float64Array, list: Int32Array, x: number, z: number, r1: number, r2: number, out: Float64Array): void {
+  const a2 = r1 * r1;
+  const b2 = r2 * r2;
+  let sw = 0;
+  let sh = 0;
+  for (let q = 0; q < list.length; q++) {
+    const k = list[q];
+    const dx = c[k] - x;
+    const dz = c[k + 1] - z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 >= b2) continue;
+    const qq = d2 + 40;
+    let w = 1 / (qq * Math.sqrt(qq));
+    if (d2 > a2) {
+      const f = (Math.sqrt(d2) - r1) / (r2 - r1);
+      w *= 1 - f * f * (3 - 2 * f);
+    }
+    sw += w;
+    sh += w * c[k + 2];
+  }
+  out[0] = sw;
+  out[1] = sh;
+}
+const _ws = new Float64Array(2);
+
+/** Index (into X/Z) of the nearest listed centre point, and its squared distance in out[0]. */
+function nearestOf(X: Float32Array, Z: Float32Array, list: Int32Array, x: number, z: number, out: Float64Array): number {
+  let best = 1e12;
+  let bi = 0;
+  for (let k = 0; k < list.length; k++) {
+    const i = list[k];
+    const dx = X[i] - x;
+    const dz = Z[i] - z;
+    const d2 = dx * dx + dz * dz;
+    if (d2 < best) {
+      best = d2;
+      bi = i;
+    }
+  }
+  out[0] = best;
+  return bi;
+}
+
 export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): TrackScene => {
   const group = new THREE.Group();
   const disposables: { dispose(): void }[] = [];
@@ -66,6 +178,10 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   const BL = new Float32Array(N);
   const BR = new Float32Array(N);
   const K = new Float32Array(N);
+  const S = new Float32Array(N);
+  // Loose road (gravel) on each half of the road at each section.
+  const looseL = new Uint8Array(N);
+  const looseR = new Uint8Array(N);
   const kerbL: boolean[] = [];
   const kerbR: boolean[] = [];
   const sideL: Side[] = [];
@@ -73,6 +189,9 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   const corridor = { kind: 'track' as const, minLateral: 0, maxLateral: 0 };
   for (let i = 0; i < N; i++) {
     track.sample(i * ds, sm);
+    S[i] = i * ds;
+    looseL[i] = track.looseAt(i * ds, 1);
+    looseR[i] = track.looseAt(i * ds, -1);
     X[i] = sm.position.x;
     Y[i] = sm.position.y;
     Z[i] = sm.position.z;
@@ -90,9 +209,16 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     sideR.push((cp.sideR as Side) ?? 'trees');
   }
   const W = (i: number): number => ((i % N) + N) % N;
+  // Height across the width (crossfall, one-sided bumps) comes from the same function the tyres use.
+  // (Only sections where some feature varies across the width pay for the lookup.)
+  const latOn = new Uint8Array(N);
+  if (track.hasLateralRelief) {
+    for (let i = 0; i < N; i++) if (track.reliefAcross(S[i], 4) !== 0 || track.reliefAcross(S[i], -4) !== 0) latOn[W(i - 1)] = latOn[i] = latOn[W(i + 1)] = 1;
+  }
+  const across = (j: number, lat: number): number => (latOn[j] ? track.reliefAcross(S[j], lat) : 0);
   const P = (i: number, lat: number, y = 0): THREE.Vector3 => {
     const j = W(i);
-    return new THREE.Vector3(X[j] + LX[j] * lat, Y[j] + y, Z[j] + LZ[j] * lat);
+    return new THREE.Vector3(X[j] + LX[j] * lat, Y[j] + across(j, lat) + y, Z[j] + LZ[j] * lat);
   };
 
   // How much of a rock cut stands on each side (0..1, eased across changes of scenery), and how tall it is.
@@ -121,42 +247,120 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     ctrl.push(X[i] + LX[i] * oL, Z[i] + LZ[i] * oL, Y[i] + sideBias(sideL[i]));
     ctrl.push(X[i] - LX[i] * oR, Z[i] - LZ[i] * oR, Y[i] + sideBias(sideR[i]));
   }
-  const nearestCentre = (x: number, z: number): { i: number; d: number } => {
-    let best = 1e12;
-    let bi = 0;
-    for (let i = 0; i < N; i += 2) {
-      const dx = X[i] - x;
-      const dz = Z[i] - z;
-      const d2 = dx * dx + dz * dz;
-      if (d2 < best) {
-        best = d2;
-        bi = i;
-      }
-    }
-    return { i: bi, d: Math.sqrt(best) };
-  };
   const smooth = (a: number, b: number, x: number): number => {
     const t = Math.min(1, Math.max(0, (x - a) / (b - a)));
     return t * t * (3 - 2 * t);
   };
-  const heightAt = (x: number, z: number): number => {
-    let sw = 0;
-    let sh = 0;
-    let dmin = 1e12;
-    for (let k = 0; k < ctrl.length; k += 3) {
-      const dx = ctrl[k] - x;
-      const dz = ctrl[k + 1] - z;
+
+  /*
+   * [戊] Spatial lookups. Building the scenery used to visit every centre point and every height control point for
+   * each terrain vertex and tree (0.3-0.6 s on a desktop, 0.5-1.5 s on a phone). Now:
+   *  - nearest centre point: each 24 m cell keeps the short list of centre points that can be nearest to anywhere in it;
+   *  - terrain height: the inverse-distance weights are split by a smooth cut-off into a near part (summed exactly over
+   *    the control points close to the cell) and a far part (smooth, interpolated from a 24 m lattice).
+   */
+  const G = 24;
+  const gb = track.bounds;
+  const gPad = 520;
+  const gx0 = gb.min.x - gPad;
+  const gz0 = gb.min.z - gPad;
+  const gnx = Math.ceil((gb.max.x - gb.min.x + 2 * gPad) / G);
+  const gnz = Math.ceil((gb.max.z - gb.min.z + 2 * gPad) / G);
+  const halfDiag = (G * Math.SQRT2) / 2;
+  const cellOf = (x: number, z: number): number => {
+    const ix = Math.min(gnx - 1, Math.max(0, Math.floor((x - gx0) / G)));
+    const iz = Math.min(gnz - 1, Math.max(0, Math.floor((z - gz0) / G)));
+    return iz * gnx + ix;
+  };
+  const centreIdx: number[] = [];
+  for (let i = 0; i < N; i += 2) centreIdx.push(i);
+  const nearLists: (Int32Array | undefined)[] = new Array(gnx * gnz);
+  const nearListOf = (cell: number): Int32Array => {
+    let list = nearLists[cell];
+    if (list) return list;
+    const cx = gx0 + ((cell % gnx) + 0.5) * G;
+    const cz = gz0 + (Math.floor(cell / gnx) + 0.5) * G;
+    let m = 1e12;
+    const d2s = new Float64Array(centreIdx.length);
+    for (let k = 0; k < centreIdx.length; k++) {
+      const i = centreIdx[k];
+      const dx = X[i] - cx;
+      const dz = Z[i] - cz;
       const d2 = dx * dx + dz * dz;
-      if (d2 < dmin) dmin = d2;
-      const w = 1 / ((d2 + 40) * Math.sqrt(d2 + 40));
-      sw += w;
-      sh += w * ctrl[k + 2];
+      d2s[k] = d2;
+      if (d2 < m) m = d2;
     }
-    const d = Math.sqrt(dmin);
+    const lim = (Math.sqrt(m) + 2 * halfDiag + 0.01) ** 2;
+    const keep: number[] = [];
+    for (let k = 0; k < centreIdx.length; k++) if (d2s[k] <= lim) keep.push(centreIdx[k]);
+    list = Int32Array.from(keep);
+    nearLists[cell] = list;
+    return list;
+  };
+  const nearestCentre = (x: number, z: number): { i: number; d: number } => {
+    const i = nearestOf(X, Z, nearListOf(cellOf(x, z)), x, z, _ws);
+    return { i, d: Math.sqrt(_ws[0]) };
+  };
+
+  // Inverse-distance weights, split into a near part with compact support and a smooth far part.
+  const R1 = 45;
+  const R2 = 110;
+  const nCtrl = ctrl.length / 3;
+  const ctrlA = Float64Array.from(ctrl);
+  /** Bilinear read of a field on a lattice of spacing `g` with `nxL` × `nzL` cells from (gx0, gz0). */
+  const lattice = (f: Float32Array | Float64Array, g: number, nxL: number, nzL: number, x: number, z: number): number => latticeRead(f, gx0, gz0, g, nxL, nzL, x, z);
+  // The far part of the weights changes slowly, and so does the distance to the road far from it: both live on a
+  // lattice twice as coarse as the cells.
+  const GF = 2 * G;
+  const fnx = Math.ceil(gnx / 2);
+  const fnz = Math.ceil(gnz / 2);
+  const r1 = R1 * R1;
+  const r2 = R2 * R2;
+  const nodeD = minDistField(X, Z, N, 3, gx0, gz0, GF, fnx, fnz);
+  const [farW, farH] = flat ? [new Float64Array(1), new Float64Array(1)] : farField(ctrlA, gx0, gz0, GF, fnx, fnz, R1, R2);
+  /** Rough distance to the centre line (exact at the lattice nodes, within a cell size between them). */
+  const roughDist = (x: number, z: number): number => lattice(nodeD, GF, fnx, fnz, x, z);
+  const ctrlLists: (Int32Array | undefined)[] = new Array(gnx * gnz);
+  const ctrlListOf = (cell: number): Int32Array => {
+    let list = ctrlLists[cell];
+    if (list) return list;
+    const cx = gx0 + ((cell % gnx) + 0.5) * G;
+    const cz = gz0 + (Math.floor(cell / gnx) + 0.5) * G;
+    const lim = (R2 + halfDiag) ** 2;
+    const keep: number[] = [];
+    for (let k = 0; k < nCtrl; k++) {
+      const dx = ctrlA[k * 3] - cx;
+      const dz = ctrlA[k * 3 + 1] - cz;
+      if (dx * dx + dz * dz <= lim) keep.push(k * 3);
+    }
+    list = Int32Array.from(keep);
+    ctrlLists[cell] = list;
+    return list;
+  };
+  /** Terrain height given the distance to the centre line and the barrier reach there. */
+  const heightFrom = (x: number, z: number, dCentre: number, reach: number): number => {
+    // Distance to the nearest height control point (centre line, or the side points reach + 26 m out).
+    const side = reach + 26;
+    const d = dCentre <= side ? Math.min(dCentre, side - dCentre) : dCentre - side;
     // Flat ground: a field just below the road, hills only well away from it.
     if (flat) return -0.3 + smooth(130, 420, d) * (8 + 24 * (noise2(x / 120, z / 120) * 0.5 + 0.5) + 60 * smooth(260, 620, d));
+    let sw = lattice(farW, GF, fnx, fnz, x, z);
+    let sh = lattice(farH, GF, fnx, fnz, x, z);
+    if (dCentre < R2 + reach + 40) {
+      nearSum(ctrlA, ctrlListOf(cellOf(x, z)), x, z, R1, R2, _ws);
+      sw += _ws[0];
+      sh += _ws[1];
+    }
     const far = smooth(45, 260, d);
-    return sh / sw + noise2(x / 23, z / 23) * 1.6 * smooth(8, 40, d) + far * (16 + 26 * (noise2(x / 120, z / 120) * 0.5 + 0.5) + 60 * smooth(200, 520, d));
+    return sh / Math.max(sw, 1e-12) + noise2(x / 23, z / 23) * 1.6 * smooth(8, 40, d) + far * (16 + 26 * (noise2(x / 120, z / 120) * 0.5 + 0.5) + 60 * smooth(200, 520, d));
+  };
+  /** Far from the road (beyond `FAR` m) the exact nearest-point search is skipped. */
+  const FAR = 150;
+  const heightAt = (x: number, z: number): number => {
+    const r = roughDist(x, z);
+    if (r > FAR + G) return heightFrom(x, z, r, 7);
+    const near = nearestCentre(x, z);
+    return heightFrom(x, z, near.d, Math.max(BL[near.i], BR[near.i]));
   };
 
   /* ── road, paint, verges, barriers ── */
@@ -186,19 +390,53 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     }
   };
   const kerbW = TRACK.kerbWidth;
-  // Asphalt, with a slightly darker band where the cars run.
-  ribbon((i) => HW[i], (i) => HW[i] * 0.42, 0, () => cAsphalt);
-  ribbon((i) => HW[i] * 0.42, (i) => -HW[i] * 0.42, 0, () => cAsphaltDark);
-  ribbon((i) => -HW[i] * 0.42, (i) => -HW[i], 0, () => cAsphalt);
-  // Edge lines and the ink that outlines the road.
-  ribbon((i) => HW[i] - 0.22, (i) => HW[i] - 0.38, 0.02, () => cPaint);
-  ribbon((i) => -HW[i] + 0.38, (i) => -HW[i] + 0.22, 0.02, () => cPaint);
+  // Asphalt, with a slightly darker band where the cars run. Loose road is gravel: lighter, blotchy, two worn ruts.
+  const cGravel = lin(PAL.gravel);
+  const cGravelDark = lin(PAL.gravelDark);
+  const cGravelLight = lin(PAL.gravelLight);
+  const anyLoose = looseL.some((v) => v) || looseR.some((v) => v);
+  const gravelTone = (i: number, seed: number): RGB => {
+    const n = noise2((i * ds) / 5.5, seed);
+    return n > 0.35 ? cGravelLight : n < -0.4 ? cGravelDark : cGravel;
+  };
+  const loose = (i: number, side: number): boolean => (side > 0 ? looseL[i] : looseR[i]) === 1;
+  const tarmacOr = (side: number, c: RGB, seed: number) => (i: number): RGB => (loose(i, side) ? gravelTone(i, seed) : c);
+  ribbon((i) => HW[i], (i) => HW[i] * 0.42, 0, tarmacOr(1, cAsphalt, 1.1));
+  ribbon((i) => HW[i] * 0.42, () => 0, 0, tarmacOr(1, cAsphaltDark, 2.3));
+  ribbon(() => 0, (i) => -HW[i] * 0.42, 0, tarmacOr(-1, cAsphaltDark, 3.7));
+  ribbon((i) => -HW[i] * 0.42, (i) => -HW[i], 0, tarmacOr(-1, cAsphalt, 4.1));
+  if (anyLoose) {
+    // Ruts worn by the cars, darker, where the wheels run.
+    for (const c of [2.1, 0.5, -0.5, -2.1]) ribbon(() => c + 0.35, () => c - 0.35, 0.012, (i) => (loose(i, c) ? cGravelDark : null));
+  }
+  // Edge lines and the ink that outlines the road (no paint on gravel).
+  ribbon((i) => HW[i] - 0.22, (i) => HW[i] - 0.38, 0.02, (i) => (loose(i, 1) ? null : cPaint));
+  ribbon((i) => -HW[i] + 0.38, (i) => -HW[i] + 0.22, 0.02, (i) => (loose(i, -1) ? null : cPaint));
   ribbon((i) => HW[i] + 0.02, (i) => HW[i] - 0.1, 0.022, () => cInk);
   ribbon((i) => -HW[i] + 0.1, (i) => -HW[i] - 0.02, 0.022, () => cInk);
   // Centre line: dashes on the straights, solid double line through the corners.
-  if (!flat) ribbon((i) => 0.09, () => -0.09, 0.02, (i) => (Math.abs(K[i]) > 1 / 120 ? null : i % 5 < 2 ? cYellow : null));
-  if (!flat) ribbon(() => 0.2, () => 0.08, 0.02, (i) => (Math.abs(K[i]) > 1 / 120 ? cYellow : null));
-  if (!flat) ribbon(() => -0.08, () => -0.2, 0.02, (i) => (Math.abs(K[i]) > 1 / 120 ? cYellow : null));
+  const painted = (i: number): boolean => !looseL[i] && !looseR[i];
+  if (!flat) ribbon((i) => 0.09, () => -0.09, 0.02, (i) => (!painted(i) || Math.abs(K[i]) > 1 / 120 ? null : i % 5 < 2 ? cYellow : null));
+  if (!flat) ribbon(() => 0.2, () => 0.08, 0.02, (i) => (painted(i) && Math.abs(K[i]) > 1 / 120 ? cYellow : null));
+  if (!flat) ribbon(() => -0.08, () => -0.2, 0.02, (i) => (painted(i) && Math.abs(K[i]) > 1 / 120 ? cYellow : null));
+  // Washboard: a dark line in every trough, so the ripples read from the driver's seat.
+  for (const wb of track.washboards) {
+    for (let x = wb.wavelength; x < wb.len - wb.wavelength; x += wb.wavelength) {
+      const s0 = wb.s0 + x - 0.18;
+      const s1 = wb.s0 + x + 0.18;
+      const hw = track.sample(s0, sm).width / 2 - 0.15;
+      const a = track.trackToWorld(s0, hw);
+      const b = track.trackToWorld(s0, -hw);
+      const c = track.trackToWorld(s1, -hw);
+      const d = track.trackToWorld(s1, hw);
+      // On the drawn road, which is sampled every `ds` metres and so does not show each ripple.
+      const f = track.wrapS(wb.s0 + x) / ds;
+      const i0 = Math.floor(f);
+      const y = Y[W(i0)] + (Y[W(i0 + 1)] - Y[W(i0)]) * (f - i0) + 0.016;
+      for (const q of [a, b, c, d]) q.y = y;
+      soup.quad(a, b, c, d, cGravelDark);
+    }
+  }
   // Apex strips.
   ribbon((i) => HW[i] + kerbW, (i) => HW[i], 0.012, (i) => (kerbL[i] ? ((i >> 1) % 2 ? cRed : cPaint) : null));
   ribbon((i) => -HW[i], (i) => -HW[i] - kerbW, 0.012, (i) => (kerbR[i] ? ((i >> 1) % 2 ? cRed : cPaint) : null));
@@ -237,9 +475,15 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   const buildSide = (sign: 1 | -1, B: Float32Array, tags: Side[], cliff: Float32Array, seed: number): void => {
     const lat = (i: number, extra = 0): number => sign * (B[W(i)] + extra);
     const top = (i: number): number => rockH(W(i), seed) * cliff[W(i)];
+    // Where the shelf meets the hillside: one terrain lookup per section (each is used by two quads).
+    const outerY = new Float32Array(N);
+    for (let i = 0; i < N; i++) {
+      const p = P(i, lat(i, shelf));
+      outerY[i] = heightAt(p.x, p.z);
+    }
     const outer = (i: number): THREE.Vector3 => {
       const p = P(i, lat(i, shelf));
-      p.y = heightAt(p.x, p.z);
+      p.y = outerY[W(i)];
       return p;
     };
     const face = (a: THREE.Vector3, b: THREE.Vector3, c: THREE.Vector3, d: THREE.Vector3, col: RGB): void => {
@@ -393,6 +637,8 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   let triangles = soup.triangles;
 
   /* ── terrain ── */
+  // Height of the drawn terrain mesh (not the smooth function it was sampled from), so trees stand on it.
+  let terrainY = heightAt;
   {
     const b = track.bounds;
     const pad = 420;
@@ -407,40 +653,122 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
       for (let ix = 0; ix <= nx; ix++) {
         const x = x0 + ix * cell;
         const z = z0 + iz * cell;
-        const near = nearestCentre(x, z);
-        const reach = Math.max(BL[near.i], BR[near.i]);
+        const r = roughDist(x, z);
+        const near = r > FAR + G ? { i: 0, d: r } : nearestCentre(x, z);
+        const reach = r > FAR + G ? 7 : Math.max(BL[near.i], BR[near.i]);
+        const h = heightFrom(x, z, near.d, reach);
         // Under the road corridor and its shelves the terrain is pushed down out of sight.
-        H[iz * (nx + 1) + ix] = flat ? heightAt(x, z) : heightAt(x, z) - 4 * (1 - smooth(reach + SHELF - 5, reach + SHELF + 1, near.d));
+        H[iz * (nx + 1) + ix] = flat ? h : h - 4 * (1 - smooth(reach + SHELF - 5, reach + SHELF + 1, near.d));
         D[iz * (nx + 1) + ix] = near.d;
       }
     }
-    const ts = new Soup();
+    // Written straight into typed arrays: this mesh is tens of thousands of quads.
     const cFar = lin(PAL.mountainNear);
-    const v = (ix: number, iz: number): THREE.Vector3 => new THREE.Vector3(x0 + ix * cell, H[iz * (nx + 1) + ix], z0 + iz * cell);
-    const mix = (a: RGB, c: RGB, t: number): RGB => [a[0] + (c[0] - a[0]) * t, a[1] + (c[1] - a[1]) * t, a[2] + (c[2] - a[2]) * t];
+    const quads = nx * nz;
+    const pos = new Float32Array(quads * 18);
+    const col = new Float32Array(quads * 18);
+    const nor = new Float32Array(quads * 18);
+    const hAt = (ix: number, iz: number): number => H[iz * (nx + 1) + ix];
+    let o = 0;
+    const put = (x: number, y: number, z: number, nx_: number, ny: number, nz_: number, c: RGB): void => {
+      pos[o] = x;
+      pos[o + 1] = y;
+      pos[o + 2] = z;
+      nor[o] = nx_;
+      nor[o + 1] = ny;
+      nor[o + 2] = nz_;
+      col[o] = c[0];
+      col[o + 1] = c[1];
+      col[o + 2] = c[2];
+      o += 3;
+    };
+    const cRGB: RGB = [0, 0, 0];
     for (let iz = 0; iz < nz; iz++) {
       for (let ix = 0; ix < nx; ix++) {
-        const a = v(ix, iz);
-        const bq = v(ix + 1, iz);
-        const c = v(ix + 1, iz + 1);
-        const d = v(ix, iz + 1);
+        const ax = x0 + ix * cell;
+        const az = z0 + iz * cell;
+        const ay = hAt(ix, iz);
+        const by = hAt(ix + 1, iz);
+        const cy = hAt(ix + 1, iz + 1);
+        const dy = hAt(ix, iz + 1);
         const dist = D[iz * (nx + 1) + ix];
-        const slope = Math.max(Math.abs(a.y - c.y), Math.abs(bq.y - d.y)) / (cell * 1.41);
-        let col: RGB = slope > 0.75 ? cRock : noise2(a.x / 31, a.z / 31) > 0 ? cGrass : cGrassDark;
+        const slope = Math.max(Math.abs(ay - cy), Math.abs(by - dy)) / (cell * 1.41);
+        const base: RGB = slope > 0.75 ? cRock : noise2(ax / 31, az / 31) > 0 ? cGrass : cGrassDark;
         // Aerial perspective: the hills go purple with distance.
-        col = mix(col, cFar, 0.85 * smooth(140, 520, dist));
-        // +Z is "down the page": a-d-c-b is counter-clockwise from above.
-        ts.quad(a, d, c, bq, col);
+        const f = 0.85 * smooth(140, 520, dist);
+        cRGB[0] = base[0] + (cFar[0] - base[0]) * f;
+        cRGB[1] = base[1] + (cFar[1] - base[1]) * f;
+        cRGB[2] = base[2] + (cFar[2] - base[2]) * f;
+        // +Z is "down the page": a-d-c and a-c-b are counter-clockwise from above. Face normals, flat shaded.
+        // Triangle a-d-c: n = (d - a) × (c - a) with d-a = (0, dy-ay, cell), c-a = (cell, cy-ay, cell).
+        let n1x = (dy - ay) * cell - cell * (cy - ay);
+        let n1y = cell * cell;
+        let n1z = -(dy - ay) * cell;
+        let l = 1 / Math.hypot(n1x, n1y, n1z);
+        n1x *= l;
+        n1y *= l;
+        n1z *= l;
+        put(ax, ay, az, n1x, n1y, n1z, cRGB);
+        put(ax, dy, az + cell, n1x, n1y, n1z, cRGB);
+        put(ax + cell, cy, az + cell, n1x, n1y, n1z, cRGB);
+        // Triangle a-c-b: n = (c - a) × (b - a) with b-a = (cell, by-ay, 0).
+        let n2x = -(by - ay) * cell;
+        let n2y = cell * cell;
+        let n2z = cell * (by - ay) - (cy - ay) * cell;
+        l = 1 / Math.hypot(n2x, n2y, n2z);
+        n2x *= l;
+        n2y *= l;
+        n2z *= l;
+        put(ax, ay, az, n2x, n2y, n2z, cRGB);
+        put(ax + cell, cy, az + cell, n2x, n2y, n2z, cRGB);
+        put(ax + cell, by, az, n2x, n2y, n2z, cRGB);
       }
     }
-    const geo = ts.build();
+    const geo = new THREE.BufferGeometry();
+    geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+    geo.setAttribute('normal', new THREE.BufferAttribute(nor, 3));
+    geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
+    geo.computeBoundingSphere();
     const mat = toonMat({ vertexColors: true });
     const mesh = new THREE.Mesh(geo, mat);
     mesh.matrixAutoUpdate = false;
     group.add(mesh);
     disposables.push(geo, mat);
-    triangles += ts.triangles;
+    triangles += quads * 2;
+    terrainY = (x: number, z: number): number => {
+      const fx = Math.min(nx - 1e-6, Math.max(0, (x - x0) / cell));
+      const fz = Math.min(nz - 1e-6, Math.max(0, (z - z0) / cell));
+      const ix = Math.floor(fx);
+      const iz = Math.floor(fz);
+      const u = fx - ix;
+      const w = fz - iz;
+      const a = hAt(ix, iz);
+      const c = hAt(ix + 1, iz + 1);
+      // The same two triangles as the mesh: a-c-b below the diagonal, a-d-c above it.
+      return u >= w ? a + u * (hAt(ix + 1, iz) - a) + w * (c - hAt(ix + 1, iz)) : a + w * (hAt(ix, iz + 1) - a) + u * (c - hAt(ix, iz + 1));
+    };
   }
+
+  /**
+   * Height of the drawn ground `out` metres from the centre line at section j: on the shelf between the barrier and
+   * the hillside it is the shelf face (berm, rock top or plain slope); beyond it, the terrain mesh.
+   */
+  const shelfY = (j: number, sign: 1 | -1, out: number, x: number, z: number): number => {
+    const B = sign > 0 ? BL[j] : BR[j];
+    if (flat || out >= B + shelf) return terrainY(x, z);
+    const outer = heightAt(X[j] + LX[j] * sign * (B + shelf), Z[j] + LZ[j] * sign * (B + shelf));
+    const tag = sign > 0 ? sideL[j] : sideR[j];
+    const c = (sign > 0 ? cliffL : cliffR)[j];
+    if (c > 0.06) {
+      const h = rockH(j, sign > 0 ? 3.7 : 12.9) * c;
+      const from = B + h * 0.28;
+      return lerpY(Y[j] + across(j, sign * from) + h, outer, (out - from) / Math.max(0.1, B + shelf - from));
+    }
+    const from = tag === 'trees' ? B + 1.3 : B;
+    const base = Y[j] + across(j, sign * from) + (tag === 'trees' ? 0.55 : 0);
+    return lerpY(base, outer, (out - from) / (B + shelf - from));
+  };
+  const lerpY = (a: number, b: number, f: number): number => a + (b - a) * Math.min(1, Math.max(0, f));
 
   /* ── trees ── */
   {
@@ -487,8 +815,8 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     const broads: THREE.Matrix4[] = [];
     const q = new THREE.Quaternion();
     const up = new THREE.Vector3(0, 1, 0);
-    const place = (x: number, z: number, kind: number, scale: number): void => {
-      const y = heightAt(x, z) - 0.25;
+    const place = (x: number, z: number, kind: number, scale: number, y0?: number): void => {
+      const y = (y0 ?? terrainY(x, z)) - 0.25;
       q.setFromAxisAngle(up, rand() * Math.PI * 2);
       const m = new THREE.Matrix4().compose(new THREE.Vector3(x, y, z), q, new THREE.Vector3(scale, scale * (0.85 + rand() * 0.4), scale));
       (kind < 0.72 ? pines : broads).push(m);
@@ -507,7 +835,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
         // Never on another part of the road: what is "beyond the barrier" here may be the next straight over.
         const nb = nearestCentre(tx, tz);
         if (nb.d < Math.max(BL[nb.i], BR[nb.i]) + shelf + 2.5) continue;
-        place(tx, tz, rand(), 0.8 + rand() * 0.7);
+        place(tx, tz, rand(), 0.8 + rand() * 0.7, shelfY(j, sign, out, tx, tz));
       }
     }
     // Over the hills.
