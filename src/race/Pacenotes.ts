@@ -2,7 +2,7 @@
  * 领航员路书：从赛道线形自动生成。
  *
  * - 弯：曲率连续超过 1/250 m 的一段算一个弯，按最小半径分级（拉力赛的 6 级制：6 最快、1 最慢），
- *   转过 140° 以上且半径小于 40 米的叫“发卡”，转过 100° 以上的加“长”。
+ *   转过 140° 以上且半径小于 40 米的叫“发卡”，转过 100° 以上的加“长”。只有发卡和 1 级弯标“小心”。
  * - 起伏：hump = 坡顶，kicker = 飞跳，washboard = 搓板（来自赛道的 relief 数据）。
  * - 路面：沿中线（以及左右半边）路面类型变化的地方报“砂石 / 雪地 / 冰 / 泥 / 柏油”。
  *
@@ -103,7 +103,8 @@ export const buildPacenotes = (track: TrackSpline): Pacenote[] => {
     const side = left ? '左' : '右';
     const text = hairpin ? `${side}发卡` : `${side} ${grade}${deg >= 100 ? ' 长' : ''}`;
     const icon = hairpin ? (left ? '↰' : '↱') : left ? '◀' : '▶';
-    notes.push({ s: r.i0 * STEP, kind: 'corner', dir: left ? 1 : -1, grade, icon, text, warn: hairpin || grade <= 2 });
+    // 「小心」只留给真正要提前减速的：发卡和 1 级弯。2 级弯在山路上太常见，全标出来就没有提醒的意义了。
+    notes.push({ s: r.i0 * STEP, kind: 'corner', dir: left ? 1 : -1, grade, icon, text, warn: hairpin || grade <= 1 });
   }
 
   // 2. 起伏。
