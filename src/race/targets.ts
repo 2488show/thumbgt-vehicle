@@ -9,15 +9,15 @@ export type Medal = 'gold' | 'silver' | 'bronze' | null;
 
 /** 机器人原地起步一次的成绩（秒）。 */
 export const BOT_STAGE_TIME: Record<string, Record<string, number>> = {
-  'rally-test': { jifeng: 57.45, shanque: 59.55, xuexian: 56.40, zhiyuan: 60.98, fengniao: 55.57, chisun: 54.04 },
-  'alpine-snow': { jifeng: 56.87, shanque: 58.49, xuexian: 53.76, zhiyuan: 60.38, fengniao: 55.12, chisun: 53.44 },
-  'sella-ronda': { jifeng: 681.05, shanque: 709.24, xuexian: 674.09, zhiyuan: 733.49, fengniao: 662.48, chisun: 647.05 },
-  'brands-touge': { jifeng: 58.13, shanque: 61.59, xuexian: 58.12, zhiyuan: 62.57, fengniao: 56.74, chisun: 55.45 },
-  'noris': { jifeng: 37.87, shanque: 41.69, xuexian: 37.97, zhiyuan: 42.31, fengniao: 37.00, chisun: 35.45 },
-  'spiel': { jifeng: 63.67, shanque: 67.99, xuexian: 63.93, zhiyuan: 69.03, fengniao: 62.25, chisun: 60.71 },
-  'brands': { jifeng: 55.97, shanque: 59.52, xuexian: 56.25, zhiyuan: 60.67, fengniao: 54.60, chisun: 53.32 },
-  'buda': { jifeng: 69.39, shanque: 73.09, xuexian: 69.82, zhiyuan: 74.55, fengniao: 67.81, chisun: 66.17 },
-  'oscher': { jifeng: 58.23, shanque: 62.07, xuexian: 58.31, zhiyuan: 62.83, fengniao: 57.84, chisun: 56.39 },
+  'rally-test': { jifeng: 58.13, shanque: 60.45, xuexian: 56.85, zhiyuan: 62.00, fengniao: 56.40, chisun: 54.90 },
+  'alpine-snow': { jifeng: 56.70, shanque: 58.32, xuexian: 53.59, zhiyuan: 60.18, fengniao: 55.01, chisun: 53.34 },
+  'sella-ronda': { jifeng: 693.15, shanque: 719.77, xuexian: 681.68, zhiyuan: 744.05, fengniao: 672.67, chisun: 656.02 },
+  'brands-touge': { jifeng: 59.57, shanque: 62.74, xuexian: 59.52, zhiyuan: 63.51, fengniao: 58.22, chisun: 56.71 },
+  'noris': { jifeng: 38.70, shanque: 42.37, xuexian: 38.98, zhiyuan: 42.60, fengniao: 38.03, chisun: 36.82 },
+  'spiel': { jifeng: 66.08, shanque: 70.21, xuexian: 66.27, zhiyuan: 71.14, fengniao: 64.82, chisun: 62.42 },
+  'brands': { jifeng: 57.32, shanque: 60.02, xuexian: 57.77, zhiyuan: 60.69, fengniao: 56.07, chisun: 54.37 },
+  'buda': { jifeng: 71.14, shanque: 74.77, xuexian: 71.37, zhiyuan: 76.20, fengniao: 69.08, chisun: 67.17 },
+  'oscher': { jifeng: 59.85, shanque: 63.36, xuexian: 59.60, zhiyuan: 63.93, fengniao: 58.11, chisun: 56.22 },
 };
 
 export const MEDAL_FACTOR = { gold: 1.03, silver: 1.1, bronze: 1.2 } as const;
