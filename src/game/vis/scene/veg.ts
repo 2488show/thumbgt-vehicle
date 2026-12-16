@@ -143,14 +143,14 @@ export const broadleafGeometry = (seed: number, height: number, far = false, sno
   }
   const ico = new THREE.IcosahedronGeometry(1, 0);
   const pa = ico.getAttribute('position');
-  const blobs = far ? 2 : 7;
+  const blobs = far ? 2 : 9;
   const crownY = height * 0.62;
   const crownR = height * 0.27;
   for (let k = 0; k < blobs; k++) {
     const a = r() * Math.PI * 2;
     const d = k === 0 ? 0 : crownR * (0.35 + r() * 0.35);
     const c = V(Math.cos(a) * d, crownY + (k === 0 ? 0 : (r() - 0.3) * crownR * 0.9), Math.sin(a) * d);
-    const s = crownR * (k === 0 ? 0.95 : 0.55 + r() * 0.3);
+    const s = crownR * (k === 0 ? 0.8 : 0.42 + r() * 0.28);
     const sy = s * (0.85 + r() * 0.25);
     const verts: THREE.Vector3[] = [];
     for (let i = 0; i < pa.count; i++) {
@@ -171,7 +171,7 @@ export const broadleafGeometry = (seed: number, height: number, far = false, sno
       const shade = (p: THREE.Vector3): RGB => gray(0.62 + 0.42 * Math.min(1, Math.max(0, (p.y - (crownY - crownR)) / (crownR * 2))));
       // 一半软法线（从团中心往外）一半面法线：既有体积又看得出切面
       const fn = new THREE.Vector3().subVectors(C, B).cross(new THREE.Vector3().subVectors(A, B)).normalize();
-      const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x - c.x, (p.y - c.y) * 0.8 + s * 0.25, p.z - c.z).normalize().add(fn);
+      const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x - c.x, (p.y - c.y) * 0.8 + s * 0.3, p.z - c.z).normalize().add(fn.clone().multiplyScalar(0.45));
       const w = (p: THREE.Vector3): number => 0.08 + 0.22 * Math.max(0, p.y / height);
       b.tri(A, B, C, nrm(A), nrm(B), nrm(C), shade(A), shade(B), shade(C), 1, w(A), w(B), w(C));
       if (snow && A.y > c.y && B.y > c.y && C.y > c.y) {

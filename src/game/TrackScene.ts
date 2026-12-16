@@ -1042,7 +1042,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
       if (r < 1 - aut) {
         if (R() < 0.55) scatter.add(VK.pineA, x, y, z, yaw, sc, sy, sc, pick(C.pine, R(), 0.1, R()), lean, lean);
         else scatter.add(VK.pineB, x, y, z, yaw, sc, sy, sc, pick(C.pine, R(), 0.1, R()), lean, lean);
-      } else if (R() < 0.6) {
+      } else if (R() < 0.75) {
         scatter.add(VK.larch, x, y, z, yaw, sc, sy, sc, pick(C.larch, R(), 0.12, R()), lean, lean);
       } else {
         scatter.add(VK.broad, x, y, z, yaw, sc * 1.05, sy, sc * 1.05, pick(C.broad, R(), 0.12, R()), lean, lean);

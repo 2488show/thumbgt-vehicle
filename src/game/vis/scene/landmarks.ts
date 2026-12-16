@@ -39,7 +39,7 @@ export const riverSpec = (def: TrackDefinition): RiverSpec | null => {
       new THREE.Vector2(86, 100),
       new THREE.Vector2(112, 104),
     ],
-    widths: [30, 26, 24, 22, 20, 19, 22, 52, 60],
+    widths: [26, 22, 20, 18, 16, 15, 17, 44, 52],
     level: -6,
   };
 };
