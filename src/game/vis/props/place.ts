@@ -261,7 +261,7 @@ export function place(inp: PlaceInput): Placement {
       const lean = (rand() - 0.5) * 0.08;
       push('stake', upright(s, lat, { dy: -0.05, yaw: rand() * 3, sy: 0.95 + rand() * 0.1 }).multiply(new THREE.Matrix4().makeRotationZ(lean)));
       count('stake');
-      const top = at(s, lat, 0.8 + rand() * 0.05);
+      const top = at(s, lat, 0.9 + rand() * 0.05);
       if (prev && s - prevS < STEP * 2.2) {
         push('tape', span(prev, top));
         count('tape');

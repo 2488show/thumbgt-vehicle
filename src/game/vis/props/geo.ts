@@ -5,7 +5,6 @@
  * 放在路右侧（side = −1）时，−z 朝向路面；放在左侧时绕 y 转 180°（见 place.ts）。
  */
 import * as THREE from 'three';
-import { RoundedBoxGeometry } from 'three/examples/jsm/geometries/RoundedBoxGeometry.js';
 import { UV, type UvRect } from './atlas';
 
 const _m = new THREE.Matrix4();
@@ -64,9 +63,12 @@ export class GeoBuilder {
     return this;
   }
 
-  /** 倒角盒（有体积感的木桩、柱子、墙）。 */
+  /**
+   * 倒角盒（有体积感的木桩、柱子、墙）：四条竖棱和顶面四边倒角，44 个三角形（RoundedBox 要 108 个）。
+   * 中心 (x,y,z)，尺寸 (w,h,d)，倒角 r。
+   */
   bevelBox(x: number, y: number, z: number, w: number, h: number, d: number, r: number, color: ColorLike, uvRect: UvRect = UV.white, mode: 'fit' | 'solid' = 'solid', ry = 0, rx = 0, rz = 0): this {
-    const g = new RoundedBoxGeometry(w, h, d, 1, Math.min(r, w / 2 - 1e-3, h / 2 - 1e-3, d / 2 - 1e-3));
+    const g = chamferBoxGeo(w, h, d, Math.min(r, w / 2 - 1e-3, d / 2 - 1e-3, h / 2 - 1e-3));
     this.add(g, trs(x, y, z, rx, ry, rz), color, uvRect, mode);
     g.dispose();
     return this;
@@ -196,3 +198,64 @@ export function trs(x: number, y: number, z: number, rx = 0, ry = 0, rz = 0, sx 
 
 /** 线性空间颜色（与 three 的颜色管理一致：十六进制按 sRGB 解读）。 */
 export const col = (hex: number): THREE.Color => new THREE.Color(hex);
+
+/** 倒角盒几何（非索引）：八边形截面的柱体，顶面向内收 r 形成一圈斜面。 */
+export function chamferBoxGeo(w: number, h: number, d: number, r: number): THREE.BufferGeometry {
+  const hw = w / 2;
+  const hd = d / 2;
+  const y0 = -h / 2;
+  const y1 = h / 2 - r;
+  const y2 = h / 2;
+  // 八边形（逆时针，从上往下看）
+  const ring = (inset: number): [number, number][] => [
+    [hw - r - inset, -hd + inset],
+    [hw - inset, -hd + r + inset],
+    [hw - inset, hd - r - inset],
+    [hw - r - inset, hd - inset],
+    [-hw + r + inset, hd - inset],
+    [-hw + inset, hd - r - inset],
+    [-hw + inset, -hd + r + inset],
+    [-hw + r + inset, -hd + inset],
+  ];
+  const o = ring(0);
+  const t = ring(r);
+  const pos: number[] = [];
+  const uv: number[] = [];
+  const per = o.map((p, i) => Math.hypot(o[(i + 1) % 8][0] - p[0], o[(i + 1) % 8][1] - p[1]));
+  const total = per.reduce((a, b) => a + b, 0);
+  let acc = 0;
+  const v3 = (p: [number, number], y: number): number[] => [p[0], y, p[1]];
+  const tri = (a: number[], b: number[], c: number[], ua: number[], ub: number[], uc: number[]): void => {
+    pos.push(...a, ...b, ...c);
+    uv.push(...ua, ...ub, ...uc);
+  };
+  for (let i = 0; i < 8; i++) {
+    const j = (i + 1) % 8;
+    const u0 = acc / total;
+    const u1 = (acc + per[i]) / total;
+    acc += per[i];
+    // 侧面（法线朝外：从外面看逆时针 a b c d = 底i 底j 顶j 顶i 反过来）
+    const a = v3(o[i], y0);
+    const b = v3(o[j], y0);
+    const c = v3(o[j], y1);
+    const dd = v3(o[i], y1);
+    tri(a, dd, c, [u0, 0], [u0, 0.95], [u1, 0.95]);
+    tri(a, c, b, [u0, 0], [u1, 0.95], [u1, 0]);
+    // 顶部斜面
+    const e = v3(t[i], y2);
+    const f = v3(t[j], y2);
+    tri(dd, e, f, [u0, 0.95], [u0, 1], [u1, 1]);
+    tri(dd, f, c, [u0, 0.95], [u1, 1], [u1, 0.95]);
+  }
+  // 顶面、底面（扇形）
+  const tu = (p: [number, number]): number[] => [(p[0] + hw) / w, (p[1] + hd) / d];
+  for (let i = 1; i < 7; i++) {
+    tri(v3(t[0], y2), v3(t[i + 1], y2), v3(t[i], y2), tu(t[0]), tu(t[i + 1]), tu(t[i]));
+    tri(v3(o[0], y0), v3(o[i], y0), v3(o[i + 1], y0), tu(o[0]), tu(o[i]), tu(o[i + 1]));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2));
+  g.computeVertexNormals();
+  return g;
+}

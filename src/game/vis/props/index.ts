@@ -48,7 +48,7 @@ export interface RoadsideProps {
   update?(dt: number, camPos: THREE.Vector3): void;
   dispose(): void;
   /** 调试 / 报告：各种物品的总数和当前显示的三角形。 */
-  stats?(): { kinds: number; instances: number; liveTriangles: number; counts: Record<string, number> };
+  stats?(): { kinds: number; instances: number; liveTriangles: number; counts: Record<string, number>; perKind: Record<string, [number, number, number]> };
 }
 
 /** 每种物品：几何体工厂、显示半径（米，高画质）、是否投影。 */
@@ -72,15 +72,15 @@ export function buildRoadsideProps(track: TrackSpline, def: TrackDefinition, hei
   const pl = place({ track, def, heightAt, density });
 
   const specs: Record<Kind, KindSpec> = {
-    stake: { geo: stakeGeo, radius: 320 * near, shadow: true },
-    tape: { geo: () => tapeSpanGeo(0.06), radius: 320 * near, shadow: true, extent: 8 },
-    reflector: { geo: reflectorPostGeo, radius: 380 * near, shadow: true },
-    snowPole: { geo: snowPoleGeo, radius: 420 * near, shadow: true },
-    iceFlag: { geo: iceFlagGeo, radius: 420 * near, shadow: true },
-    railBeam: { geo: railBeamGeo, radius: 520 * near, shadow: true, extent: 6 },
-    railPost: { geo: railPostGeo, radius: 360 * near, shadow: true },
-    chevL: { geo: () => chevronGeo(true), radius: 520 * near, shadow: true },
-    chevR: { geo: () => chevronGeo(false), radius: 520 * near, shadow: true },
+    stake: { geo: stakeGeo, radius: 200 * near, shadow: true },
+    tape: { geo: () => tapeSpanGeo(0.09), radius: 240 * near, shadow: true, extent: 8 },
+    reflector: { geo: reflectorPostGeo, radius: 260 * near, shadow: true },
+    snowPole: { geo: snowPoleGeo, radius: 300 * near, shadow: true },
+    iceFlag: { geo: iceFlagGeo, radius: 320 * near, shadow: true },
+    railBeam: { geo: railBeamGeo, radius: 400 * near, shadow: true, extent: 6 },
+    railPost: { geo: railPostGeo, radius: 220 * near, shadow: true },
+    chevL: { geo: () => chevronGeo(true), radius: 360 * near, shadow: true },
+    chevR: { geo: () => chevronGeo(false), radius: 360 * near, shadow: true },
     signKm1: { geo: () => signGeo(UV.km[0], 0.5, 0.5, 0.9), radius: 420, shadow: true },
     signKm2: { geo: () => signGeo(UV.km[1], 0.5, 0.5, 0.9), radius: 420, shadow: true },
     signKm3: { geo: () => signGeo(UV.km[2], 0.5, 0.5, 0.9), radius: 420, shadow: true },
@@ -88,13 +88,13 @@ export function buildRoadsideProps(track: TrackSpline, def: TrackDefinition, hei
     signSpectator: { geo: () => signGeo(UV.spectator, 0.8, 0.8, 0.9, true), radius: 420, shadow: true },
     signStage: { geo: () => signGeo(UV.stage, 0.9, 0.9, 1.1, true), radius: 420, shadow: true },
     signVillage: { geo: () => signGeo(UV.village, 1.8, 0.9, 1.2, true), radius: 500, shadow: true },
-    logBig: { geo: () => logPileGeo(true, snowy), radius: 460 * near, shadow: true },
-    logSmall: { geo: () => logPileGeo(false, snowy), radius: 460 * near, shadow: true },
-    fenceSpan: { geo: () => railFenceSpanGeo(snowy ? COL.woodGrey : COL.woodFence), radius: 420 * near, shadow: true, extent: 6 },
-    fencePost: { geo: () => fencePostGeo(snowy ? COL.woodGrey : COL.woodFence, 1.05, snowy), radius: 380 * near, shadow: true },
+    logBig: { geo: () => logPileGeo(true, snowy), radius: 340 * near, shadow: true },
+    logSmall: { geo: () => logPileGeo(false, snowy), radius: 340 * near, shadow: true },
+    fenceSpan: { geo: () => railFenceSpanGeo(snowy ? COL.woodGrey : COL.woodFence), radius: 320 * near, shadow: true, extent: 6 },
+    fencePost: { geo: () => fencePostGeo(snowy ? COL.woodGrey : COL.woodFence, 1.05, snowy), radius: 260 * near, shadow: true },
     xRail: { geo: () => xRailSpanGeo(snowy), radius: 520, shadow: true, extent: 4 },
     xPost: { geo: () => fencePostGeo(COL.redBrownDark, 1.15, snowy), radius: 520, shadow: true },
-    stoneWall: { geo: () => stoneWallSpanGeo(snowy), radius: 460 * near, shadow: true, extent: 3 },
+    stoneWall: { geo: () => stoneWallSpanGeo(snowy), radius: 320 * near, shadow: true, extent: 3 },
     lamp: { geo: lampGeo, radius: 900, shadow: true },
     stringPole: { geo: stringPoleGeo, radius: 900, shadow: true },
     stringWire: { geo: () => stringWireGeo(0.9), radius: 700, shadow: false, extent: 16 },
@@ -110,7 +110,7 @@ export function buildRoadsideProps(track: TrackSpline, def: TrackDefinition, hei
   // 路灯下雪地上的暖光斑：加色、不写深度
   const poolMat = new THREE.MeshBasicMaterial({
     map: getHaloTex(),
-    color: new THREE.Color(0xffb866).multiplyScalar(0.55),
+    color: new THREE.Color(0xffc870).multiplyScalar(0.32),
     transparent: true,
     blending: THREE.AdditiveBlending,
     depthWrite: false,
@@ -245,11 +245,13 @@ export function buildRoadsideProps(track: TrackSpline, def: TrackDefinition, hei
     stats() {
       let instances = 0;
       let live = 0;
+      const perKind: Record<string, [number, number, number]> = {};
       for (const l of layers) {
         instances += l.total;
         live += l.liveTriangles;
+        perKind[l.mesh.name.slice(6)] = [l.total, l.mesh.count, Math.round(l.liveTriangles)];
       }
-      return { kinds: layers.length, instances, liveTriangles: live + (solidGeo ? solidGeo.getAttribute('position').count / 3 : 0), counts: pl.counts };
+      return { kinds: layers.length, instances, liveTriangles: live + (solidGeo ? solidGeo.getAttribute('position').count / 3 : 0), counts: pl.counts, perKind };
     },
   };
 }

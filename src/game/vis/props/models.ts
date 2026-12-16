@@ -48,10 +48,10 @@ export function stakeGeo(): THREE.BufferGeometry {
 }
 
 /** 警示带一段：单位长度，带宽 7 cm，中间下垂 6 cm，正反两面。高度 0（放置时抬到桩上）。 */
-export function tapeSpanGeo(sag = 0.06): THREE.BufferGeometry {
+export function tapeSpanGeo(sag = 0.09): THREE.BufferGeometry {
   const b = new GeoBuilder();
   const n = 6;
-  const h = 0.072;
+  const h = 0.1;
   const r = UV.tape;
   for (let k = 0; k < n; k++) {
     const t0 = k / n;
@@ -95,13 +95,13 @@ export function snowPoleGeo(): THREE.BufferGeometry {
 /** 冰面两侧的小红旗（参考 v081）：深色细杆 + 红旗。 */
 export function iceFlagGeo(): THREE.BufferGeometry {
   const b = new GeoBuilder();
-  b.cyl(0, -0.25, 0, 0.018, 0.024, 1.9, 5, COL.iron, UV.paintedMetal);
+  b.cyl(0, -0.25, 0, 0.022, 0.03, 2.45, 5, COL.iron, UV.paintedMetal);
   // 旗面：略有弯曲的两片四边形，正反两面
-  const top = 1.6;
-  const h = 0.42;
-  const w = 0.32;
+  const top = 2.15;
+  const h = 0.62;
+  const w = 0.46;
   const r = UV.flag;
-  const p = [V(0, top, 0), V(w * 0.5, top - 0.02, 0.05), V(w, top - 0.05, 0.0)];
+  const p = [V(0, top, 0), V(w * 0.5, top - 0.03, 0.07), V(w, top - 0.07, 0.0)];
   for (let k = 0; k < 2; k++) {
     const a = p[k];
     const c = p[k + 1];
