@@ -22,6 +22,7 @@ import { INK, Soup, lin } from './toon';
 import { seatedCrewKit } from './vis/crew';
 import { getLiveryAtlas, liveryUv, type LiveryRect } from './RallyMaterials';
 import { visQuality } from './vis/quality';
+import { makeCarSurface, type CarSurface } from './vis/car/surface';
 import { carAniso, makeGlowMaterial } from './vis/car/textures';
 
 export type RGB = [number, number, number];
@@ -151,9 +152,10 @@ const RALLY1: Style = (() => {
   return {
     front: 0.6,
     keys: [
-      [0, h(0.82), 0.97, 3.6],
-      [t(2.08), h(0.85), 0.985, 3.8],
-      [t(1.85), h(0.87), 1, 4.0],
+      // [D 第四轮] 车头截面指数调小（3.6→3.1 等），机盖两侧到前翼子板的转角更圆（前 3/4 看不再是硬棱）。
+      [0, h(0.82), 0.97, 3.1],
+      [t(2.08), h(0.85), 0.985, 3.35],
+      [t(1.85), h(0.87), 1, 3.75],
       [t(1.4), h(0.878), 1, 4.4],
       [t(0.86), h(0.897), 1, 4.2],
       [t(0.35), h(1.27), 1, 3.4],
@@ -168,7 +170,7 @@ const RALLY1: Style = (() => {
     sideStart: 0.3, sideEnd: t(-1.24), bPillar: 0.34, doors: 4,
     spoiler: 'roof', scoop: 'roof', lamps: 'led', pods: 4, louvres: false, sideIntake: false, bumperBlack: false, twoTone: false,
     rim: 0xf2f4f6, spokes: 8, approach: 0.085, depart: 0.11, quarterNum: true,
-    ovh, roundF: [0.1, 0.78], roundR: [0.06, 0.86], rakeF: 0.1, rakeR: 0.06,
+    ovh, roundF: [0.135, 0.72], roundR: [0.06, 0.86], rakeF: 0.1, rakeR: 0.06,
     beltRise: 0.05, beltKink: [t(-0.85), t(-1.22), 0.09], flareK: 1.25, crease: 0.011, archGap: 0.1, edgeR: 0.11, rally1: true,
   };
 })();
@@ -211,6 +213,10 @@ export interface CarView {
   update(car: CarState, dt: number, lead?: number): void;
   setLights(on: boolean): void;
   setInteriorView?(inside: boolean): void;
+  /** [D 第四轮] 车身脏污（0..1，泥 / 雪），截图和调试用；比赛中按里程和打滑自己涨。 */
+  setDirt?(mud: number, snow: number): void;
+  /** [D 第四轮] 车漆动态反射、脏污的状态（调试用）。 */
+  surface?: CarSurface;
   dispose(): void;
 }
 
@@ -2068,6 +2074,12 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     parent.add(mesh);
     return mesh;
   };
+  // [D 第四轮] 脏污 + 动态反射：注入到车漆、饰件、拉花、玻璃、轮毂的材质里（不加网格）。
+  const surf = makeCarSurface({ zFront: zOf(0), zTail: zOf(1), hw, axleF: WB / 2, axleR: -WB / 2, archR, roofTop: F.roofTop, ride });
+  surf.patch(paintMat, 'body');
+  surf.patch(trimMat, 'body');
+  surf.patch(decalMat, 'body');
+  surf.patch(glassMat, 'glass');
   const meshes = [
     mk(paint, paintMat, body),
     mk(trim, trimMat, body),
@@ -2081,6 +2093,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
   ];
   body.add(cabinHidden);
   root.add(body);
+  surf.attachReflector(meshes[0], root);
   // 侧视镜镜面：单独一个网格（外部视角是亮金属镜面；车内视角由 CockpitRig 换成实时镜像材质）。
   const lensMat = new THREE.MeshStandardMaterial({ vertexColors: true, color: 0x9aa6b4, roughness: 0.05, metalness: 1 });
   const lensMesh = mk(mirrorLens, lensMat, body, false);
@@ -2112,6 +2125,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     quality === 'high'
       ? new THREE.MeshPhysicalMaterial({ vertexColors: true, roughness: 0.34, metalness: 0.12, clearcoat: 0.8, clearcoatRoughness: 0.1, side: THREE.DoubleSide })
       : new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.3, metalness: 0.18, side: THREE.DoubleSide });
+  surf.patch(rimMat, 'wheel');
   const wheels: THREE.Group[] = [];
   const spins: THREE.Group[] = [];
   for (let i = 0; i < 4; i++) {
@@ -2300,6 +2314,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
         layoutLinks(i);
       }
       dyn.commit();
+      surf.update(car, dt);
       const br = car.engine.brake > 0.05 || !!car.engine.autoBrake || !!car.engine.handbrake;
       if (br !== braking) {
         braking = br;
@@ -2313,7 +2328,12 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     setInteriorView(inside: boolean): void {
       cabinHidden.visible = !inside;
     },
+    setDirt(m: number, sn: number): void {
+      surf.setDirt(m, sn);
+    },
+    surface: surf,
     dispose(): void {
+      surf.dispose();
       for (const m of meshes) m.geometry.dispose();
       for (const g of [wf.tyre, wf.rim]) g.dispose();
       if (wr !== wf) for (const g of [wr.tyre, wr.rim]) g.dispose();

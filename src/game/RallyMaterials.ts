@@ -671,10 +671,14 @@ function drawRally1Sides(
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.lineJoin = 'round';
-    g.lineWidth = 16;
+    // [D 第四轮] 参考 v066 / v093：深色粗体数字，外面一圈白色内描边，再一圈深色外边，远看也醒目。
+    g.lineWidth = 24;
     g.strokeStyle = darkHex;
     g.strokeText(num, 0, 0);
-    g.fillStyle = panelHex;
+    g.lineWidth = 11;
+    g.strokeStyle = panelHex;
+    g.strokeText(num, 0, 0);
+    g.fillStyle = '#1e2433';
     g.fillText(num, 0, 0);
     g.restore();
     // 前门下方小字。
