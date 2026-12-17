@@ -182,6 +182,10 @@ export const TUNABLES: Tunable[] = [
   { id: 'fx.softDist', label: '尘雾·贴地软边距离（团大小的倍数）', value: 0.3, min: 0.05, max: 1, step: 0.05 },
   { id: 'cockpit.portraitFov', label: '车内·竖屏视场角（度）', value: 96, min: 88, max: 104, step: 1 },
   { id: 'cockpit.landPitch', label: '车内·横屏俯仰（度，负数往下看）', value: -8, min: -12, max: -2, step: 0.5 },
+  { id: 'fx.tailFlare', label: '加速·尾灯爆亮倍数（放能那一下，相对平时）', value: 5, min: 1, max: 8, step: 0.5 },
+  { id: 'fx.tailHaze', label: '加速·尾灯光雾强度（雾和扬尘里更明显）', value: 1, min: 0, max: 2.5, step: 0.05 },
+  { id: 'fx.tailTrail', label: '加速·尾焰拖影长度（倍数，0 = 关）', value: 1, min: 0, max: 2.5, step: 0.05 },
+  { id: 'fx.heat', label: '加速·尾灯后方热浪强度（0 = 关）', value: 1, min: 0, max: 3, step: 0.1 },
 ];
 
 /** [收尾] 美术调参的落点：Game 在装调参面板之前挂上 vis/artTune.ts（本文件不引用画面代码，物理测试也读它）。 */

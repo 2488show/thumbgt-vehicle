@@ -10,6 +10,7 @@ import { sceneUniforms, vegUniforms } from './scene/material';
 import { CAR_FX } from './car/surface';
 import { FX_SOFT } from '../Fx';
 import { COCKPIT_VIEW } from '../Camera';
+import { TAIL_FX } from './fx/tailBoost';
 
 export const applyArtTunable = (id: string, v: number): boolean => {
   switch (id) {
@@ -33,6 +34,10 @@ export const applyArtTunable = (id: string, v: number): boolean => {
     case 'fx.softDist': FX_SOFT.k = v; break;
     case 'cockpit.portraitFov': COCKPIT_VIEW.portrait.fov = v; break;
     case 'cockpit.landPitch': COCKPIT_VIEW.landscape.pitch = v; break;
+    case 'fx.tailFlare': TAIL_FX.flare = v; break;
+    case 'fx.tailHaze': TAIL_FX.haze = v; break;
+    case 'fx.tailTrail': TAIL_FX.trail = v; break;
+    case 'fx.heat': TAIL_FX.heat = v; break;
     default: return false;
   }
   return true;
