@@ -1,0 +1,9 @@
+docs/参考/v021.0.jpg .tmp/shots/v2-front.jpg 秋林车头
+docs/参考/v003.0.jpg .tmp/shots/v2-rear34.jpg 秋林车尾
+docs/参考/v012.0.jpg .tmp/shots/v2-high.jpg 秋林追车
+docs/参考/v006.5.jpg .tmp/shots/v2-cock.jpg 秋林车内
+docs/参考/v009.0.jpg .tmp/shots/v2-vista.jpg 秋林林道远景
+docs/参考/v066.0.jpg .tmp/shots/v2-sfront.jpg 雪林车头
+docs/参考/v102.0.jpg .tmp/shots/v2-scock.jpg 雪林车内
+docs/参考/v078.0.jpg .tmp/shots/v2-svil.jpg 木屋村
+docs/参考/v081.0.jpg .tmp/shots/v2-ice.jpg 冰面
