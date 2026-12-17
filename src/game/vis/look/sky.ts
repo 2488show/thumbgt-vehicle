@@ -70,6 +70,8 @@ export const SKY_TUNE = {
   /** 地面云影强度倍率 */
   cloudShadow: 1,
 };
+// 调试 / 截图用：window.__skyTune.cloudShadow = 2 等（只读写上面三个倍率，不影响玩法）
+if (typeof window !== 'undefined') (window as unknown as { __skyTune: typeof SKY_TUNE }).__skyTune = SKY_TUNE;
 
 /**
  * 当前天空属于哪套预设：Look（index.ts，归光照）不告诉天空自己的 id，所以按天空颜色和预设比，

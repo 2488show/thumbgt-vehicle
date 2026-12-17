@@ -128,6 +128,11 @@ export const getCloudNoise = (): THREE.DataTexture => {
 
 /** 云层一张噪声贴图覆盖多少米（头顶云和地面云影共用）。 */
 export const CLOUD_TILE_M = 4200;
+/**
+ * 地面云影用的尺度（米 / 张）。比天上的云小一些：同一套形状，但影子 300–600 m 一块，
+ * 比赛视角里（能看到 100–300 m 的地面）才看得出一块块明暗；头顶的云和影子仍然同向同速移动。
+ */
+export const CLOUD_SHADOW_TILE_M = 1700;
 /** 云层离地高度（米，相对于相机 / 地面；只影响云影跟太阳方向的偏移）。 */
 export const CLOUD_HEIGHT_M = 700;
 
@@ -171,8 +176,8 @@ float cloudShadowAt( vec3 w ) {
   vec3 s = uCsSun;
   float sy = max( s.y, 0.12 );
   vec2 q = w.xz + s.xz / sy * ${CLOUD_HEIGHT_M.toFixed(1)};
-  float d = cloudDensity( q * ${(1 / CLOUD_TILE_M).toFixed(8)} + uCsWind, 2.0 );
-  float m = smoothstep( uCsThresh - 0.06, uCsThresh + 0.16, d );
+  float d = cloudDensity( q * ${(1 / CLOUD_SHADOW_TILE_M).toFixed(8)} + uCsWind * ${(CLOUD_TILE_M / CLOUD_SHADOW_TILE_M).toFixed(4)}, 1.5 );
+  float m = smoothstep( uCsThresh - 0.08, uCsThresh + 0.14, d );
   return 1.0 - uCsStrength * m;
 }
 `;
