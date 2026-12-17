@@ -239,7 +239,7 @@ export class CockpitMirrors {
   private frame = 0;
   private readonly fallback: THREE.CanvasTexture;
   private readonly offQuality: () => void;
-  private shadowsReady = false;
+  private readonly shadowLights: THREE.DirectionalLight[] = [];
   private buildShadows = false;
   /** 上一次镜子渲染的绘制次数和三角形数（性能记录用）。 */
   readonly stats = { calls: 0, triangles: 0 };
@@ -320,16 +320,16 @@ export class CockpitMirrors {
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: THREE.Object3D): void {
     if (this.q === 'low' || this.views.length === 0) return;
     this.frame++;
-    // 开局第一帧主画面还没画过，灯的阴影贴图还没建：这一次让镜子自己建（否则阴影采样器绑到空贴图，WebGL 报格式不符）。
-    if (!this.shadowsReady) {
-      let missing = false;
+    // 灯的阴影贴图还没建（开局第一帧主画面还没画过，或者画质 / 光照改了阴影尺寸、贴图刚被释放）：这一次让镜子自己建，
+    // 否则阴影采样器绑到空贴图，WebGL 报「贴图格式和采样器不符」，那一批绘制被丢掉。投影灯每 2 秒左右重新找一遍。
+    if (this.frame % 120 === 1 || this.shadowLights.length === 0) {
+      this.shadowLights.length = 0;
       scene.traverse((o) => {
         const l = o as THREE.DirectionalLight;
-        if (l.isLight && l.castShadow && l.shadow && !l.shadow.map) missing = true;
+        if (l.isLight && l.castShadow && l.shadow) this.shadowLights.push(l);
       });
-      this.buildShadows = missing;
-      this.shadowsReady = !missing;
     }
+    this.buildShadows = this.shadowLights.some((l) => l.castShadow && !l.shadow.map);
     let calls = 0;
     let tris = 0;
     const every = this.q === 'high' ? 1 : 3;
@@ -366,6 +366,7 @@ export class CockpitMirrors {
     hide.visible = false;
     // 阴影贴图用这一帧主画面的，不为镜子再画一遍。
     renderer.shadowMap.autoUpdate = this.buildShadows;
+    if (this.buildShadows) renderer.shadowMap.needsUpdate = true;
     this.buildShadows = false;
     renderer.setRenderTarget(v.rt);
     renderer.clear();
