@@ -486,7 +486,7 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
       };
       const maxOut = safeOut(i, sign, B + 34);
       // 草
-      const nG = poisson((snow ? 1 : bi === 1 ? 2 : 3.6) * Dn);
+      const nG = poisson((snow ? 1.2 : bi === 1 ? 2.4 : 5) * Dn);
       for (let k = 0; k < nG; k++) {
         const out = Math.min(maxOut, hw - 0.3 + Math.pow(R(), 2) * (B + 9 - hw));
         const [x, z] = pt(out, R());
@@ -495,6 +495,15 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
         const tall = out > B - 0.6 && R() < (snow ? 0.6 : 0.4);
         const s0 = 0.85 + R() * 0.6;
         sc.add(tall ? VK.tallGrass : VK.grass, x, ringGround(i, sign, out) - 0.03, z, R() * TAU, s0, s0 * (0.8 + R() * 0.5), s0, pick(dry ? C.dryGrass : bi === 2 ? meadowGrass : C.grass, R(), 0.12, R()));
+      }
+      // [植被] 森林段林边的蕨（和秋林砂石同一套卡片）
+      if (bi === 0 && !snow && R() < 0.35 * Dn) {
+        const out = Math.min(maxOut, B + 0.6 + R() * 8);
+        const [x, z] = pt(out, R());
+        if (clear(x, z, 0.3)) {
+          const s0 = 0.7 + R() * 0.7;
+          sc.add(VK.fern, x, ringGround(i, sign, out) - 0.05, z, R() * TAU, s0, s0, s0, pick(C.fern, R(), 0.12, R()));
+        }
       }
       if (bi === 0 && R() < 0.6 * Dn) {
         const out = hw + 0.2 + R() * (B + 7 - hw);

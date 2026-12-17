@@ -1,20 +1,93 @@
 /**
- * 树、灌木、草、落叶、雪堆的几何生成函数（两张图和塞拉隆达共用）。
+ * 树、灌木、草、蕨、倒木、落叶、雪堆的几何生成函数（两张图和塞拉隆达共用）。
  *
- * 顶点颜色只放明暗（灰度），色相交给实例颜色（setColorAt）：同一个松树模型可以是偏蓝深绿、也可以是秋天的橙黄落叶松，
- * 一种模型一次绘制。树干、积雪的顶点 aTint=0，不被染色。
- * 法线：树冠用“从树干往外再往上”的软法线，低角度阳光下是一团有体积的树，而不是一块块硬切面。
+ * 第四轮（植被包）重做：树冠不再是硬朗的面片锥体，而是「针叶 / 叶团卡片簇」：
+ *  - 每层枝是一圈从树干伸出、向下垂的枝条卡片（贴 cards.ts 图集里的松枝，透明测试），里面一个暗色的实心小锥体撑住体积
+ *    （远处 mip 以后卡片变稀时林子也不透）；
+ *  - 卡片的法线不是面法线，而是以树冠中心为球心的球面法线：整棵树像一团柔和受光的体积，看不出一片片卡片；
+ *  - 顶点颜色是「顶点 AO」：靠近树干、下层、里面暗，外缘、上层亮；
+ *  - 颜色色相由实例颜色给（同一个模型可以是偏蓝深绿松树，也可以是橙黄落叶松）；
+ *  - aSnow：卡片 / 实心锥向上的那一面的积雪权重（雪林材质里变白）。
+ * 顶点颜色只放明暗（灰度）；树干 aTint = 0 不被染色。
  */
 import * as THREE from 'three';
 import { GeoBuilder, type RGB, rand32, linRGB, scaleRGB } from './geo';
+import { cardUV, type CardRegion } from './cards';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const gray = (v: number): RGB => [v, v, v];
+const fract = (x: number): number => x - Math.floor(x);
 
 const TRUNK = linRGB(0x5a4030);
 const TRUNK_DARK = linRGB(0x3e2c22);
-const SNOW = linRGB(0xeef3fa);
-const SNOW_SHADE = linRGB(0xc9d8ec);
+
+const trunk = (b: GeoBuilder, r0: number, h: number, sides: number, taper = 0.45, tex = true): void => {
+  b.bark = tex ? 1 : 0;
+  b.card = 0;
+  for (let i = 0; i < sides; i++) {
+    const a0 = (i / sides) * Math.PI * 2;
+    const a1 = ((i + 1) / sides) * Math.PI * 2;
+    const p0 = V(Math.cos(a0) * r0, 0, Math.sin(a0) * r0);
+    const p1 = V(Math.cos(a1) * r0, 0, Math.sin(a1) * r0);
+    const q0 = V(Math.cos(a0) * r0 * taper, h, Math.sin(a0) * r0 * taper);
+    const q1 = V(Math.cos(a1) * r0 * taper, h, Math.sin(a1) * r0 * taper);
+    b.flatTri(p0, q1, p1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
+    b.flatTri(p0, q0, q1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
+  }
+  b.bark = 0;
+};
+
+/**
+ * 一张弯曲的卡片：从 base 沿 dir 伸出 len 米，宽 width（沿 side 方向），分 segs 段，梢部按 droop 下垂。
+ * 法线由 nrm(p) 给（球面法线），颜色由 ao(p, t) 给，风幅由 wind(p) 给。
+ * 正面朝 side × dir 的“上”方（积雪用 gl_FrontFacing 区分上下表面）。
+ */
+const card = (
+  b: GeoBuilder,
+  region: CardRegion,
+  base: THREE.Vector3,
+  dir: THREE.Vector3,
+  side: THREE.Vector3,
+  len: number,
+  width: number,
+  droop: number,
+  segs: number,
+  nrm: (p: THREE.Vector3) => THREE.Vector3,
+  ao: (p: THREE.Vector3, t: number) => number,
+  wind: (p: THREE.Vector3) => number,
+  snow = 0,
+): void => {
+  b.card = 1;
+  const pts: THREE.Vector3[] = [];
+  for (let s = 0; s <= segs; s++) {
+    const t = s / segs;
+    pts.push(base.clone().addScaledVector(dir, len * t).add(V(0, -droop * t * t, 0)));
+  }
+  // 卡片上表面朝上：保证 (side × dir).y >= 0，否则把 side 反过来
+  const up = new THREE.Vector3().crossVectors(side, dir);
+  const sd = up.y < 0 ? side.clone().multiplyScalar(-1) : side.clone();
+  const geoUp = new THREE.Vector3().crossVectors(sd, dir).normalize();
+  b.snow = snow * Math.max(0, geoUp.y);
+  const hw = width * 0.5;
+  for (let s = 0; s < segs; s++) {
+    const t0 = s / segs;
+    const t1 = (s + 1) / segs;
+    const A = pts[s].clone().addScaledVector(sd, -hw);
+    const B = pts[s].clone().addScaledVector(sd, hw);
+    const C = pts[s + 1].clone().addScaledVector(sd, hw);
+    const D = pts[s + 1].clone().addScaledVector(sd, -hw);
+    const uA = cardUV(region, 0, t0);
+    const uB = cardUV(region, 1, t0);
+    const uC = cardUV(region, 1, t1);
+    const uD = cardUV(region, 0, t1);
+    const g = (p: THREE.Vector3, t: number): RGB => gray(ao(p, t));
+    // 逆时针（从上表面看）：A → B → C、A → C → D（(B−A)×(C−A) = side×dir，朝上）
+    b.triUV(A, B, C, nrm(A), nrm(B), nrm(C), g(A, t0), g(B, t0), g(C, t1), 1, wind(A), wind(B), wind(C), uA, uB, uC);
+    b.triUV(A, C, D, nrm(A), nrm(C), nrm(D), g(A, t0), g(C, t1), g(D, t1), 1, wind(A), wind(C), wind(D), uA, uC, uD);
+  }
+  b.card = 0;
+  b.snow = 0;
+};
 
 export interface PineOpts {
   seed: number;
@@ -24,253 +97,274 @@ export interface PineOpts {
   radius: number;
   /** 层数。 */
   tiers: number;
-  /** 每层边缘的枝尖数。 */
-  tips?: number;
-  /** 枝层上有积雪。 */
+  /** 每层的枝条卡片数。 */
+  branches?: number;
+  /** 每张枝条卡片分几段（1 = 平板，2 = 中间一折下垂）。 */
+  segs?: number;
+  /** 有积雪权重（雪林）。 */
   snow?: boolean;
-  /** 稀疏（落叶松）：层与层之间露缝，缺口更深。 */
+  /** 稀疏（落叶松）：层少枝稀，树冠更细。 */
   sparse?: boolean;
-  /** 远处简化版：枝尖少。 */
+  /** 远处简化版。 */
   far?: boolean;
-  /** 单独做下底面（材质是单面时才需要）。 */
-  underside?: boolean;
 }
 
-/** 层叠锥体的松树：每层是一圈参差的枝尖（星形锥面），尖端下垂，层层相叠。 */
+/** 针叶卡片簇松树：每层一圈下垂的枝条卡片 + 一个暗的实心小锥，球面法线，顶点 AO。 */
 export const pineGeometry = (o: PineOpts): THREE.BufferGeometry => {
   const r = rand32(o.seed);
   const b = new GeoBuilder();
   const H = o.height;
   const T = o.tiers;
-  const n = o.tips ?? (o.far ? 5 : 9);
-  const trunkTop = H * 0.62;
-  const trunkR = o.radius * (o.far ? 0.1 : 0.085);
-  const baseY = H * (o.sparse ? 0.2 : 0.13);
-  // 树干（五棱柱，远处三棱）
-  {
-    const k = o.far ? 3 : 5;
-    b.bark = o.far ? 0 : 1;
+  const nB = o.branches ?? (o.far ? 5 : 8);
+  const segs = o.segs ?? (o.far ? 1 : 2);
+  const R0 = o.radius;
+  const baseY = H * (o.sparse ? 0.22 : 0.14);
+  trunk(b, R0 * (o.far ? 0.1 : 0.085), H * 0.7, o.far ? 3 : 5, 0.4, !o.far);
+  // 树冠椭球（球面法线的球心和半径）
+  const cy = baseY + (H - baseY) * 0.42;
+  const ry = (H - baseY) * 0.62;
+  const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x / R0, (p.y - cy) / ry + 0.35, p.z / R0);
+  const wind = (p: THREE.Vector3): number => 0.04 + 0.5 * Math.max(0, p.y / H) ** 2 + 0.12 * Math.hypot(p.x, p.z) / R0;
+  const span = H - baseY;
+  // 树心：一根从下层枝到树梢的暗色细长锥（层与层的缝里看进去是暗的树心，而不是透过去的天）
+  if (!o.far) {
+    const k = 6;
+    const cr = R0 * (o.sparse ? 0.3 : 0.42);
+    const y0 = baseY;
+    const apex = V(0, baseY + span * 0.92, 0);
     for (let i = 0; i < k; i++) {
       const a0 = (i / k) * Math.PI * 2;
       const a1 = ((i + 1) / k) * Math.PI * 2;
-      const p0 = V(Math.cos(a0) * trunkR, 0, Math.sin(a0) * trunkR);
-      const p1 = V(Math.cos(a1) * trunkR, 0, Math.sin(a1) * trunkR);
-      const q0 = V(Math.cos(a0) * trunkR * 0.45, trunkTop, Math.sin(a0) * trunkR * 0.45);
-      const q1 = V(Math.cos(a1) * trunkR * 0.45, trunkTop, Math.sin(a1) * trunkR * 0.45);
-      b.flatTri(p0, q1, p1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
-      b.flatTri(p0, q0, q1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
+      const p0 = V(Math.cos(a0) * cr, y0, Math.sin(a0) * cr);
+      const p1 = V(Math.cos(a1) * cr, y0, Math.sin(a1) * cr);
+      const fn = new THREE.Vector3().subVectors(p1, apex).cross(new THREE.Vector3().subVectors(p0, apex));
+      const outward = fn.x * (p0.x + p1.x) + fn.z * (p0.z + p1.z) > 0;
+      const [qa, qb] = outward ? [p1, p0] : [p0, p1];
+      b.snow = 0;
+      b.tri(apex, qa, qb, nrm(apex), nrm(qa), nrm(qb), gray(0.4), gray(0.26), gray(0.26), 1, wind(apex), wind(qa), wind(qb));
     }
-    b.bark = 0;
   }
-  const up = V(0, 1, 0);
-  const span = H - baseY;
-  const tierH = (span / T) * (o.sparse ? 1.35 : 1.85);
   for (let t = 0; t < T; t++) {
     const f = T === 1 ? 0 : t / (T - 1);
-    const yb = baseY + (span - tierH) * Math.pow(f, 0.92);
-    const ya = Math.min(H, yb + tierH * (t === T - 1 ? 1.25 : 1));
-    const rr = o.radius * (1 - f * 0.8) * (0.9 + r() * 0.2);
-    const droop = rr * (0.18 + r() * 0.14);
+    const y = baseY + span * 0.86 * Math.pow(f, 0.9);
+    const rr = R0 * (1 - f * 0.82) * (0.9 + r() * 0.2);
+    const droop = rr * (0.32 + r() * 0.16);
     const twist = r() * Math.PI * 2;
-    const apex = V((r() - 0.5) * 0.08 * rr, ya, (r() - 0.5) * 0.08 * rr);
-    // 边缘：枝尖和缺口交替
-    const rim: THREE.Vector3[] = [];
-    const isTip: boolean[] = [];
-    for (let k = 0; k < n * 2; k++) {
-      const a = twist + (k / (n * 2)) * Math.PI * 2 + (r() - 0.5) * 0.25;
-      const tip = k % 2 === 0;
-      const rad = tip ? rr * (0.92 + r() * 0.2) : rr * (o.sparse ? 0.5 : 0.68) * (0.9 + r() * 0.2);
-      const y = tip ? yb - droop * (0.7 + r() * 0.6) : yb + droop * 0.4;
-      rim.push(V(Math.cos(a) * rad, y, Math.sin(a) * rad));
-      isTip.push(tip);
-    }
-    // 明暗：越靠上越亮，枝尖亮、缺口暗、里面暗。
-    const lv = 0.78 + f * 0.26;
-    const cApex = gray(lv * 0.8);
-    const wA = 0.05 + 0.45 * (ya / H) ** 2;
-    for (let k = 0; k < rim.length; k++) {
-      const p = rim[k];
-      const q = rim[(k + 1) % rim.length];
-      const np = V(p.x, 0, p.z).normalize().multiplyScalar(1).add(V(0, 0.75, 0));
-      const nq = V(q.x, 0, q.z).normalize().multiplyScalar(1).add(V(0, 0.75, 0));
-      const cp = gray(lv * (isTip[k] ? 1.08 : 0.74));
-      const cq = gray(lv * (isTip[(k + 1) % rim.length] ? 1.08 : 0.74));
-      const wp = wA + (isTip[k] ? 0.12 : 0.05) * (0.4 + f);
-      const wq = wA + (isTip[(k + 1) % rim.length] ? 0.12 : 0.05) * (0.4 + f);
-      b.tri(apex, q, p, up, nq, np, cApex, cq, cp, 1, wA, wq, wp);
-      if (!o.far && o.underside) {
-        // 下底面：从树干上一点到边缘，暗色（默认不做：树的材质是双面的，背面就是下底面）
-        const hub = V(0, yb + tierH * 0.28, 0);
-        const dn = V(0, -1, 0);
-        b.tri(hub, p, q, dn, V(p.x, -0.3, p.z), V(q.x, -0.3, q.z), gray(0.42), gray(0.6 * lv), gray(0.6 * lv), 1, wA * 0.6, wp, wq);
+    const lv = 0.7 + 0.3 * f;
+    // 实心小锥（暗）：撑住体积，远处卡片变稀时也不透（近处只在下面几层，上层靠树心）
+    if (o.far || f < 0.5) {
+      const k = o.far ? 5 : 6;
+      // 近处的实心锥小而暗（只当“树冠里面的阴影”），远处的大一些（卡片 mip 以后变稀时撑住轮廓）
+      const cr = rr * (o.far ? 0.78 : 0.48);
+      const apex = V(0, y + rr * (o.far ? 0.95 : 0.32), 0);
+      b.card = 0;
+      for (let i = 0; i < k; i++) {
+        const a0 = twist + (i / k) * Math.PI * 2;
+        const a1 = twist + ((i + 1) / k) * Math.PI * 2;
+        const p0 = V(Math.cos(a0) * cr, y - droop * 0.35, Math.sin(a0) * cr);
+        const p1 = V(Math.cos(a1) * cr, y - droop * 0.35, Math.sin(a1) * cr);
+        // 外表面为正面（积雪看 gl_FrontFacing）
+        const fn = new THREE.Vector3().subVectors(p1, apex).cross(new THREE.Vector3().subVectors(p0, apex)).normalize();
+        const outward = fn.x * (p0.x + p1.x) + fn.z * (p0.z + p1.z) > 0;
+        const [qa, qb] = outward ? [p1, p0] : [p0, p1];
+        b.snow = o.snow ? Math.abs(fn.y) * 0.55 : 0;
+        const c = gray((o.far ? 0.5 : 0.34) * lv);
+        b.tri(apex, qa, qb, nrm(apex), nrm(qa), nrm(qb), gray(0.55 * lv), c, c, 1, wind(apex), wind(qa), wind(qb));
       }
+      b.snow = 0;
     }
-    if (o.snow) {
-      // 积雪：贴着上表面的一层白（比枝层小一圈，略浮起），边缘有点蓝影。
-      const cap = 0.8 - r() * 0.12;
-      const lift = 0.06 + rr * 0.02;
-      const capRim = rim.map((p) => {
-        const q = new THREE.Vector3().lerpVectors(apex, p, cap);
-        q.y += lift;
-        return q;
-      });
-      const capApex = apex.clone();
-      capApex.y += lift * 0.5;
-      for (let k = 0; k < capRim.length; k++) {
-        const p = capRim[k];
-        const q = capRim[(k + 1) % capRim.length];
-        const np = V(p.x * 0.35, 1, p.z * 0.35);
-        const nq = V(q.x * 0.35, 1, q.z * 0.35);
-        b.tri(capApex, q, p, up, nq, np, SNOW, isTip[(k + 1) % rim.length] ? SNOW_SHADE : SNOW, isTip[k] ? SNOW_SHADE : SNOW, 0, wA, wA, wA);
-      }
+    // 枝条卡片
+    const n = Math.max(3, Math.round(nB * (1 - f * 0.45)));
+    for (let k = 0; k < n; k++) {
+      const a = twist + ((k + (r() - 0.5) * 0.5) / n) * Math.PI * 2;
+      const d = V(Math.cos(a), 0.05 + r() * 0.1, Math.sin(a)).normalize();
+      // 横向：水平、绕枝条轴随机滚一点，侧面看过去卡片不是一条线
+      const roll = (r() - 0.5) * 0.9;
+      const side = V(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(Math.cos(roll)).add(V(0, Math.sin(roll), 0));
+      // 奇数号枝条落在本层和下一层之间（错层）：层与层之间不再露一道缝
+      const half = k % 2 === 1 && t > 0 ? (span * 0.86) / Math.max(1, T - 1) * 0.5 : 0;
+      const base = V(Math.cos(a) * R0 * 0.06, y + rr * 0.08 - half, Math.sin(a) * R0 * 0.06);
+      const len = rr * (1.0 + r() * 0.25) * (half > 0 ? 1.12 : 1);
+      const width = rr * (o.sparse ? 0.85 : 1.25) * (0.85 + r() * 0.3);
+      const ao = (p: THREE.Vector3, tt: number): number => {
+        const radial = Math.min(1, Math.hypot(p.x, p.z) / Math.max(0.3, rr));
+        return lv * (0.5 + 0.55 * radial) * (0.86 + 0.14 * tt);
+      };
+      card(b, 'pine', base, d, side, len, width, droop, segs, nrm, ao, wind, o.snow ? 1 : 0);
+    }
+  }
+  // 树梢：两张交叉的竖卡片
+  {
+    const topY = baseY + span * 0.86;
+    const h = H - topY + 0.3;
+    for (let k = 0; k < 2; k++) {
+      const a = (k / 2) * Math.PI + r();
+      const side = V(Math.cos(a), 0, Math.sin(a));
+      const w = R0 * 0.32;
+      card(b, 'pine', V(0, topY - 0.25, 0), V(0, 1, 0), side, h, w, 0, 1, nrm, (_p, tt) => 0.85 + 0.2 * tt, wind, 0);
     }
   }
   return b.build();
 };
 
-/** 球团状的阔叶树（秋天的橙黄树）：树干 + 几团切面球，软法线从每团的中心往外。 */
-export const broadleafGeometry = (seed: number, height: number, far = false, snow = false): THREE.BufferGeometry => {
+/** 阔叶树（秋天的橙黄红）：树干 + 几根粗枝 + 一团团叶片卡片（每团三张交叉卡片），实心小团撑体积，球面法线。 */
+export const broadleafGeometry = (seed: number, height: number, far = false): THREE.BufferGeometry => {
   const r = rand32(seed);
   const b = new GeoBuilder();
-  const tr = height * 0.045;
-  const trunkH = height * 0.55;
-  b.bark = far ? 0 : 1;
-  for (let i = 0; i < (far ? 3 : 5); i++) {
-    const k = far ? 3 : 5;
-    const a0 = (i / k) * Math.PI * 2;
-    const a1 = ((i + 1) / k) * Math.PI * 2;
-    const p0 = V(Math.cos(a0) * tr, 0, Math.sin(a0) * tr);
-    const p1 = V(Math.cos(a1) * tr, 0, Math.sin(a1) * tr);
-    const q0 = V(Math.cos(a0) * tr * 0.5, trunkH, Math.sin(a0) * tr * 0.5);
-    const q1 = V(Math.cos(a1) * tr * 0.5, trunkH, Math.sin(a1) * tr * 0.5);
-    b.flatTri(p0, q1, p1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
-    b.flatTri(p0, q0, q1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
-  }
-  b.bark = 0;
-  const ico = new THREE.IcosahedronGeometry(1, 0);
-  const pa = ico.getAttribute('position');
-  const blobs = far ? 2 : 9;
   const crownY = height * 0.62;
-  const crownR = height * 0.27;
-  for (let k = 0; k < blobs; k++) {
-    const a = r() * Math.PI * 2;
-    const d = k === 0 ? 0 : crownR * (0.35 + r() * 0.35);
-    const c = V(Math.cos(a) * d, crownY + (k === 0 ? 0 : (r() - 0.3) * crownR * 0.9), Math.sin(a) * d);
-    const s = crownR * (k === 0 ? 0.8 : 0.42 + r() * 0.28);
-    const sy = s * (0.85 + r() * 0.25);
-    const verts: THREE.Vector3[] = [];
-    for (let i = 0; i < pa.count; i++) {
-      const v = new THREE.Vector3().fromBufferAttribute(pa, i);
-      // 顶点按方向哈希抖一抖，边缘不规则
-      const j = 0.82 + 0.3 * fract(Math.sin(v.x * 12.9898 + v.y * 78.233 + v.z * 37.719 + seed) * 43758.5);
-      verts.push(V(c.x + v.x * s * j, c.y + v.y * sy * j, c.z + v.z * s * j));
+  const crownR = height * 0.3;
+  trunk(b, height * 0.045, height * 0.6, far ? 3 : 5, 0.5, !far);
+  const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x / crownR, ((p.y - crownY) / crownR) * 0.85 + 0.3, p.z / crownR);
+  const wind = (p: THREE.Vector3): number => 0.06 + 0.3 * Math.max(0, p.y / height);
+  const ao = (p: THREE.Vector3): number => {
+    const d = Math.hypot(p.x, (p.y - crownY) * 0.9, p.z) / crownR;
+    return 0.48 + 0.55 * Math.min(1, d) + 0.12 * Math.max(0, (p.y - crownY) / crownR);
+  };
+  // 实心小团
+  const ico = new THREE.IcosahedronGeometry(1, 0);
+  const pa = ico.getAttribute('position');
+  const core = (c: THREE.Vector3, s: number): void => {
+    for (let i = 0; i < pa.count; i += 3) {
+      const vs = [0, 1, 2].map((k) => new THREE.Vector3().fromBufferAttribute(pa, i + k).multiplyScalar(s).add(c));
+      const cc = vs.map((p) => gray(ao(p) * 0.6));
+      b.tri(vs[0], vs[1], vs[2], nrm(vs[0]), nrm(vs[1]), nrm(vs[2]), cc[0], cc[1], cc[2], 1, wind(vs[0]), wind(vs[1]), wind(vs[2]));
     }
-    const idx = ico.index;
-    const count = idx ? idx.count : pa.count;
-    for (let i = 0; i < count; i += 3) {
-      const ia = idx ? idx.getX(i) : i;
-      const ib = idx ? idx.getX(i + 1) : i + 1;
-      const ic = idx ? idx.getX(i + 2) : i + 2;
-      const A = verts[ia];
-      const B = verts[ib];
-      const C = verts[ic];
-      const shade = (p: THREE.Vector3): RGB => gray(0.62 + 0.42 * Math.min(1, Math.max(0, (p.y - (crownY - crownR)) / (crownR * 2))));
-      // 一半软法线（从团中心往外）一半面法线：既有体积又看得出切面
-      const fn = new THREE.Vector3().subVectors(C, B).cross(new THREE.Vector3().subVectors(A, B)).normalize();
-      const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x - c.x, (p.y - c.y) * 0.8 + s * 0.3, p.z - c.z).normalize().add(fn.clone().multiplyScalar(0.45));
-      const w = (p: THREE.Vector3): number => 0.08 + 0.22 * Math.max(0, p.y / height);
-      b.tri(A, B, C, nrm(A), nrm(B), nrm(C), shade(A), shade(B), shade(C), 1, w(A), w(B), w(C));
-      if (snow && A.y > c.y && B.y > c.y && C.y > c.y) {
-        const l = 0.05;
-        b.tri(V(A.x, A.y + l, A.z), V(B.x, B.y + l, B.z), V(C.x, C.y + l, C.z), up0, up0, up0, SNOW, SNOW, SNOW, 0, w(A), w(B), w(C));
-      }
+  };
+  core(V(0, crownY, 0), crownR * 0.55);
+  const clumps = far ? 4 : 11;
+  for (let k = 0; k < clumps; k++) {
+    const a = r() * Math.PI * 2;
+    const el = (r() - 0.35) * 1.4;
+    const d = crownR * (k === 0 ? 0.1 : 0.55 + r() * 0.35);
+    const c = V(Math.cos(a) * Math.cos(el) * d, crownY + Math.sin(el) * d * 0.85, Math.sin(a) * Math.cos(el) * d);
+    const s = crownR * (0.75 + r() * 0.35);
+    const cards = far ? 2 : 3;
+    for (let j = 0; j < cards; j++) {
+      // 随机朝向的交叉卡片（以团中心为中心）
+      const ax = V(r() - 0.5, (r() - 0.5) * 0.6, r() - 0.5).normalize();
+      const side = new THREE.Vector3().crossVectors(ax, V(r() - 0.5, r() - 0.5, r() - 0.5)).normalize();
+      const dir = new THREE.Vector3().crossVectors(side, ax).normalize();
+      card(b, 'leaf', c.clone().addScaledVector(dir, -s * 0.5), dir, side, s, s, 0, 1, nrm, (p) => ao(p), wind);
     }
   }
   ico.dispose();
   return b.build();
 };
-const up0 = V(0, 1, 0);
-const fract = (x: number): number => x - Math.floor(x);
 
-/** 灌木：贴地的几团小切面球，比阔叶树矮胖。 */
-export const bushGeometry = (seed: number, size = 1): THREE.BufferGeometry => {
+/** 灌木：贴地的几团叶片卡片 + 实心小团。 */
+export const bushGeometry = (seed: number, size = 1, lowCount = false): THREE.BufferGeometry => {
   const r = rand32(seed);
   const b = new GeoBuilder();
+  const cy = size * 0.45;
+  const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x, (p.y - cy) * 1.2 + size * 0.35, p.z);
+  const wind = (p: THREE.Vector3): number => 0.08 * Math.min(1, p.y / size);
+  const ao = (p: THREE.Vector3): number => 0.45 + 0.6 * Math.min(1, Math.hypot(p.x, p.y - cy * 0.6, p.z) / (size * 0.75));
   const ico = new THREE.IcosahedronGeometry(1, 0);
   const pa = ico.getAttribute('position');
-  for (let k = 0; k < 3; k++) {
-    const a = (k / 3) * Math.PI * 2 + r();
-    const d = k === 0 ? 0 : 0.35 * size;
-    const c = V(Math.cos(a) * d, 0.3 * size + r() * 0.1 * size, Math.sin(a) * d);
-    const s = size * (k === 0 ? 0.6 : 0.42 + r() * 0.12);
-    const verts: THREE.Vector3[] = [];
-    for (let i = 0; i < pa.count; i++) {
-      const v = new THREE.Vector3().fromBufferAttribute(pa, i);
-      const j = 0.8 + 0.35 * fract(Math.sin(v.x * 17.1 + v.y * 41.3 + v.z * 9.7 + seed + k) * 9631.7);
-      verts.push(V(c.x + v.x * s * j, Math.max(0, c.y + v.y * s * 0.75 * j), c.z + v.z * s * j));
-    }
-    for (let i = 0; i < verts.length; i += 3) {
-      const A = verts[i];
-      const B = verts[i + 1];
-      const C = verts[i + 2];
-      const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x - c.x, p.y - c.y + s * 0.5, p.z - c.z);
-      const sh = (p: THREE.Vector3): RGB => gray(0.55 + 0.5 * Math.min(1, p.y / (size * 0.8)));
-      const w = (p: THREE.Vector3): number => 0.08 * Math.min(1, p.y / size);
-      b.tri(A, B, C, nrm(A), nrm(B), nrm(C), sh(A), sh(B), sh(C), 1, w(A), w(B), w(C));
-    }
+  for (let i = 0; i < pa.count; i += 3) {
+    const vs = [0, 1, 2].map((k) => {
+      const v = new THREE.Vector3().fromBufferAttribute(pa, i + k);
+      return V(v.x * size * 0.45, Math.max(0, cy * 0.8 + v.y * size * 0.32), v.z * size * 0.45);
+    });
+    b.tri(vs[0], vs[1], vs[2], nrm(vs[0]), nrm(vs[1]), nrm(vs[2]), gray(0.35), gray(0.4), gray(0.4), 1, 0, 0, 0);
   }
   ico.dispose();
+  const clumps = lowCount ? 3 : 5;
+  for (let k = 0; k < clumps; k++) {
+    const a = (k / clumps) * Math.PI * 2 + r();
+    const d = k === 0 ? 0 : size * (0.3 + r() * 0.2);
+    const c = V(Math.cos(a) * d, cy + (r() - 0.3) * size * 0.3, Math.sin(a) * d);
+    const s = size * (0.75 + r() * 0.3);
+    for (let j = 0; j < 2; j++) {
+      const ax = V(r() - 0.5, 0.2 + r() * 0.5, r() - 0.5).normalize();
+      const side = new THREE.Vector3().crossVectors(ax, V(r() - 0.5, r() - 0.5, r() - 0.5)).normalize();
+      const dir = new THREE.Vector3().crossVectors(side, ax).normalize();
+      card(b, 'leaf', c.clone().addScaledVector(dir, -s * 0.5), dir, side, s, s, 0, 1, nrm, (p) => ao(p), wind);
+    }
+  }
   return b.build();
 };
 
 /**
- * 草丛：一簇细叶（每片两段，向外弯），根部暗、尖亮；法线偏上，阳光下整簇是亮的，不会一片片闪。
- * `tall` 是秋天高高的干草穗。
+ * 草丛：几张竖着、向外弯的草丛卡片（每张贴几十片草叶），星形排开；法线偏上（整丛受光一致，不会一片片闪）。
+ * 根暗梢亮靠贴图 + 顶点色；风幅按高度。`tall` 的高干草穗是同一张图拉高。
  */
-export const grassGeometry = (seed: number, opts: { blades: number; height: number; spread: number; width?: number; segs?: number }): THREE.BufferGeometry => {
+export const grassGeometry = (seed: number, opts: { cards: number; height: number; width: number; segs?: number; lean?: number }): THREE.BufferGeometry => {
   const r = rand32(seed);
   const b = new GeoBuilder();
   const segs = opts.segs ?? 2;
-  const w0 = opts.width ?? 0.05;
-  for (let i = 0; i < opts.blades; i++) {
-    const a = r() * Math.PI * 2;
-    const rb = Math.sqrt(r()) * opts.spread;
-    const bx = Math.cos(a) * rb;
-    const bz = Math.sin(a) * rb;
-    const h = opts.height * (0.55 + r() * 0.6);
-    const lean = (0.2 + r() * 0.5) * h;
-    const la = a + (r() - 0.5) * 1.2;
-    const lx = Math.cos(la);
-    const lz = Math.sin(la);
-    // 叶片的宽度方向：和倾倒方向垂直
-    const px = -lz;
-    const pz = lx;
-    const nUp = V(lx * 0.35, 1, lz * 0.35);
-    let prevL = V(bx - px * w0, 0, bz - pz * w0);
-    let prevR = V(bx + px * w0, 0, bz + pz * w0);
-    for (let s = 1; s <= segs; s++) {
-      const t = s / segs;
-      const off = lean * t * t;
-      const y = h * (t - 0.12 * t * t);
-      const ww = w0 * (1 - t) * 1.0;
-      const cx = bx + lx * off;
-      const cz = bz + lz * off;
-      const cPrev = gray(0.42 + 0.58 * ((s - 1) / segs));
-      const cNow = gray(0.42 + 0.58 * t);
-      const wPrev = ((s - 1) / segs) ** 1.5;
-      const wNow = t ** 1.5;
-      if (s < segs) {
-        const L = V(cx - px * ww, y, cz - pz * ww);
-        const R = V(cx + px * ww, y, cz + pz * ww);
-        b.tri(prevL, prevR, R, nUp, nUp, nUp, cPrev, cPrev, cNow, 1, wPrev, wPrev, wNow);
-        b.tri(prevL, R, L, nUp, nUp, nUp, cPrev, cNow, cNow, 1, wPrev, wNow, wNow);
-        prevL = L;
-        prevR = R;
-      } else {
-        const tip = V(cx, y, cz);
-        b.tri(prevL, prevR, tip, nUp, nUp, nUp, cPrev, cPrev, cNow, 1, wPrev, wPrev, wNow);
-      }
+  const H = opts.height;
+  const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x * 0.5, 1, p.z * 0.5);
+  const wind = (p: THREE.Vector3): number => Math.max(0, p.y / H) ** 1.5;
+  for (let k = 0; k < opts.cards; k++) {
+    const a = (k / opts.cards) * Math.PI + (r() - 0.5) * 0.6;
+    const side = V(Math.cos(a), 0, Math.sin(a));
+    const off = V((r() - 0.5) * opts.width * 0.35, 0, (r() - 0.5) * opts.width * 0.35);
+    const h = H * (0.7 + r() * 0.5);
+    // 向外倾一点（垂直于卡片的方向），分段弯
+    const outward = V(-Math.sin(a), 0, Math.cos(a)).multiplyScalar((r() < 0.5 ? -1 : 1) * (opts.lean ?? 0.25));
+    const dir = V(outward.x, 1, outward.z).normalize();
+    card(b, 'grass', V(off.x, -0.02, off.z), dir, side, h, opts.width * (0.8 + r() * 0.4), h * 0.12, segs, nrm, (_p, t) => 0.45 + 0.45 * t, wind);
+  }
+  return b.build();
+};
+
+/** 蕨：一圈向外拱起、梢部下垂的羽状叶卡片。 */
+export const fernGeometry = (seed: number, size = 1, fronds = 7): THREE.BufferGeometry => {
+  const r = rand32(seed);
+  const b = new GeoBuilder();
+  const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x * 0.6, 1, p.z * 0.6);
+  const wind = (p: THREE.Vector3): number => 0.4 * Math.min(1, Math.hypot(p.x, p.z) / size);
+  for (let k = 0; k < fronds; k++) {
+    const a = (k / fronds) * Math.PI * 2 + (r() - 0.5) * 0.5;
+    const dir = V(Math.cos(a), 0.9 + r() * 0.5, Math.sin(a)).normalize();
+    const side = V(-Math.sin(a), 0, Math.cos(a));
+    const len = size * (0.8 + r() * 0.4);
+    card(b, 'fern', V(0, 0, 0), dir, side, len, len * 0.55, len * 0.75, 3, nrm, (_p, t) => 0.5 + 0.55 * t, wind);
+  }
+  return b.build();
+};
+
+/** 倒木：躺倒的六棱木头（贴树皮），两头切面浅色，带一两根断枝。 */
+export const logGeometry = (seed: number, length = 4.5, radius = 0.28): THREE.BufferGeometry => {
+  const r = rand32(seed);
+  const b = new GeoBuilder();
+  const k = 6;
+  const ring = (x: number, rad: number): THREE.Vector3[] => {
+    const out: THREE.Vector3[] = [];
+    for (let i = 0; i < k; i++) {
+      const a = (i / k) * Math.PI * 2;
+      out.push(V(x, rad + Math.sin(a) * rad, Math.cos(a) * rad));
     }
+    return out;
+  };
+  const r0 = ring(-length / 2, radius);
+  const r1 = ring(length / 2, radius * 0.8);
+  b.bark = 1;
+  for (let i = 0; i < k; i++) {
+    const j = (i + 1) % k;
+    // 树皮投影是绕 y 轴的圆柱：倒木横躺，纹理会是横向的，看上去像顺着木头的纹
+    b.flatTri(r0[i], r1[j], r1[i], TRUNK, 0, 0);
+    b.flatTri(r0[i], r0[j], r1[j], TRUNK_DARK, 0, 0, TRUNK, TRUNK);
+  }
+  b.bark = 0;
+  const cut = linRGB(0xb08a60);
+  const c0 = V(-length / 2, radius, 0);
+  const c1 = V(length / 2, radius * 0.8, 0);
+  for (let i = 0; i < k; i++) {
+    const j = (i + 1) % k;
+    b.flatTri(c0, r0[j], r0[i], cut, 0, 0);
+    b.flatTri(c1, r1[i], r1[j], cut, 0, 0);
+  }
+  // 断枝
+  for (let n = 0; n < 2; n++) {
+    const x = (r() - 0.5) * length * 0.6;
+    const a = r() * Math.PI;
+    const p0 = V(x, radius * 1.6, 0);
+    const p1 = V(x + 0.3, radius * 1.6 + 0.6 + r() * 0.4, Math.cos(a) * 0.3);
+    const w = 0.05;
+    b.flatTri(V(p0.x - w, p0.y, p0.z), V(p1.x, p1.y, p1.z), V(p0.x + w, p0.y, p0.z), TRUNK_DARK, 0, 0);
+    b.flatTri(V(p0.x, p0.y, p0.z - w), V(p1.x, p1.y, p1.z), V(p0.x, p0.y, p0.z + w), TRUNK_DARK, 0, 0);
   }
   return b.build();
 };
