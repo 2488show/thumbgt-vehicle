@@ -599,12 +599,104 @@ export function liveryUv(name: LiveryRect): [number, number, number, number] {
 }
 
 /**
+ * 主角车（现代拉力掀背车）的侧面拉花（参考 v066 v093 v012）。这一块贴在车身侧面「前轴 → 车尾前」整段上
+ * （约 2.77 m × 0.55 m，CarMesh 的 rally 贴花），横向每米的像素比竖向少，所以字和斜条横向先压到 0.8。
+ * 画面：从前翼子板到前门几道平行的青绿 / 深蓝 / 红斜条（往后上方倾斜）；后门大号斜体号码（白字黑边，白底黑框的斜牌）；
+ * 号码前一组细斜条；后翼子板一块红色平行四边形，后面一道青绿斜条；底边一条青绿细线。
+ */
+function drawRally1Sides(
+  g: CanvasRenderingContext2D,
+  num: string,
+  tealHex: string,
+  redHex: string,
+  darkHex: string,
+  panelHex: string,
+  font: (px: number) => string,
+): void {
+  const navy = '#1d2a44';
+  // 画布横坐标（车头 0 → 车尾 1024）对应的车身 z：x = (1.265 − z) / 2.765 × 1024。前门 ≈ 167–580，后门 ≈ 580–776，后轮拱 ≈ 776–1024。
+  const SLANT = 120; // 斜条从底边到顶边往后挪多少像素
+  for (const mirror of [false, true]) {
+    const oy = mirror ? 256 : 0;
+    g.save();
+    g.beginPath();
+    g.rect(0, oy, 1024, 256);
+    g.clip();
+    const X = (x: number): number => (mirror ? 1024 - x : x);
+    /** 斜条：底边从 x0 开始、宽 w，顶边往后挪 SLANT；y0..y1 是竖向范围（0 = 腰线，256 = 下沿）。 */
+    const band = (x0: number, w: number, col: string, y0 = 0, y1 = 256): void => {
+      const k = SLANT / 256;
+      g.fillStyle = col;
+      g.beginPath();
+      g.moveTo(X(x0 + (256 - y1) * k), oy + y1);
+      g.lineTo(X(x0 + (256 - y0) * k), oy + y0);
+      g.lineTo(X(x0 + (256 - y0) * k + w), oy + y0);
+      g.lineTo(X(x0 + (256 - y1) * k + w), oy + y1);
+      g.closePath();
+      g.fill();
+    };
+    // 前翼子板到前门：宽青绿、深蓝、红、青绿。
+    band(10, 74, tealHex, 30);
+    band(94, 18, navy, 20);
+    band(122, 36, redHex, 12);
+    band(168, 20, tealHex, 6);
+    // 号码前一组细斜条。
+    band(430, 14, navy, 30, 236);
+    band(452, 26, tealHex, 30, 236);
+    // 后翼子板的红色平行四边形和后面一道青绿。
+    band(760, 130, redHex, 16, 226);
+    band(900, 26, tealHex, 16, 226);
+    band(934, 10, navy, 16, 226);
+    // 底边青绿细线。
+    g.fillStyle = tealHex;
+    g.fillRect(0, oy + 238, 1024, 9);
+    // 号码牌：白底黑框的斜平行四边形，大号斜体白字黑边。
+    const cx = X(640);
+    g.save();
+    g.translate(cx, oy + 128);
+    g.scale(0.8, 1);
+    g.transform(1, 0, -0.18, 1, 0, 0);
+    g.fillStyle = panelHex;
+    g.strokeStyle = darkHex;
+    g.lineWidth = 9;
+    g.beginPath();
+    g.rect(-118, -96, 236, 192);
+    g.fill();
+    g.stroke();
+    g.restore();
+    g.save();
+    g.translate(cx, oy + 136);
+    g.scale(0.8, 1);
+    g.font = font(196);
+    g.textAlign = 'center';
+    g.textBaseline = 'middle';
+    g.lineJoin = 'round';
+    g.lineWidth = 16;
+    g.strokeStyle = darkHex;
+    g.strokeText(num, 0, 0);
+    g.fillStyle = panelHex;
+    g.fillText(num, 0, 0);
+    g.restore();
+    // 前门下方小字。
+    g.save();
+    g.translate(X(330), oy + 200);
+    g.scale(0.8, 1);
+    g.font = '900 30px "PingFang SC","Noto Sans SC","Microsoft YaHei",sans-serif';
+    g.textAlign = 'center';
+    g.fillStyle = darkHex;
+    g.fillText('拇指 GT  RALLY TEAM', 0, 0);
+    g.restore();
+    g.restore();
+  }
+}
+
+/**
  * The whole livery of one car on one 1024² canvas with a transparent background (the paint shows through):
  * door panels (both sides, number upright on each), roof number, hood stripes, rear plate, quarter-window
  * number sticker and the windscreen banner.
  */
-export function getLiveryAtlas(num: string, tealHex: string, redHex: string, darkHex: string, panelHex = '#f8fafc', scale = 1, anisotropy = 4): THREE.CanvasTexture {
-  const key = `livery:${num}:${tealHex}:${redHex}:${darkHex}:${panelHex}:${scale}`;
+export function getLiveryAtlas(num: string, tealHex: string, redHex: string, darkHex: string, panelHex = '#f8fafc', scale = 1, anisotropy = 4, layout: 'classic' | 'rally1' = 'classic'): THREE.CanvasTexture {
+  const key = `livery:${num}:${tealHex}:${redHex}:${darkHex}:${panelHex}:${scale}:${layout}`;
   const ex = texCache.get(key);
   if (ex) return ex;
   // 画布按 scale 放大（高画质 2048²，拉花边缘更清楚），下面的绘制一律用 1024 坐标。
@@ -624,7 +716,8 @@ export function getLiveryAtlas(num: string, tealHex: string, redHex: string, dar
 
   // Door panels. Canvas left = front of the car on the left flank; the right flank is drawn mirrored in layout but
   // with upright digits.
-  for (const mirror of [false, true]) {
+  if (layout === 'rally1') drawRally1Sides(g, num, tealHex, redHex, darkHex, panelHex, font);
+  else for (const mirror of [false, true]) {
     const oy = mirror ? 256 : 0;
     g.save();
     g.beginPath();
