@@ -39,7 +39,8 @@ import { buildRoadsideProps, type RoadsideProps } from './vis/props';
 import { Look } from './vis/look'; // [光]
 import { Weather } from './vis/look/weather'; // [气氛] 飘雪
 import { visQuality } from './vis/quality'; // [光]
-import { applyTunable, installTuning, loadSettings, saveSettings, type Settings, LOOK } from './settings';
+import { applyTunable, installTuning, loadSettings, saveSettings, type Settings, LOOK, ART_TUNE } from './settings';
+import { applyArtTunable } from './vis/artTune';
 import { pilotBot } from '../sim/bots';
 import { seeAllLayers } from './vis/layers';
 
@@ -191,6 +192,7 @@ export class Game {
         this.sound.click();
       },
     });
+    ART_TUNE.apply = applyArtTunable; // [收尾] 美术调参项
     installTuning(this.settings, this.tuningTargets, () => this.applySettings());
     this.controls.onPause = () => this.togglePause();
     this.controls.onReset = () => {

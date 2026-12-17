@@ -161,7 +161,31 @@ export const TUNABLES: Tunable[] = [
   { id: 'camera.lines', label: '画面·速度线', value: 1, min: 0, max: 2, step: 0.05 },
   { id: 'camera.near', label: '画面·路边近景掠过', value: 1, min: 0, max: 2, step: 0.05 },
   { id: 'body.motion', label: '车身动作的夸张程度（1 = 真实幅度）', value: 2.2, min: 1, max: 4, step: 0.1 },
+  // [收尾] 第 7 轮美术项（vis/artTune.ts 写进各模块，运行中立刻生效）
+  { id: 'lens.dof', label: '画面·景深强度（远近处柔化，0 = 关）', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'lens.dofRange', label: '画面·对焦清楚范围（米，追车时车前后这么远都清楚）', value: 3, min: 0.5, max: 8, step: 0.1 },
+  { id: 'lens.vol', label: '画面·体积光强度（穿过树缝的光柱和逆光尘雾）', value: 1, min: 0, max: 3, step: 0.05 },
+  { id: 'lens.lut', label: '画面·调色查找表强度（0 = 不用拟合的调色）', value: 0.85, min: 0, max: 1, step: 0.05 },
+  { id: 'lens.ao', label: '画面·环境光遮蔽强度（贴地、墙角的接触暗部）', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'lens.grain', label: '画面·胶片颗粒', value: 0.014, min: 0, max: 0.05, step: 0.002 },
+  { id: 'lens.mblur', label: '画面·相机动态模糊（快门比例）', value: 0.5, min: 0, max: 1.5, step: 0.05 },
+  { id: 'sky.cloudAmount', label: '天空·云量（倍数）', value: 1, min: 0, max: 1.6, step: 0.05 },
+  { id: 'sky.cloudSpeed', label: '天空·云速（倍数）', value: 1, min: 0, max: 4, step: 0.1 },
+  { id: 'sky.cloudShadow', label: '天空·地面云影强度（倍数）', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'sky.glare', label: '天空·日轮眩光（倍数）', value: 1, min: 0, max: 3, step: 0.05 },
+  { id: 'mountain.haze', label: '远山·雾化（倍数，越大越淡越蓝）', value: 1, min: 0.5, max: 1.6, step: 0.05 },
+  { id: 'veg.backlight', label: '植被·树冠逆光透亮', value: 0.35, min: 0, max: 1.5, step: 0.05 },
+  { id: 'veg.windAmp', label: '植被·风力', value: 1, min: 0, max: 3, step: 0.05 },
+  { id: 'car.dirtMax', label: '车身·脏污上限（0 = 一直干净）', value: 0.6, min: 0, max: 1, step: 0.05 },
+  { id: 'car.dirtRate', label: '车身·变脏速度（每 30 米向上限靠近的比例）', value: 0.024, min: 0, max: 0.1, step: 0.002 },
+  { id: 'car.reflStrength', label: '车身·车漆动态反射强度', value: 0.8, min: 0, max: 2, step: 0.05 },
+  { id: 'fx.softDist', label: '尘雾·贴地软边距离（团大小的倍数）', value: 0.3, min: 0.05, max: 1, step: 0.05 },
+  { id: 'cockpit.portraitFov', label: '车内·竖屏视场角（度）', value: 96, min: 88, max: 104, step: 1 },
+  { id: 'cockpit.landPitch', label: '车内·横屏俯仰（度，负数往下看）', value: -8, min: -12, max: -2, step: 0.5 },
 ];
+
+/** [收尾] 美术调参的落点：Game 在装调参面板之前挂上 vis/artTune.ts（本文件不引用画面代码，物理测试也读它）。 */
+export const ART_TUNE: { apply: ((id: string, v: number) => boolean) | null } = { apply: null };
 
 /** [界] The tap pads' ramp (Controls.ts): seconds from straight to the middle of the sweet zone, then on to its top. */
 export const TAP = { rise: 0.45, creep: 1 };
@@ -246,6 +270,7 @@ export const applyTunable = (id: string, value: number, targets: TuningTargets |
     default:
       // [丙] the camera sliders added with Camera.ts
       if (id.startsWith('camera.')) targets?.camera(id.slice(7), v);
+      else ART_TUNE.apply?.(id, v);
   }
 };
 
