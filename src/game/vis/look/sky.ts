@@ -32,6 +32,8 @@ export interface SkyUniforms {
   uCirrus: { value: number };
   uDeck: { value: number };
   uGlare: { value: number };
+  /** 云的总不透明度（天空 1；环境贴图里调低，免得云把整个场景的天光照得更亮更暖）。 */
+  uCloudMix: { value: number };
 }
 
 /**
@@ -59,6 +61,8 @@ export const SKY_EXTRA: Record<LookId, SkyExtra> = {
   alpine: { cum: 0.5, cover: 0.55, cirrus: 0.3, deck: 0.35, shade: 0xa2b0c4, speed: 7, shadow: 0.28 },
   dusk: { cum: 0.45, cover: 0.3, cirrus: 0.6, deck: 0, shade: 0x6a4c78, speed: 6, shadow: 0.3 },
 };
+/** 环境贴图里云的不透明度：云比蓝天亮而暖，全进去会把所有标准材质的天光抬亮、变暖（量过：车库机位整幅画面 b 通道 +2~5）。 */
+const ENV_CLOUD_MIX = 0.35;
 /** 风向（水平，单位向量）。 */
 const WIND_DIR = new THREE.Vector2(0.8, 0.6);
 
@@ -171,6 +175,7 @@ export const makeSkyUniforms = (): SkyUniforms => ({
   uCirrus: { value: EXTRA_BASE.cirrus },
   uDeck: { value: 0 },
   uGlare: { value: 1 },
+  uCloudMix: { value: 1 },
   // 云噪声和风、云量门槛：和地面云影共用同一组 uniform 对象（改一处都生效）
   tCloudNoise: (CS.tCloudNoise.value = getCloudNoise(), CS.tCloudNoise),
   uCsWind: CS.uCsWind,
@@ -213,7 +218,7 @@ void main() {
  */
 const SKY_FRAG = /* glsl */ `
 uniform vec3 uZenith, uMid, uHorizon, uHorizonSun, uHalo, uSunCol, uCloudCol, uGround, uSunDir, uCloudShade;
-uniform float uCloud, uSunDisc, uSunHaze, uTime, uCum, uCirrus, uDeck, uGlare;
+uniform float uCloud, uSunDisc, uSunHaze, uTime, uCum, uCirrus, uDeck, uGlare, uCloudMix;
 varying vec3 vDir;
 ${CLOUD_GLSL}
 vec4 tn( vec2 uv ) { return texture2D( tCloudNoise, uv ); }
@@ -241,7 +246,7 @@ void main() {
     vec3 dc = mix( uCloudShade, uCloudCol, 0.45 + 0.4 * dn + 0.2 * hp );
     dc += uHalo * pow( a, 4.0 ) * 0.35;
     float dm = uDeck * smoothstep( -0.02, 0.25, h ) * ( 0.75 + 0.25 * dn );
-    c = mix( c, mix( dc, hazeC, 0.35 * ( 1.0 - smoothstep( 0.0, 0.2, hp ) ) ), dm );
+    c = mix( c, mix( dc, hazeC, 0.35 * ( 1.0 - smoothstep( 0.0, 0.2, hp ) ) ), dm * uCloudMix );
     occ = max( occ, dm * 0.6 );
   }
 
@@ -252,7 +257,7 @@ void main() {
     float cn = tn( cuv ).r * 0.7 + tn( cuv * 3.1 ).g * 0.3;
     float cm = smoothstep( 0.6, 0.88, cn ) * uCirrus * 0.4 * smoothstep( 0.12, 0.3, h ) * ( 1.0 - smoothstep( 0.6, 0.95, h ) );
     vec3 ccol = uCloudCol * ( 0.95 + 0.15 * hp ) + uHalo * pow( a, 6.0 ) * 0.5;
-    c = mix( c, ccol, cm );
+    c = mix( c, ccol, cm * uCloudMix );
   }
 
 #if SKY_Q >= 1
@@ -285,7 +290,7 @@ void main() {
       cc += mix( uSunCol, vec3( 1.0 ), 0.4 ) * edge * ( 0.12 + 1.2 * pow( a, 5.0 ) ) * 0.45;
       // 远处的空气：越低越淡
       cc = mix( cc, hazeC, 0.12 + 0.4 * ( 1.0 - smoothstep( 0.03, 0.14, hp ) ) );
-      c = mix( c, cc, mH );
+      c = mix( c, cc, mH * uCloudMix );
       occ = max( occ, mH );
     }
   }
@@ -315,7 +320,7 @@ void main() {
       float far = 1.0 - smoothstep( 0.03, 0.35, h );
       cc = mix( cc, hazeC, far * 0.55 );
       m *= smoothstep( 0.13, 0.32, h ); // 太低的地方拉成条纹，交给地平线积云
-      c = mix( c, cc, m );
+      c = mix( c, cc, m * uCloudMix );
       occ = max( occ, m * ( 0.4 + 0.6 * thick ) );
     }
   }
@@ -406,6 +411,7 @@ export const buildSkyEnv = (renderer: THREE.WebGLRenderer, key: string, p: LookP
   u.uSunDir.value.copy(sunDir);
   u.uSunDisc.value = 0.12 * p.sunDisc;
   syncSkyExtras(u, 0, false); // [天] 云也进环境贴图（车漆、冰面里能看到云）
+  u.uCloudMix.value = ENV_CLOUD_MIX;
   const scene = new THREE.Scene();
   const mat = makeSkyMaterial(u);
   mat.depthTest = false;
