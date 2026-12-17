@@ -327,12 +327,9 @@ export class Fx {
   private boostSustain = 0;
   private prevStore = 0;
   private prevPush = 0;
-  private boostFlameAcc = 0;
   private player: CarState | null = null;
   /** Where the player's exhaust is, in the car's own frame (learnt from the flames Game asks for). */
   private readonly exhaustLocal = new THREE.Vector3(0, 0.32, -2.1);
-  private readonly trailMat: THREE.MeshBasicMaterial;
-  private trail: THREE.Mesh | null = null;
   /** 场景里的太阳和天光（粒子按它们受光）；第一次 update 时从场景里找。 */
   private sun: THREE.DirectionalLight | null = null;
   private hemi: THREE.HemisphereLight | null = null;
@@ -396,12 +393,18 @@ export class Fx {
           uDepth: { value: null },
           uDepthNF: { value: new THREE.Vector2(0.1, 1000) },
           uSoft: { value: new THREE.Vector3(FX_SOFT.k, FX_SOFT.min, FX_SOFT.max) },
+          // [特效 8] 尾灯照尘雾：两个尾灯的位置、朝后的方向、颜色 × 强度。
+          uTailA: { value: new THREE.Vector3() },
+          uTailB: { value: new THREE.Vector3() },
+          uTailBack: { value: new THREE.Vector3(0, 0, -1) },
+          uTailCol: { value: new THREE.Color(0, 0, 0) },
         },
       ]),
       vertexShader: /* glsl */ `
         attribute vec3 iPos; attribute vec3 iData; attribute vec3 iTint; attribute vec4 iExtra;
         uniform vec3 uAmb; uniform vec3 uSun; uniform vec3 uSunDir; uniform vec2 uNear; uniform vec3 uSoft;
-        varying vec4 vClip; varying float vSoftD;
+        uniform vec3 uTailA; uniform vec3 uTailB; uniform vec3 uTailBack; uniform vec3 uTailCol;
+        varying vec4 vClip; varying float vSoftD; varying vec3 vTail;
         varying vec2 vUv; varying vec3 vTint; varying vec3 vSunC; varying vec3 vRim; varying float vA; varying float vGlow; varying float vFogDepth;
         varying float vH; varying float vSoft;
         void main(){
@@ -428,6 +431,16 @@ export class Fx {
           // 这个角在世界里的高度（视图矩阵的旋转部分转置回去）。
           vec3 wOff = transpose(mat3(viewMatrix)) * vec3(p, 0.0);
           vH = iPos.y + wOff.y - iExtra.z;
+          // [特效 8] 尾灯点光：车尾后方的尘雾朝灯的一侧染红（灯朝后照，前面不照）。
+          vTail = vec3(0.0);
+          if (mode < 0.5 && uTailCol.r > 0.001) {
+            vec3 wp = iPos + wOff;
+            vec3 dA = wp - uTailA; vec3 dB = wp - uTailB;
+            float lA = dot(dA, dA); float lB = dot(dB, dB);
+            float cA = smoothstep(-0.25, 0.5, dot(dA, uTailBack) * inversesqrt(lA + 1e-4));
+            float cB = smoothstep(-0.25, 0.5, dot(dB, uTailBack) * inversesqrt(lB + 1e-4));
+            vTail = uTailCol * (cA / (1.0 + lA * 0.9) + cB / (1.0 + lB * 0.9));
+          }
           vSoft = mode < 0.5 ? max(0.25, size * 0.22) : 0.0;
           vClip = gl_Position;
           vSoftD = mode < 0.5 ? clamp(size * uSoft.x, uSoft.y, uSoft.z) : 0.0;
@@ -455,7 +468,7 @@ export class Fx {
       fragmentShader: /* glsl */ `
         uniform sampler2D map; varying vec2 vUv; varying vec3 vTint; varying vec3 vSunC; varying vec3 vRim; varying float vA; varying float vGlow; varying float vFogDepth;
         varying float vH; varying float vSoft;
-        varying vec4 vClip; varying float vSoftD;
+        varying vec4 vClip; varying float vSoftD; varying vec3 vTail;
         #ifdef SOFT_DEPTH
           #include <packing>
           uniform sampler2D uDepth; uniform vec2 uDepthNF;
@@ -486,6 +499,8 @@ export class Fx {
           // 图集 rgb 是团内明暗：天光照满，太阳按明暗照；薄的边缘透光（逆光时发亮）。
           vec3 c = t.rgb * vTint + vSunC * (t.r * t.r * 1.15);
           c += vRim * (0.35 + 1.6 * (1.0 - t.a));
+          // [特效 8] 尾灯照到的一侧（团的亮面多吃一点，薄边透光）。
+          c += vTail * (0.45 + 0.55 * t.r + 0.6 * (1.0 - t.a));
           float fogF = 0.0;
           #ifdef USE_FOG
             #ifdef FOG_EXP2
@@ -591,8 +606,6 @@ export class Fx {
     this.towGeo = new THREE.BufferGeometry();
     this.towGeo.setAttribute('position', new THREE.Float32BufferAttribute(tp, 3));
     this.towMat = new THREE.MeshBasicMaterial({ color: 0xfff6e6, transparent: true, opacity: 0.16, side: THREE.DoubleSide, depthWrite: false });
-    // [视] Cyan air lines streaming off the player's car while a boost strip pushes it.
-    this.trailMat = new THREE.MeshBasicMaterial({ color: 0x7ff3ff, transparent: true, opacity: 0, side: THREE.DoubleSide, depthWrite: false });
   }
 
   setQuality(q: number): void {
@@ -627,14 +640,6 @@ export class Fx {
     this.prevPush = 0;
     this.sun = null;
     this.hemi = null;
-    if (!this.trail) {
-      this.trail = new THREE.Mesh(this.towGeo, this.trailMat);
-      this.trail.frustumCulled = false;
-      this.trail.renderOrder = 4;
-      this.trail.visible = false;
-      this.group.add(this.trail);
-    }
-    this.trail.visible = false;
     for (let i = 0; i < carCount; i++) {
       const m = new THREE.Mesh(this.towGeo, this.towMat);
       m.visible = false;
@@ -724,13 +729,7 @@ export class Fx {
       _q.copy(pl.quaternion).invert();
       this.exhaustLocal.copy(p).sub(pl.position).applyQuaternion(_q);
     }
-    const k = this.boostK;
-    if (k > 0.05) {
-      // Under a boost strip: a long jet, two tongues of flame, the second trailing.
-      this.emit(SPRITE.flame, p.x, p.y, p.z, vx, 0.15, vz, 0.5, 1.25 + 0.6 * k, 0.2, 0xffffff, 1, MODE_GLOW, 0.45);
-      this.emit(SPRITE.flame, p.x - vx * 0.03, p.y + 0.02, p.z - vz * 0.03, vx * 0.8, 0.2, vz * 0.8, 0.4, 0.9 + 0.4 * k, 0.24, 0xbff6ff, 0.9, MODE_GLOW, 0.5);
-      return;
-    }
+    // [特效 8] 加速时不再喷长火舌（卡通、廉价）：加速改由尾灯表现（vis/fx/tailBoost.ts）。
     this.emit(SPRITE.flame, p.x, p.y, p.z, vx, 0.2, vz, 0.35, 0.95, 0.14, 0xffffff, 1, MODE_GLOW, 0.5);
   }
 
@@ -824,13 +823,29 @@ export class Fx {
     const k = Math.min(1, 0.45 + charge * 0.2);
     this.boostK = Math.max(this.boostK, k);
     this.boostSustain = 0.6 + 0.35 * charge;
-    for (let i = 0; i < 3; i++) this.exhaustJet(car, 0.03 * i);
+    void car;
   }
 
-  private exhaustJet(car: CarState, back: number): void {
-    _a.copy(this.exhaustLocal).applyQuaternion(car.quaternion).add(car.position);
-    _a.addScaledVector(car.velocity, -back);
-    this.flame(_a, car.velocity.x * 0.9, car.velocity.z * 0.9);
+  /** [特效 8] 车尾附近的扬尘 / 雪雾量（0..1 左右，平滑过），尾灯光雾的浓淡跟着它。 */
+  dustNear = 0;
+
+  /** [特效 8] 尾灯照尘雾（tailBoost 每帧给）：两个尾灯的世界坐标、朝后的方向、颜色 × 强度（全黑 = 不照）。 */
+  setTailLight(a: THREE.Vector3, b: THREE.Vector3, back: THREE.Vector3, col: THREE.Color): void {
+    const u = this.pMat.uniforms;
+    (u.uTailA.value as THREE.Vector3).copy(a);
+    (u.uTailB.value as THREE.Vector3).copy(b);
+    (u.uTailBack.value as THREE.Vector3).copy(back);
+    (u.uTailCol.value as THREE.Color).copy(col);
+  }
+
+  /** [特效 8] 加速的程度（0..1，放能后保持、结束后衰减），尾灯效果读它。 */
+  get boostLevel(): number {
+    return this.boostK;
+  }
+
+  /** [特效 8] 距离上一次放能过了几秒（尾灯「点亮」那一下按它衰减）。 */
+  get sinceBoost(): number {
+    return this.clock - this.boostAt;
   }
 
   /** 粒子受光：太阳和天光（照 MeshStandardMaterial 的漫反射算法粗估）。 */
@@ -900,26 +915,7 @@ export class Fx {
         if (push > 0.05) this.boostSustain = Math.max(this.boostSustain, 0.15);
         this.boostK = Math.max(this.boostK, 0.75);
       } else this.boostK = Math.max(0, this.boostK - dt * 1.6);
-      if (this.boostK > 0.3 && live) {
-        this.boostFlameAcc += dt;
-        if (this.boostFlameAcc > 0.05) {
-          this.boostFlameAcc = 0;
-          this.exhaustJet(player, 0);
-        }
-      }
-      const tr = this.trail;
-      if (tr) {
-        const on = this.boostK > 0.03 && live && player.speedAbs > 5;
-        tr.visible = on;
-        if (on) {
-          tr.position.copy(player.position);
-          tr.quaternion.copy(player.quaternion);
-          tr.translateZ(-1.6);
-          const jig = 0.8 + 0.4 * ((Math.floor(this.clock * 12) * 7) % 5) / 4;
-          tr.scale.set(1.15, 1, Math.min(5.5, player.speedAbs * 0.15) * jig * (0.5 + 0.5 * this.boostK));
-          this.trailMat.opacity = 0.85 * Math.min(1, this.boostK * 1.5);
-        }
-      }
+      if (!live) this.boostK = 0;
     }
 
     /* ── what the tyres are doing ── */
@@ -1240,6 +1236,10 @@ export class Fx {
     const D = this.iData.array as Float32Array;
     const T = this.iTint.array as Float32Array;
     const E = this.iExtra.array as Float32Array;
+    // [特效 8] 车尾后方 7 m 内的烟尘量（团大小 × 不透明度之和）。
+    const tx = player.position.x - Math.sin(yawOfQ(player.quaternion)) * 3.5;
+    const tz = player.position.z - Math.cos(yawOfQ(player.quaternion)) * 3.5;
+    let dust = 0;
     for (const p of this.parts) {
       const f = p.age / p.life;
       let s: number;
@@ -1264,6 +1264,7 @@ export class Fx {
       T[n * 3] = p.r;
       T[n * 3 + 1] = p.g;
       T[n * 3 + 2] = p.b;
+      if (p.mode === MODE_PUFF && (p.x - tx) ** 2 + (p.z - tz) ** 2 < 49) dust += a * s;
       E[n * 4] = a;
       E[n * 4 + 1] = p.mode;
       E[n * 4 + 2] = p.gy;
@@ -1271,6 +1272,7 @@ export class Fx {
       n++;
     }
     this.pGeo.instanceCount = n;
+    this.dustNear += (Math.min(1.2, dust / 40) - this.dustNear) * Math.min(1, dt * 3);
     this.iPos.needsUpdate = true;
     this.iData.needsUpdate = true;
     this.iTint.needsUpdate = true;
@@ -1336,7 +1338,6 @@ export class Fx {
     this.skidMat.dispose();
     this.towGeo.dispose();
     this.towMat.dispose();
-    this.trailMat.dispose();
   }
 }
 

@@ -97,6 +97,10 @@ export class Post {
   blur = 0;
   vignette = 0.32;
   flash = 0;
+  /** [特效 8] 尾灯后方的热浪：x, y = 中心（屏幕 uv）、z = 半径（按画面高度的比例）、w = 扭曲幅度（uv）；w = 0 不做。 */
+  readonly heat = new THREE.Vector4();
+  /** [特效 8] 画面四周的一层淡色光晕（车内加速时的淡红），0 = 不加。 */
+  readonly edgeTint = new THREE.Color(0, 0, 0);
   /** [光] 不再使用（比赛中去掉色差），字段保留给 Camera 写。 */
   aberr = 0;
   /** Where the blur radiates from, in screen uv (the car, roughly). */
@@ -486,6 +490,9 @@ export class Post {
         uBlur: { value: 0 },
         uVig: { value: 0.3 },
         uFlash: { value: 0 },
+        uHeat: { value: this.heat },
+        uHeatT: { value: 0 },
+        uEdge: { value: this.edgeTint },
         uCentre: { value: this.centre },
         uSunUv: { value: this.sunUv },
         uSunCol: { value: this.sunColor },
@@ -512,7 +519,9 @@ export class Post {
         ${DEPTH_GLSL}
         uniform sampler2D tMap, tBloom, tShaft, tAoB, tDof, tVol, tLut0, tLut1, tLut2;
         uniform float uBlur, uVig, uAspect, uFlash, uBloom, uHaze, uShaft, uFlare, uExp, uGamma, uSat, uCon;
-        uniform float uAoK, uVolK, uGrain, uSeed, uLutK;
+        uniform float uAoK, uVolK, uGrain, uSeed, uLutK, uHeatT;
+        uniform vec4 uHeat;
+        uniform vec3 uEdge;
         uniform vec2 uCentre, uTexel, uHTexel, uQTexel, uSunUv, uMb;
         uniform vec3 uSunCol, uLift, uGain, uLutW;
         uniform mat4 uReproj;
@@ -587,6 +596,18 @@ export class Post {
         vec3 toSRGB(vec3 c){ return mix(c * 12.92, 1.055 * pow(c, vec3(1.0 / 2.4)) - 0.055, step(0.0031308, c)); }
         float hash(vec2 p){ vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         void main(){
+          // [特效 8] 加速时尾灯后方的热浪：局部、很轻的屏幕空间扰动（只扰动场景颜色，不扰动泛光和界面）。
+          vec2 hUv = vUv;
+          if (uHeat.w > 0.0) {
+            vec2 hq = (vUv - uHeat.xy) * vec2(uAspect, 1.0) / max(uHeat.z, 1e-3);
+            float hk = exp(-dot(hq, hq) * 1.6);
+            if (hk > 0.01) {
+              vec2 ph = vUv * vec2(uAspect, 1.0) / max(uHeat.z, 1e-3);
+              float wob = sin(ph.y * 9.0 + uHeatT * 21.0 + sin(ph.x * 6.0 - uHeatT * 9.0) * 1.7);
+              float wob2 = sin(ph.x * 13.0 - uHeatT * 17.0 + ph.y * 4.0);
+              hUv += vec2(wob2 * 0.6, wob) * uHeat.w * hk;
+            }
+          }
           vec2 d = vUv - uCentre;
           vec2 dd = vec2(d.x * uAspect, d.y);
           float r = length(dd);
@@ -603,7 +624,7 @@ export class Post {
           // 最长 1.5% 屏幕；越靠近车（画面中心）越弱，只在边缘明显。
           vel *= min(1.0, 0.015 / max(vl, 1e-5)) * smoothstep(uMb.y, uMb.y * 1.8, Z) * smoothstep(0.12, 0.55, r);
           if (length(vel / uTexel) < 0.8) {
-            c = base(vUv);
+            c = base(hUv);
           } else {
             // 取样点落在近处（车、车内）的不要：背景拖影不会把车身颜色拖出来（否则车边上一圈重影）。
             vec3 acc = vec3(0.0);
@@ -614,13 +635,13 @@ export class Post {
               acc += texture2D(tMap, tuv).rgb * w;
               wsum += w;
             }
-            c = wsum > 0.5 ? acc / wsum : base(vUv);
+            c = wsum > 0.5 ? acc / wsum : base(hUv);
           }
         #else
           // 很轻的径向速度模糊：车附近完全清楚，只在画面边缘（low 档）。
           float k = uBlur * smoothstep(0.22, 0.8, r) * 0.035;
           if (k < 0.0005) {
-            c = base(vUv);
+            c = base(hUv);
           } else {
             c = vec3(0.0);
             float w = 0.0;
@@ -696,6 +717,8 @@ export class Post {
           float lg = dot(s, vec3(0.2126, 0.7152, 0.0722));
           s += (hash(gl_FragCoord.xy + uSeed) - 0.5) * uGrain * (0.35 + 2.6 * lg * (1.0 - lg));
         #endif
+          // [特效 8] 车内加速：画面四周一层很淡的色光（加法，越靠边越明显）。
+          s += uEdge * smoothstep(0.45, 1.15, length(vq) * 1.25);
           // The flash: a warm white burst, strongest towards the edges so the car stays readable.
           s = mix(s, vec3(1.0, 0.96, 0.86), uFlash * (0.18 + 0.5 * smoothstep(0.15, 0.85, r)));
           gl_FragColor = vec4(clamp(s, 0.0, 1.0), 1.0);
@@ -958,6 +981,7 @@ export class Post {
     u.uBlur.value = this.blur;
     u.uVig.value = on.vig ? this.vignette : 0;
     u.uFlash.value = Math.min(1, this.flash);
+    u.uHeatT.value = (performance.now() / 1000) % 1000;
     u.uExp.value = g.exposure;
     u.uGamma.value = g.gamma;
     u.uSat.value = g.saturation;

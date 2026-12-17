@@ -180,33 +180,7 @@ export const HUD_CSS = /* css */ `
 .hud.cock .bst .k,.hud.cock.land .bst .k{left:auto;right:100%;top:50%;bottom:auto;margin:0 9px 0 0;transform:translateY(-50%) skewX(-14deg)}
 .hud.cock .bst .ah,.hud.cock.land .bst .ah{left:50%;right:auto;top:auto;bottom:100%;margin:0 0 8px;transform:translateX(-50%) skewX(-10deg)}
 .hud.cock .bst.ahead .k{opacity:1}
-/* [界声] 放能大字（集中线背景）和落地弹字 */
-.hud .bz{position:absolute;left:50%;top:31%;transform:translate(-50%,-50%);pointer-events:none;opacity:0;white-space:nowrap;text-align:center;z-index:1}
-.hud .bz::before{content:'';position:absolute;left:50%;top:50%;width:440px;height:300px;margin:-150px 0 0 -220px;background:repeating-conic-gradient(from 3deg,rgba(255,255,255,0) 0 6deg,rgba(255,244,214,.75) 6deg 8deg);-webkit-mask:radial-gradient(closest-side,transparent 30%,#000 52%,transparent 100%);mask:radial-gradient(closest-side,transparent 30%,#000 52%,transparent 100%);z-index:-1}
-.hud .bz b{display:block;font:900 48px/1.05 var(--zh);color:var(--sun);-webkit-text-stroke:4px var(--ink);paint-order:stroke fill;text-shadow:5px 5px 0 var(--ink);transform:skewX(-10deg)}
-.hud .bz small{display:inline-block;margin-top:6px;font:900 13px/1 var(--zh);background:var(--ink);color:var(--sun);padding:3px 10px;transform:skewX(-10deg)}
-.hud .bz.l2 b{color:#ff8a3d;font-size:46px}
-.hud .bz.l3 b{color:#fff;font-size:44px;text-shadow:5px 5px 0 var(--hot),9px 9px 0 var(--ink)}
-.hud .bz.l3 small{background:var(--hot);color:#fff}
-.hud .bz.go{animation:bzPop 1.15s cubic-bezier(.2,1.5,.4,1) both}
-.hud .bz.l3.go{animation:bzPop 1.4s cubic-bezier(.2,1.5,.4,1) both,bzShake .09s linear 3 .12s}
-@keyframes bzPop{0%{opacity:0;transform:translate(-50%,-50%) scale(2.4) rotate(-6deg)}14%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(-3deg)}78%{opacity:1;transform:translate(-50%,-50%) scale(1.04) rotate(-3deg)}100%{opacity:0;transform:translate(-50%,-62%) scale(1.1) rotate(-3deg)}}
-@keyframes bzShake{50%{margin-left:4px}}
-.hud .ld{position:absolute;left:50%;top:44%;transform:translate(-50%,-50%);pointer-events:none;opacity:0;white-space:nowrap;text-align:center}
-.hud .ld b{display:block;font:900 34px/1.05 var(--zh);color:var(--paper);-webkit-text-stroke:3px var(--ink);paint-order:stroke fill;text-shadow:4px 4px 0 var(--ink);transform:skewX(-10deg)}
-.hud .ld small{display:inline-block;margin-top:4px;font:900 12.5px/1 var(--zh);background:var(--ink);color:var(--paper);padding:3px 9px;transform:skewX(-10deg)}
-.hud .ld small .num{font-size:15px}
-.hud .ld.perfect b{color:#2bd3b3;font-size:40px}
-.hud .ld.perfect small{background:#2bd3b3;color:var(--ink);border:2px solid var(--ink)}
-.hud .ld.rough b{color:#ff7a5c}
-.hud .ld.go{animation:ldPop 1.05s cubic-bezier(.2,1.6,.4,1) both}
-.hud .ld.rough.go{animation:ldDrop .95s cubic-bezier(.3,1.4,.5,1) both}
-@keyframes ldPop{0%{opacity:0;transform:translate(-50%,-50%) scale(.4)}16%{opacity:1;transform:translate(-50%,-50%) scale(1.08)}28%{transform:translate(-50%,-50%) scale(1)}80%{opacity:1}100%{opacity:0;transform:translate(-50%,-58%)}}
-@keyframes ldDrop{0%{opacity:0;transform:translate(-50%,-120%)}18%{opacity:1;transform:translate(-50%,-40%) scaleY(.82)}30%{transform:translate(-50%,-50%) scaleY(1)}80%{opacity:1}100%{opacity:0}}
-.hud.land .bz{top:28%}.hud.land .ld{top:42%}.hud.land .bz b{font-size:44px}
-.hud .rush{position:absolute;inset:0;opacity:0;pointer-events:none;background:radial-gradient(ellipse at 50% 60%,transparent 48%,rgba(255,198,90,.28) 78%,rgba(255,150,50,.55) 100%),repeating-conic-gradient(from 0deg at 50% 60%,rgba(255,255,255,0) 0 5deg,rgba(255,248,225,.5) 5deg 6deg);-webkit-mask:radial-gradient(ellipse at 50% 60%,transparent 52%,#000 90%);mask:radial-gradient(ellipse at 50% 60%,transparent 52%,#000 90%)}
-.hud .rush.go{animation:rush var(--t,.8s) ease-out both}
-@keyframes rush{0%{opacity:0;transform:scale(1.08)}12%{opacity:1}100%{opacity:0;transform:scale(1)}}
+/* [特效 8] 放能大字、落地弹字、集中线已删除（用户：太廉价）；推背感改由尾灯、镜头冲击、震动和声音给 */
 
 `;
 
@@ -317,9 +291,6 @@ export class Hud {
   private readonly bstKey: HTMLElement;
   private readonly cells: { c: HTMLElement; f: HTMLElement; p: HTMLElement }[] = [];
   private readonly ahead: HTMLElement;
-  private readonly bz: HTMLElement;
-  private readonly ld: HTMLElement;
-  private readonly rush: HTMLElement;
   /** Shown level (cells): follows the store, drains visibly after a release. */
   private store = 0;
   private storeKey = '';
@@ -401,9 +372,6 @@ export class Hud {
       this.cells.push({ c, f: el('i', 'f', c), p: el('i', 'p', c) });
     }
     this.ahead = el('div', 'ah', this.bst);
-    this.bz = el('div', 'bz', this.root);
-    this.ld = el('div', 'ld', this.root);
-    this.rush = el('div', 'rush', this.root);
     this.edge = el('div', 'edge', this.root);
     HAPTIC.onFlash = (kind, k) => this.flash(kind, k);
     // [界声] The Hud lives as long as the game: one subscription each, filtered to the player's car.
@@ -480,9 +448,6 @@ export class Hud {
     this.teachBoost = 0;
     this.bst.className = 'bst';
     this.ahead.className = 'ah';
-    this.bz.className = 'bz';
-    this.ld.className = 'ld';
-    this.rush.className = 'rush';
     this.teach(touchScheme());
   }
 
@@ -1024,38 +989,21 @@ export class Hud {
     }
   }
 
-  /** [界声] The stored charge went off on a boost strip: big words by how many cells, the cells empty, the edges rush. */
+  /** [界声] The stored charge went off on a boost strip: the cells empty and the hand buzzes. [特效 8] 不再弹字、不再出集中线。 */
   boostZone(charge: number): void {
     if (!(charge > 0.05)) return;
     const n = charge >= 2.9 ? 3 : charge >= 1.9 ? 2 : 1;
-    const word = n === 3 ? '三倍加速!!!' : n === 2 ? '双倍加速!!' : '加速!';
     this.sinceCall = 0;
-    this.bz.className = 'bz';
-    this.bz.innerHTML = `<b>${word}</b><small>能量 ×${charge >= 2.9 ? 3 : charge.toFixed(1).replace(/\.0$/, '')} 释放</small>`;
-    void this.bz.offsetWidth;
-    this.bz.className = `bz l${n} go`;
     this.bst.classList.remove('fire');
     void this.bst.offsetWidth;
     this.bst.classList.add('fire');
     buzz(n === 3 ? 'perfect' : 'boost', n / 3);
-    if (HAPTIC.flash) {
-      const r = this.rush;
-      r.classList.remove('go');
-      r.style.setProperty('--t', `${(0.55 + 0.3 * n).toFixed(2)}s`);
-      void r.offsetWidth;
-      r.classList.add('go');
-    }
   }
 
-  /** [界声] Back on the ground after a jump: how it went, and for how long the car flew. Little hops say nothing. */
-  landing(airtime: number, quality: 'perfect' | 'ok' | 'rough', boost: boolean): void {
+  /** [界声] Back on the ground after a jump: felt in the hand. [特效 8] 不再弹「完美落地」之类的字。 */
+  landing(airtime: number, quality: 'perfect' | 'ok' | 'rough', _boost: boolean): void {
     if (airtime < (quality === 'ok' ? 0.35 : 0.2)) return;
-    const word = quality === 'perfect' ? '完美落地!' : quality === 'rough' ? '重重落地' : '落地';
     this.sinceCall = 0;
-    this.ld.className = 'ld';
-    this.ld.innerHTML = `<b>${word}</b><small>腾空 <span class="num">${airtime.toFixed(1)}</span> s${quality === 'perfect' && boost ? ' · 加速' : ''}</small>`;
-    void this.ld.offsetWidth;
-    this.ld.className = `ld ${quality} go`;
     if (quality === 'perfect') buzz('perfect');
     else if (quality === 'rough') buzz('wall', clamp(airtime / 1.2, 0.3, 1));
   }
