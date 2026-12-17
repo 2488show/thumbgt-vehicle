@@ -139,11 +139,11 @@ const STYLES: Record<BodyStyle, Style> = {
 
 /**
  * 主角车（疾风 20T）：参考视频里的现代拉力掀背车（WRC / Rally1 那种）。关键点按车身坐标（米）定的，换算成 t：
- * 车头 z 2.295（前悬 1.03，前脸高而钝）→ 机盖 → A 柱根 z 0.86 → 车顶前沿 z 0.16（风挡倾角约 57°）→ 车顶后沿 z −1.2（正好在后轴上）→
+ * 车头 z 2.225（前悬 0.96，前脸高而钝）→ 机盖 → A 柱根 z 0.86 → 车顶前沿 z 0.16（风挡倾角约 57°）→ 车顶后沿 z −1.2（正好在后轴上）→
  * 掀背玻璃下沿 z −1.62（掀背陡）→ 车尾 z −1.765（后悬 0.5）。高度是 (y − lift) / H。
  */
 const RALLY1: Style = (() => {
-  const ovh: [number, number] = [1.03, 0.5];
+  const ovh: [number, number] = [0.96, 0.5];
   const zF = 1.265 + ovh[0];
   const Lr = ovh[0] + 2.53 + ovh[1];
   const t = (z: number): number => +((zF - z) / Lr).toFixed(4);
@@ -152,7 +152,7 @@ const RALLY1: Style = (() => {
     front: 0.6,
     keys: [
       [0, h(0.775), 0.97, 4.0],
-      [t(2.2), h(0.815), 0.985, 4.0],
+      [t(2.15), h(0.815), 0.985, 4.0],
       [t(1.9), h(0.85), 1, 4.2],
       [t(1.4), h(0.878), 1, 4.4],
       [t(0.86), h(0.897), 1, 4.2],
@@ -1848,7 +1848,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
       /* 车顶尾翼（参考 v024 v045 v066 v093）：主翼板架在车顶后沿上方、往后伸出掀背，第二片襟翼，两侧大端板（上沿一道红），
          两根支架立在掀背玻璃上。 */
       const zR = zOf(st.roofR);
-      const y = sh.top(st.roofR) + 0.1;
+      const y = sh.top(st.roofR) + 0.06;
       const z0 = zR + 0.08;
       const chord = 0.38;
       const span = hw * 0.96;
