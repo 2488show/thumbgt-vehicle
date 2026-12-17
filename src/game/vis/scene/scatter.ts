@@ -14,6 +14,8 @@ export interface ScatterLod {
   range: number;
   castShadow?: boolean;
   receiveShadow?: boolean;
+  /** [植被] 阴影用的深度材质（卡片按透明测试投影）。 */
+  depthMat?: THREE.Material;
 }
 export interface ScatterKind {
   near: ScatterLod;
@@ -131,6 +133,7 @@ export class Scatter {
         im.instanceMatrix.needsUpdate = true;
         if (im.instanceColor) im.instanceColor.needsUpdate = true;
         im.castShadow = !!fg.lod.castShadow;
+        if (fg.lod.depthMat) im.customDepthMaterial = fg.lod.depthMat;
         im.receiveShadow = fg.lod.receiveShadow ?? false;
         im.matrixAutoUpdate = false;
         im.computeBoundingSphere();
@@ -158,6 +161,7 @@ export class Scatter {
           im.instanceMatrix.needsUpdate = true;
           if (im.instanceColor) im.instanceColor.needsUpdate = true;
           im.castShadow = !!lod.castShadow;
+          if (lod.depthMat) im.customDepthMaterial = lod.depthMat;
           im.receiveShadow = lod.receiveShadow ?? true;
           im.matrixAutoUpdate = false;
           im.computeBoundingSphere();

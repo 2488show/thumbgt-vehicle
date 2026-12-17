@@ -68,8 +68,22 @@ export class GeoBuilder {
   private tint: number[] = [];
   private wind: number[] = [];
   private barkA: number[] = [];
+  private uvA: number[] = [];
+  private cardA: number[] = [];
+  private snowA: number[] = [];
   /** 之后加的顶点是不是树干（aBark，树干材质贴 bark_pine）。 */
   bark = 0;
+  /** [植被] 之后加的顶点是不是贴图卡片（aCard = 1：按 uv 采样针叶 / 叶片 / 草贴图并做透明测试；0：实心）。 */
+  card = 0;
+  /** [植被] 之后加的顶点的积雪权重（aSnow，雪林材质里向上的面变白）。 */
+  snow = 0;
+  /** [植被] 下一个顶点的 uv（卡片用）。 */
+  private u = 0;
+  private v = 0;
+  setUV(u: number, v: number): void {
+    this.u = u;
+    this.v = v;
+  }
 
   get triangles(): number {
     return this.pos.length / 9;
@@ -84,6 +98,37 @@ export class GeoBuilder {
     this.tint.push(tint);
     this.wind.push(wind);
     this.barkA.push(this.bark);
+    this.uvA.push(this.u, this.v);
+    this.cardA.push(this.card);
+    this.snowA.push(this.snow);
+  }
+
+  /** [植被] 带 uv 的三角形（卡片）：每个顶点给位置、法线、颜色、风幅、uv。 */
+  triUV(
+    a: THREE.Vector3,
+    b: THREE.Vector3,
+    c: THREE.Vector3,
+    na: THREE.Vector3,
+    nb: THREE.Vector3,
+    nc: THREE.Vector3,
+    ca: RGB,
+    cb: RGB,
+    cc: RGB,
+    tint: number,
+    wa: number,
+    wb: number,
+    wc: number,
+    ua: [number, number],
+    ub: [number, number],
+    uc: [number, number],
+  ): void {
+    this.setUV(ua[0], ua[1]);
+    this.vert(a, na, ca, tint, wa);
+    this.setUV(ub[0], ub[1]);
+    this.vert(b, nb, cb, tint, wb);
+    this.setUV(uc[0], uc[1]);
+    this.vert(c, nc, cc, tint, wc);
+    this.setUV(0, 0);
   }
 
   /** 平面三角形（法线取面法线）。a-b-c 逆时针为正面。 */
@@ -139,6 +184,9 @@ export class GeoBuilder {
     g.setAttribute('aTint', new THREE.Float32BufferAttribute(this.tint, 1));
     g.setAttribute('aWind', new THREE.Float32BufferAttribute(this.wind, 1));
     g.setAttribute('aBark', new THREE.Float32BufferAttribute(this.barkA, 1));
+    g.setAttribute('aCUv', new THREE.Float32BufferAttribute(this.uvA, 2));
+    g.setAttribute('aCard', new THREE.Float32BufferAttribute(this.cardA, 1));
+    g.setAttribute('aSnow', new THREE.Float32BufferAttribute(this.snowA, 1));
     g.computeBoundingSphere();
     g.computeBoundingBox();
     return g;
