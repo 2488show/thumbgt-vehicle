@@ -112,6 +112,39 @@ void main() {
   #include <colorspace_fragment>
 }`;
 
+/**
+ * 路灯的体积光：在物品包的路灯光晕点（场景里名为 'props:halo' 的点精灵，只读、共用它的几何体）上
+ * 再画一层大而软的暖色光团（半径约 2.6 m，加法混合），雪雾里路灯周围一圈发光的空气。受雾（越远越淡）。
+ */
+const GLOW_VERT = /* glsl */ `
+uniform float uScale, uRadius;
+varying float vFade;
+#include <fog_pars_vertex>
+void main() {
+  vec4 mvPosition = modelViewMatrix * vec4( position, 1.0 );
+  float depth = max( - mvPosition.z, 0.1 );
+  gl_PointSize = min( uScale * uRadius / depth, 900.0 );
+  // 太近的淡掉（贴脸的一大团不好看）。
+  vFade = smoothstep( 2.0, 6.0, depth );
+  gl_Position = projectionMatrix * mvPosition;
+  #include <fog_vertex>
+}`;
+const GLOW_FRAG = /* glsl */ `
+uniform vec3 uGlowCol;
+varying float vFade;
+#include <fog_pars_fragment>
+void main() {
+  vec2 d = gl_PointCoord * 2.0 - 1.0;
+  float r2 = dot( d, d );
+  if ( r2 > 1.0 ) discard;
+  float g = exp( - r2 * 5.0 ) - 0.0067;
+  vec3 col = uGlowCol * g * vFade;
+  #ifdef USE_FOG
+    if ( uHFog.w > 0.0 ) col *= 1.0 - 0.7 * lookFog( vFogWorld ).a;
+  #endif
+  gl_FragColor = vec4( col, 1.0 );
+}`;
+
 const _fwd = new THREE.Vector3();
 const _vel = new THREE.Vector3();
 
@@ -127,6 +160,11 @@ export class Weather {
   private hasLast = false;
   private readonly camVel = new THREE.Vector3();
   private readonly offQuality: () => void;
+  /** 路灯体积光（共用物品包光晕点的几何体）。 */
+  private readonly glowMat: THREE.ShaderMaterial;
+  private glow: THREE.Points | null = null;
+  private haloSrc: THREE.Points | null = null;
+  private haloLook = 0;
 
   constructor(private readonly scene: THREE.Scene) {
     const geo = new THREE.InstancedBufferGeometry();
@@ -174,6 +212,19 @@ export class Weather {
     this.mesh.renderOrder = -1;
     this.mesh.visible = false;
     scene.add(this.mesh);
+    this.glowMat = new THREE.ShaderMaterial({
+      uniforms: THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        { uScale: { value: 400 }, uRadius: { value: 2.6 }, uGlowCol: { value: new THREE.Color(1, 0.72, 0.36) } },
+      ]),
+      vertexShader: GLOW_VERT,
+      fragmentShader: GLOW_FRAG,
+      transparent: true,
+      depthWrite: false,
+      blending: THREE.AdditiveBlending,
+      fog: true,
+    });
+    for (const k of ['uHFog', 'uFogSun', 'uFogSunCol']) if (lib[k]) this.glowMat.uniforms[k] = { value: lib[k].value };
     this.build(COUNT[visQuality()]);
     this.offQuality = onQualityChange((q) => this.build(COUNT[q]));
   }
@@ -206,9 +257,41 @@ export class Weather {
     });
   }
 
+  /** 找物品包的路灯光晕点，挂上体积光（换赛道后重新找）。 */
+  private updateGlow(camera: THREE.PerspectiveCamera, amount: number): void {
+    if (this.haloSrc && !this.haloSrc.parent) this.haloSrc = null;
+    if (!this.haloSrc && this.haloLook-- <= 0) {
+      this.haloLook = 5;
+      this.haloSrc = (this.scene.getObjectByName('props:halo') as THREE.Points) ?? null;
+    }
+    if (this.glow && (!this.haloSrc || this.glow.geometry !== this.haloSrc.geometry)) {
+      this.scene.remove(this.glow);
+      this.glow = null;
+    }
+    const src = this.haloSrc;
+    if (!src) return;
+    if (!this.glow) {
+      this.glow = new THREE.Points(src.geometry, this.glowMat);
+      this.glow.name = 'weather-lamp-glow';
+      this.glow.frustumCulled = false;
+      this.glow.matrixAutoUpdate = false;
+      this.glow.renderOrder = 4;
+      this.scene.add(this.glow);
+    }
+    // 只在下雪的地方、灯亮着（光晕点可见）时画；村子里更浓。
+    const k = Math.min(1, amount) * (0.45 + 0.55 * lookVillage());
+    this.glow.visible = src.visible && k > 0.02 && visQuality() !== 'low';
+    this.glow.matrix.copy(src.matrixWorld);
+    this.glow.matrixWorld.copy(src.matrixWorld);
+    const h = Math.max(1, window.innerHeight || 720) * Math.max(1, window.devicePixelRatio || 1);
+    this.glowMat.uniforms.uScale.value = camera.projectionMatrix.elements[5] * h;
+    (this.glowMat.uniforms.uGlowCol.value as THREE.Color).setRGB(1, 0.72, 0.36).multiplyScalar(0.9 * k);
+  }
+
   /** 每帧（dt = 0 时只按当前镜头摆好，不走时间、不拉丝）。 */
   update(dt: number, camera: THREE.PerspectiveCamera): void {
     const amount = lookSnowfall();
+    this.updateGlow(camera, amount);
     const n = Math.round(this.max * Math.min(1, amount));
     if (n < 16) {
       this.mesh.visible = false;
@@ -272,6 +355,8 @@ export class Weather {
   dispose(): void {
     this.offQuality();
     this.scene.remove(this.mesh);
+    if (this.glow) this.scene.remove(this.glow);
+    this.glowMat.dispose();
     this.geo.dispose();
     this.mat.dispose();
   }
