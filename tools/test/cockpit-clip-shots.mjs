@@ -21,6 +21,7 @@ const list = [...worst.filter(bad), ...worst.filter((w) => !bad(w))].filter((w) 
   return true;
 }).slice(0, Number(maxN));
 const fixed = (portrait) => [
+  { name: '方向盘正', pose: { steer: 0, reach: 0, lever: 0, cam: null, portrait } },
   { name: '方向盘左满', pose: { steer: 1.12, reach: 0, lever: 0, cam: null, portrait } },
   { name: '方向盘右满', pose: { steer: -1.12, reach: 0, lever: 0, cam: null, portrait } },
   { name: '换挡到一半', pose: { steer: 0, reach: 0.5, lever: 0, cam: null, portrait } },
@@ -31,7 +32,8 @@ const srv = spawn('node', [new URL('./serve.mjs', import.meta.url).pathname, dis
 await new Promise((r) => setTimeout(r, 400));
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true, args: ['--use-gl=angle', '--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist', '--no-sandbox'] });
 let n = 0;
-for (const portrait of [true, false]) {
+// ONLY=port / ONLY=land 只拍一种（机器内存紧的时候分两次跑）。
+for (const portrait of [true, false].filter((p) => !process.env.ONLY || (process.env.ONLY === 'port') === p)) {
   const [W, H] = portrait ? [390, 844] : [960, 448];
   const page = await browser.newPage({ viewport: { width: W, height: H }, deviceScaleFactor: 1.5 });
   page.setDefaultTimeout(180000);

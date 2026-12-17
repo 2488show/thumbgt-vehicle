@@ -14,7 +14,7 @@
  *
  * 量的东西（阈值见 LIMIT，单位毫米 / 比例）：
  *  - 指穿圈：四指探针球到轮圈管面的距离，最小值（负数 = 插进轮圈）。≥ −1.5 mm 算过（麂皮是软的，贴着压一点点可以）。
- *  - 指浮空：手在方向盘上时，四指离轮圈管面最远的距离。≤ 5 mm（再远就是手指没握住、飘在外面）。
+ *  - 指浮空：手握在方向盘上时（右手换挡开始张手之前），四指离轮圈管面最远的距离。≤ 5 mm（再远就是手指没握住、飘在外面）。
  *  - 包圈角：每根手指绕轮圈管截面卷了多少度。≥ 180°（手指包在轮圈外侧，从外面经过前面卷到内侧）。
  *  - 拇指：拇指尖在轮圈内侧（离方向盘轴比轮圈中心线近），离管面 −1.5…5 mm。
  *  - 掌穿圈：手掌 / 手背 / 护腕到轮圈管面的最小距离。≥ −1.5 mm。
@@ -465,7 +465,7 @@ function garage(portrait: boolean): void {
         rig.update(car, 1 / 60);
         place(car);
         const s = rig.debugPoseState;
-        const f = measure(rig, cam3, { onWheel: [true, s.reach < 0.02] });
+        const f = measure(rig, cam3, { onWheel: [true, s.reach < 0.005] });
         shiftSheet.add(f, `${dir > 0 ? '升' : '降'}到 ${gear} 挡 第 ${k} 帧 前轮 ${st} rad`, poseOf(rig, cam3, portrait, 'cockpit_straight', 'garage'));
         if (VERBOSE && portrait && k < 8 && (gear === 3 || gear === 4) && (dir > 0) === (gear === 3))
           console.log(`换挡 ${dir > 0 ? '升' : '降'}${gear} 帧${k} reach ${s.reach.toFixed(2)} lever ${s.lever.toFixed(2)} 指 ${f.fingerPen.toFixed(1)} 掌 ${f.palmPen.toFixed(1)} 辐 ${f.spoke.toFixed(1)} 台 ${f.gloveDash.toFixed(1)}@${f.gloveDashAt} 袖台 ${f.sleeveDash.toFixed(1)}@${f.sleeveDashAt} 袖圈 ${f.sleeveRim.toFixed(1)} 数字 ${f.digitVis.toFixed(2)}`);
@@ -568,7 +568,8 @@ function race(courseId: string, portrait: boolean): void {
     const roll = Math.asin(clamp(2 * (q.w * q.z + q.x * q.y), -1, 1));
     const rolled = Math.abs(roll) > 0.06;
     if (!full && !shifting && !air && !landing && !rolled && n % 2 === 1) continue;
-    const f = measure(rig, cam3, { onWheel: [true, !shifting] });
+    // 右手只在完全握着方向盘（还没开始张手）时量指浮空、包圈和拇指。
+    const f = measure(rig, cam3, { onWheel: [true, st.reach < 0.005] });
     const ctx = `${def.id} t=${world.time.toFixed(2)}s s=${Math.round(car.track.s)}m 方向盘 ${(st.steer * 57.3).toFixed(0)}° 挡 ${car.engine.gear}${air ? ' 离地' : ''}${landing ? ' 落地' : ''}`;
     const pose = poseOf(rig, cam3, portrait, 'cockpit_straight', def.id);
     cats['全程'].add(f, ctx, pose);

@@ -62,12 +62,12 @@ class Spring {
 /**
  * 握方向盘的姿势（第七轮重新对齐）：
  * - `angle`：握点在水平辐条上方多少弧度（0.40 ≈ 23°，即 9:20 / 2:40）。原来 0.26，小指压到辐条端的加宽块。
- * - `beta`：手背朝向，在轮圈截面里从「径向朝外」往「朝车手」转多少弧度。手背基本朝外（车手看到手背和小臂从外侧伸过来，
+ * - `beta`：手背朝向，在轮圈截面里从「径向朝外」往「朝车手」转多少弧度（手转到上半圈时手腕往外翻，逐渐变成 `betaTop`）。手背基本朝外（车手看到手背和小臂从外侧伸过来，
  *   和参考 v006.5 / v033 一样），四指从外侧经过前面卷到内侧，指尖从轮圈内侧露出来。原来约 0.67，腕在轮圈里侧，
  *   方向盘打到底时小臂横在仪表前面。
  * 握点在轮圈管的中心线上，手套按轮圈尺寸卷手指（vis/crew/arms.ts 的 buildGloveGeo），所以不会插进轮圈。
  */
-export const GRIP = { angle: 0.4, beta: 0.4 };
+export const GRIP = { angle: 0.4, beta: 0.35, betaTop: 0.05 };
 /** 方向盘最多转多少弧度（前轮角 × 2.6 再限位）。第七轮从 1.25 收到 1.12（64°）：再多辐条会扫过挡位数字。 */
 export const WHEEL_LOCK = 1.12;
 
@@ -320,7 +320,10 @@ export class CockpitRig {
       const left = a.side > 0;
       // Where the hand wants to be: on the rim, or (right hand) on the shift knob, blended along an arc.
       _gripW.setFromMatrixPosition((left ? this.gripL : this.gripR).matrixWorld).applyMatrix4(_inv);
-      wheelHandBasis(this.wheelSpin, _inv, a.side, _qWheel);
+      // 手在上半圈时手腕往外翻（小臂从外侧过来，不横在仪表前面）：β 从 GRIP.beta 渐变到 GRIP.betaTop。
+      _gripC.copy(_gripW).sub(_wheelC);
+      const hi = smoothstep((_gripC.y / WHEEL_R - 0.3) / 0.6);
+      wheelHandBasis(this.wheelSpin, _inv, a.side, GRIP.beta + (GRIP.betaTop - GRIP.beta) * hi, _qWheel);
       let r = 0;
       if (!left) {
         r = clamp(reach, -0.1, 1.1);
@@ -355,7 +358,8 @@ export class CockpitRig {
       // Two-bone IK, elbow out and down；手转到上半圈时手肘往外抬（小臂从侧面过来，不横在仪表前面）。
       _gripC.copy(_grip).sub(_wheelC);
       const up = clamp(_gripC.y / WHEEL_R, 0, 1);
-      _pole.set(a.side * 0.7, -1 + 1.15 * smoothstep((up - 0.3) / 0.6), -0.15);
+      // 左手肘抬得少一点：左边有防滚架前腿（A 柱），抬高了会撞上去。
+      _pole.set(a.side * 0.7, -1 + (left ? 0.6 : 1.15) * smoothstep((up - 0.3) / 0.6), -0.15);
       solveIK(a.shoulder, _wrist, 0.3, 0.29, _pole, _elbow);
       // 换挡：手离开方向盘时先张开手指（不然卷着的手指会穿过轮圈），落到换挡杆上再握回去。
       const open = left ? 0 : smoothstep(r / 0.1) * (1 - smoothstep((r - 0.8) / 0.2));
@@ -423,7 +427,7 @@ export class CockpitRig {
  * 握方向盘的手的朝向（② 人）：手的局部 x 沿轮圈、y = 手背、z = 指节。
  * 手背朝外、朝后（车手视角看到的是手背护片），指节越过轮圈前沿，四指绕到轮圈内侧；拇指在上（靠近辐条）。
  */
-function wheelHandBasis(spin: THREE.Object3D, inv: THREE.Matrix4, side: number, out: THREE.Quaternion): void {
+function wheelHandBasis(spin: THREE.Object3D, inv: THREE.Matrix4, side: number, beta: number, out: THREE.Quaternion): void {
   // Rim frame in rig space: spin's local axes.
   _m.extractRotation(spin.matrixWorld);
   _m2.extractRotation(inv);
@@ -436,7 +440,7 @@ function wheelHandBasis(spin: THREE.Object3D, inv: THREE.Matrix4, side: number, 
   const ca = Math.cos(GRIP.angle);
   const sa = Math.sin(GRIP.angle);
   _bz.copy(_ax).multiplyScalar(side * ca).addScaledVector(_ay, sa); // 径向（暂存）
-  _by.copy(_bz).multiplyScalar(Math.cos(GRIP.beta)).addScaledVector(_az, -Math.sin(GRIP.beta)).normalize(); // 手背：朝外、朝车手
+  _by.copy(_bz).multiplyScalar(Math.cos(beta)).addScaledVector(_az, -Math.sin(beta)).normalize(); // 手背：朝外、朝车手
   _bx.copy(_ax).multiplyScalar(side * sa).addScaledVector(_ay, -ca).multiplyScalar(side); // = −side × 沿轮圈向上
   _bx.addScaledVector(_by, -_bx.dot(_by)).normalize();
   _bz.crossVectors(_bx, _by).normalize();

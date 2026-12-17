@@ -196,11 +196,11 @@ export function buildGloveGeo(thumb: number, teal: RGB, coral: RGB, detail: numb
     const rp = T + 0.0098 * 2 + FINGER_GAP + 0.0035;
     acc.geo(new THREE.BoxGeometry(0.016, 0.007, 0.014), pad, mat(V(x, Math.cos(ap) * rp, Math.sin(ap) * rp), new THREE.Quaternion().setFromEuler(new THREE.Euler(ap, 0, 0))));
   }
-  // 拇指：从掌侧出来，压在轮圈内侧、朝车手的那一面（指腹离管面约 1.5 mm）。
+  // 拇指：从掌侧出来，压在轮圈内侧、朝车手的那一面（指腹离管面约 1 mm）。
   {
     const sx = thumb;
     const o = open * 0.016;
-    const p = [V(sx * 0.026, T + 0.012, -0.04), V(sx * 0.042, T - 0.008 + o * 0.3, -0.036 - o * 0.5), V(sx * 0.052, -0.002 + o * 0.4, -0.0345 - o), V(sx * 0.058, -0.0145 + o * 0.5, -0.0305 - o * 1.3)];
+    const p = [V(sx * 0.026, T + 0.012, -0.04), V(sx * 0.042, T - 0.008 + o * 0.3, -0.036 - o * 0.5), V(sx * 0.052, -0.0015 + o * 0.4, -0.0335 - o), V(sx * 0.058, -0.0135 + o * 0.5, -0.0295 - o * 1.3)];
     const r = [0.013, 0.0115, 0.0105, 0.0095];
     acc.geo(sweep(p, r, fs, V(0, 1, 0), false, true), glove);
     acc.geo(new THREE.SphereGeometry(0.0095, fs, 4), glove, mat(p[3]));
