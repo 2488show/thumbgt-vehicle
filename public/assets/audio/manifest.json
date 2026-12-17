@@ -1,0 +1,627 @@
+{
+  "files": [
+    "air_wind.mp3",
+    "boost_rush.mp3",
+    "boost_thump_1.mp3",
+    "boost_thump_2.mp3",
+    "car_hit_1.mp3",
+    "car_hit_2.mp3",
+    "car_hit_3.mp3",
+    "cd_bingmian.mp3",
+    "cd_buyaoqie.mp3",
+    "cd_chang.mp3",
+    "cd_changzhi.mp3",
+    "cd_cuoban.mp3",
+    "cd_d100.mp3",
+    "cd_d150.mp3",
+    "cd_d200.mp3",
+    "cd_d250.mp3",
+    "cd_d300.mp3",
+    "cd_d400.mp3",
+    "cd_d50.mp3",
+    "cd_d500.mp3",
+    "cd_d80.mp3",
+    "cd_fajia.mp3",
+    "cd_fangkai.mp3",
+    "cd_ge2.mp3",
+    "cd_ge3.mp3",
+    "cd_ge4.mp3",
+    "cd_ge5.mp3",
+    "cd_huibaiyou.mp3",
+    "cd_jiasudai.mp3",
+    "cd_jie.mp3",
+    "cd_lianxu.mp3",
+    "cd_n1.mp3",
+    "cd_n2.mp3",
+    "cd_n3.mp3",
+    "cd_n4.mp3",
+    "cd_n5.mp3",
+    "cd_n6.mp3",
+    "cd_nengfei.mp3",
+    "cd_nidi.mp3",
+    "cd_poding.mp3",
+    "cd_shashi.mp3",
+    "cd_shoujin.mp3",
+    "cd_tiaotai.mp3",
+    "cd_xiaoxin.mp3",
+    "cd_xuedi.mp3",
+    "cd_you.mp3",
+    "cd_youbanbian.mp3",
+    "cd_zhongdian.mp3",
+    "cd_zuo.mp3",
+    "cd_zuobanbian.mp3",
+    "count_beep.mp3",
+    "count_go.mp3",
+    "finish.mp3",
+    "gravel_underbody.mp3",
+    "land_heavy_1.mp3",
+    "land_heavy_2.mp3",
+    "land_heavy_3.mp3",
+    "land_light_1.mp3",
+    "land_light_2.mp3",
+    "land_light_3.mp3",
+    "land_medium_1.mp3",
+    "land_medium_2.mp3",
+    "land_medium_3.mp3",
+    "land_perfect.mp3",
+    "roll_asphalt.mp3",
+    "roll_dirt.mp3",
+    "roll_ice.mp3",
+    "roll_snow.mp3",
+    "shift_down_1.mp3",
+    "shift_down_2.mp3",
+    "shift_down_3.mp3",
+    "shift_up_1.mp3",
+    "shift_up_2.mp3",
+    "shift_up_3.mp3",
+    "skid_asphalt.mp3",
+    "skid_dirt.mp3",
+    "skid_ice.mp3",
+    "skid_snow.mp3",
+    "skidplate_hit_1.mp3",
+    "skidplate_hit_2.mp3",
+    "skidplate_hit_3.mp3",
+    "stone_hit_1.mp3",
+    "stone_hit_2.mp3",
+    "stone_hit_3.mp3",
+    "stone_hit_4.mp3",
+    "stone_hit_5.mp3",
+    "stone_hit_6.mp3",
+    "susp_bottom_1.mp3",
+    "susp_bottom_2.mp3",
+    "susp_bottom_3.mp3",
+    "wall_hit_1.mp3",
+    "wall_hit_2.mp3",
+    "wall_hit_3.mp3",
+    "wall_scrape_1.mp3",
+    "wall_scrape_2.mp3",
+    "wall_scrape_3.mp3"
+  ],
+  "sources": [
+    {
+      "file": "air_wind.mp3",
+      "made_from": "原创物理建模 DSP（3.6秒无缝循环，腾空时车外带腔体共鸣的低中频呼呼风噪，无路噪，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "boost_rush.mp3",
+      "made_from": "原创物理建模 DSP（3.6秒无缝循环，机械进气涡轮起压“呜——”呼吸感与空气高速抽吸呼啸，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "boost_thump_1.mp3",
+      "made_from": "原创物理建模 DSP（涡轮全油门推背感：排气低沉闷“轰” + 进气吞吐 + 后悬压沉，无科幻声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "boost_thump_2.mp3",
+      "made_from": "原创物理建模 DSP（涡轮全油门推背感：排气低沉闷“轰” + 进气吞吐 + 后悬压沉，无科幻声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "car_hit_1.mp3",
+      "made_from": "原创物理建模 DSP（双车钣金保险杠闷实碰撞，比撞护栏更闷、金属环绕更少，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "car_hit_2.mp3",
+      "made_from": "原创物理建模 DSP（双车钣金保险杠闷实碰撞，比撞护栏更闷、金属环绕更少，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "car_hit_3.mp3",
+      "made_from": "原创物理建模 DSP（双车钣金保险杠闷实碰撞，比撞护栏更闷、金属环绕更少，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "cd_bingmian.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_buyaoqie.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_chang.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_changzhi.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_cuoban.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_d100.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_d150.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_d200.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_d250.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_d300.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_d400.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_d50.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_d500.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_d80.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_fajia.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_fangkai.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_ge2.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_ge3.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_ge4.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_ge5.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_huibaiyou.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_jiasudai.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_jie.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_lianxu.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_n1.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_n2.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_n3.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_n4.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_n5.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_n6.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_nengfei.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_nidi.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_poding.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_shashi.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_shoujin.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_tiaotai.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_xiaoxin.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_xuedi.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_you.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_youbanbian.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_zhongdian.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_zuo.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "cd_zuobanbian.mp3",
+      "made_from": "Kokoro-82M-v1.1-zh 预置成年男声 (sid=86, speed=1.22) + 短句载体合成裁剪 + 拉力专有词多音字词典校音(长cháng/发卡fàqiǎ/泥地dì/不要切qiē) + 80Hz高通干声与响度统一(-16 LUFS-M max)",
+      "model": "hexgrad/Kokoro-82M-v1.1-zh via sherpa-onnx kokoro-multi-lang-v1_1 (https://huggingface.co/hexgrad/Kokoro-82M-v1.1-zh)",
+      "license": "Apache-2.0"
+    },
+    {
+      "file": "count_beep.mp3",
+      "made_from": "原创合成 DSP（0.15秒，880Hz 拉力赛发车倒计时“嘀”提示音，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "count_go.mp3",
+      "made_from": "原创合成 DSP（0.50秒，1318.5Hz 更高更长的发车起步“嘀——”信号音，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "finish.mp3",
+      "made_from": "原创合成 DSP（0.85秒，三音阶上升拉力赛过终点清脆确认音，无人声与音乐，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "gravel_underbody.mp3",
+      "made_from": "原创颗粒合成 DSP（5秒无缝循环，高密度泊松随机碎石敲击轮拱与底盘 + 轮罩内沙沙碎石雨，前后预留 50ms 交叉淡化，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "land_heavy_1.mp3",
+      "made_from": "原创物理建模 DSP（重磅腾空砸地冲击 + 钢板振颤 + 后备箱备胎与千斤顶/工具“哐啷”金属碰撞余响，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "land_heavy_2.mp3",
+      "made_from": "原创物理建模 DSP（重磅腾空砸地冲击 + 钢板振颤 + 后备箱备胎与千斤顶/工具“哐啷”金属碰撞余响，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "land_heavy_3.mp3",
+      "made_from": "原创物理建模 DSP（重磅腾空砸地冲击 + 钢板振颤 + 后备箱备胎与千斤顶/工具“哐啷”金属碰撞余响，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "land_light_1.mp3",
+      "made_from": "原创物理建模 DSP（低中频车身腔体沉闷“咚” + 液压避震压缩，针对 300Hz-3kHz 手机外放优化 + EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "land_light_2.mp3",
+      "made_from": "原创物理建模 DSP（低中频车身腔体沉闷“咚” + 液压避震压缩，针对 300Hz-3kHz 手机外放优化 + EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "land_light_3.mp3",
+      "made_from": "原创物理建模 DSP（低中频车身腔体沉闷“咚” + 液压避震压缩，针对 300Hz-3kHz 手机外放优化 + EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "land_medium_1.mp3",
+      "made_from": "原创物理建模 DSP（前后轴轻微错峰砸地 + 底盘钢板模态短促共振，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "land_medium_2.mp3",
+      "made_from": "原创物理建模 DSP（前后轴轻微错峰砸地 + 底盘钢板模态短促共振，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "land_medium_3.mp3",
+      "made_from": "原创物理建模 DSP（前后轴轻微错峰砸地 + 底盘钢板模态短促共振，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "land_perfect.mp3",
+      "made_from": "原创合成 DSP（低于 2.2kHz 柔和清亮双音仪表奖励提示，无电子刺耳泛音，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "roll_asphalt.mp3",
+      "made_from": "原创颗粒/声学合成 DSP（5秒无缝循环，约 60 km/h 车内柏油胎腔轰鸣与细颗粒路噪，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "roll_dirt.mp3",
+      "made_from": "原创颗粒合成 DSP（5秒无缝循环，约 60 km/h 压实砂石“沙沙咯咯”碾碎颗粒声与地面低频，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "roll_ice.mp3",
+      "made_from": "原创颗粒合成 DSP（5秒无缝循环，约 60 km/h 轻薄冰面摩擦与零星细碎冰碴声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "roll_snow.mp3",
+      "made_from": "原创颗粒合成 DSP（5秒无缝循环，约 60 km/h 宽频“嘎吱嘎吱”压实积雪阻尼声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "shift_down_1.mp3",
+      "made_from": "原创物理建模 DSP（序列式降挡推杆 + 约 0.10s 处更厚重的机械齿轮“哐”咬合主撞击，无发动机声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "shift_down_2.mp3",
+      "made_from": "原创物理建模 DSP（序列式降挡推杆 + 约 0.10s 处更厚重的机械齿轮“哐”咬合主撞击，无发动机声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "shift_down_3.mp3",
+      "made_from": "原创物理建模 DSP（序列式降挡推杆 + 约 0.10s 处更厚重的机械齿轮“哐”咬合主撞击，无发动机声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "shift_up_1.mp3",
+      "made_from": "原创物理建模 DSP（序列式变速箱拉杆解锁“咔”声 + 约 0.10s 处金属犬齿“哒”机械咬合主撞击，无发动机声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "shift_up_2.mp3",
+      "made_from": "原创物理建模 DSP（序列式变速箱拉杆解锁“咔”声 + 约 0.10s 处金属犬齿“哒”机械咬合主撞击，无发动机声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "shift_up_3.mp3",
+      "made_from": "原创物理建模 DSP（序列式变速箱拉杆解锁“咔”声 + 约 0.10s 处金属犬齿“哒”机械咬合主撞击，无发动机声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "skid_asphalt.mp3",
+      "made_from": "原创物理建模 DSP（4秒无缝循环，柏油路热胎粘滑共振尖叫与橡胶摩擦声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "skid_dirt.mp3",
+      "made_from": "原创颗粒合成 DSP（4秒无缝循环，砂石路横移推土厚重摩擦与大量碎石飞溅声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "skid_ice.mp3",
+      "made_from": "原创物理建模 DSP（4秒无缝循环，冰面失控高频细薄“嘶——”滑行摩擦声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "skid_snow.mp3",
+      "made_from": "原创物理建模 DSP（4秒无缝循环，雪地横移推雪宽频“唰——”呼啸声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "skidplate_hit_1.mp3",
+      "made_from": "原创物理建模 DSP（5mm 护底板砸地金属撞击 + 碎石砂砾摩擦刮底尾音，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "skidplate_hit_2.mp3",
+      "made_from": "原创物理建模 DSP（5mm 护底板砸地金属撞击 + 碎石砂砾摩擦刮底尾音，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "skidplate_hit_3.mp3",
+      "made_from": "原创物理建模 DSP（5mm 护底板砸地金属撞击 + 碎石砂砾摩擦刮底尾音，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "stone_hit_1.mp3",
+      "made_from": "原创物理建模 DSP（单颗碎石高速击打钢制底盘与轮拱内衬清脆“叮/嗒”瞬态 + 短钢板模态，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "stone_hit_2.mp3",
+      "made_from": "原创物理建模 DSP（单颗碎石高速击打钢制底盘与轮拱内衬清脆“叮/嗒”瞬态 + 短钢板模态，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "stone_hit_3.mp3",
+      "made_from": "原创物理建模 DSP（单颗碎石高速击打钢制底盘与轮拱内衬清脆“叮/嗒”瞬态 + 短钢板模态，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "stone_hit_4.mp3",
+      "made_from": "原创物理建模 DSP（单颗碎石高速击打钢制底盘与轮拱内衬清脆“叮/嗒”瞬态 + 短钢板模态，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "stone_hit_5.mp3",
+      "made_from": "原创物理建模 DSP（单颗碎石高速击打钢制底盘与轮拱内衬清脆“叮/嗒”瞬态 + 短钢板模态，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "stone_hit_6.mp3",
+      "made_from": "原创物理建模 DSP（单颗碎石高速击打钢制底盘与轮拱内衬清脆“叮/嗒”瞬态 + 短钢板模态，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "susp_bottom_1.mp3",
+      "made_from": "原创物理建模 DSP（硬质聚氨酯缓冲块击穿闷撞 + 塔顶金属“哐”声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "susp_bottom_2.mp3",
+      "made_from": "原创物理建模 DSP（硬质聚氨酯缓冲块击穿闷撞 + 塔顶金属“哐”声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "susp_bottom_3.mp3",
+      "made_from": "原创物理建模 DSP（硬质聚氨酯缓冲块击穿闷撞 + 塔顶金属“哐”声，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "wall_hit_1.mp3",
+      "made_from": "原创物理建模 DSP（钣金凹陷冲击“嘭” + 波形钢护栏模态震颤余响，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "wall_hit_2.mp3",
+      "made_from": "原创物理建模 DSP（钣金凹陷冲击“嘭” + 波形钢护栏模态震颤余响，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "wall_hit_3.mp3",
+      "made_from": "原创物理建模 DSP（钣金凹陷冲击“嘭” + 波形钢护栏模态震颤余响，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "wall_scrape_1.mp3",
+      "made_from": "原创物理建模 DSP（车身金属侧面与波形钢护栏持续刮蹭“嚓——”摩擦噪声与立柱调制，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "wall_scrape_2.mp3",
+      "made_from": "原创物理建模 DSP（车身金属侧面与波形钢护栏持续刮蹭“嚓——”摩擦噪声与立柱调制，EBU R128 母带）",
+      "license": "CC0-1.0"
+    },
+    {
+      "file": "wall_scrape_3.mp3",
+      "made_from": "原创物理建模 DSP（车身金属侧面与波形钢护栏持续刮蹭“嚓——”摩擦噪声与立柱调制，EBU R128 母带）",
+      "license": "CC0-1.0"
+    }
+  ],
+  "voice": "hexgrad/Kokoro-82M-v1.1-zh (sherpa-onnx kokoro-multi-lang-v1_1, Apache-2.0); 说话人 sid=86 (沉稳干脆成年男声), speed=1.22, 经 80Hz 2阶高通干声滤波与 -16 LUFS-M max 统一响度, 无混响/无线电效(由游戏端 Codriver.ts 实时添加)",
+  "notes": "参考视频(docs/参考/参考视频.mp4, 总长 112.5s)听感采样笔记（未裁剪版权音频，仅作声音层次与质感对齐）: [0:03-0:05, 0:12-0:14, 0:22-0:24, 0:29-0:32] 领航员为干脆迅速的成年男声（发卡读作 fà qiǎ）；[0:05-0:08 (6.5s车内), 0:33-0:37 (车内)] 砂石路底盘沉稳低频路噪叠加高频碎石打底盘/轮拱的密集敲击声，夹杂干脆机械换挡声；[0:14-0:16, 0:24-0:27] 发卡弯侧滑时轮胎横推砂石、大量碎石飞溅的粗砺持续摩擦声；[0:42-0:49] 飞跳腾空(0:44-0:46 路噪中断、转为呼呼风声)后 0:47-0:49 重落地并伴随扎实底盘冲击与车体共振余响；[1:06-1:19 (66-78s雪林)] 高频碎石消失，转为厚实带颗粒压实感的“嘎吱”压雪声与雪地侧滑“唰——”声；[1:19-1:23 (约80-83s冰湖)] 路噪明显变轻薄，呈高而细的冰面摩擦“嘶——”声与细小冰碴感；[1:26-1:29 (约87s车内)] 雪/砂石坡顶落地沉稳底盘回弹。 交付情况：全部 54 个音效文件（27 类含全部变体与无缝循环）+ 43 个中文领航员词片段（含 5 个预留词）+ 15 个示例句拼接试听 preview/*.mp3 均已完整生成并通过 EBU R128 响度、True Peak 与接缝自检，未跳过任何项目。"
+}
