@@ -112,7 +112,7 @@ export class AudioBank {
       } catch {
         return;
       }
-      // [报告 9] 按优先级分两批、限并发下载：先领航员、倒计时和全部循环层（开局就要），再其余的一次性音效。
+      // [报告 9] 按优先级分两批下载（第一批全部到齐才发第二批）：先领航员、倒计时和全部循环层（开局就要），再其余的一次性音效。
       // 第一批到齐就通知 Sound 接上循环层；没到的一次性音效这期间照旧用合成声兜底（和没有素材时一样）。
       const first = (f: string): boolean => {
         const id = stemOf(f) ?? '';
@@ -135,17 +135,9 @@ export class AudioBank {
           /* 这一个当作没有 */
         }
       };
-      const pool = async (list: string[], n = 6): Promise<void> => {
-        let i = 0;
-        await Promise.all(
-          Array.from({ length: Math.min(n, list.length) }, async () => {
-            while (i < list.length) await one(list[i++]);
-          }),
-        );
-      };
-      await pool(files.filter(first));
+      await Promise.all(files.filter(first).map(one));
       if (this.bufs.size) this.onReady?.();
-      await pool(files.filter((f) => !first(f)));
+      await Promise.all(files.filter((f) => !first(f)).map(one));
       // 变体按文件名排好，随机挑选与加载顺序无关。
       if (this.bufs.size) this.onReady?.();
     })();
