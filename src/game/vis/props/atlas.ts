@@ -4,9 +4,11 @@
  *
  * 图集按 128 px 的格子划分（8 × 8）。纯色部件用 WHITE / METAL 等格子的中心，颜色由顶点色给；
  * 有图案的部件（警示带、标志牌、木板墙、窗、横幅）把自己的 uv 映射进对应格子。
- * 全部代码生成，不用外部素材。
+ * 图集全部代码生成；木头部分另外叠外部贴图 wood_planks（public/assets/tex，经 vis/tex.ts 加载，见 getPropMaterial）。
  */
 import * as THREE from 'three';
+import { onQualityChange, visQuality, type VisQuality } from '../quality';
+import { onTexReady } from '../tex';
 
 const S = 1024;
 const C = 128;
@@ -65,6 +67,12 @@ export const UV = {
   wash: cell(2, 5),
   /** 跳台木板面。 */
   planks: cell(3, 5),
+  /**
+   * 木头（外部贴图 wood_planks，见 getPropMaterial）：图集里是白色（顶点色给木色），贴图到了以后着色器按世界坐标
+   * 平铺木纹。woodV = 木纹竖向（立柱、木桩、山墙），woodH = 木纹沿模型 x 轴（横木、栏杆、屋檐板，x 是沿路方向）。
+   */
+  woodV: cell(4, 5, 1, 1, 40),
+  woodH: cell(5, 5, 1, 1, 40),
   /** 路灯光晕（径向渐变，给 Points 用的单独贴图见 getHaloTex）。 */
 } as const;
 
@@ -207,7 +215,7 @@ function buildAtlas(): AtlasSet {
     rm(cx, 0, 1, 1, 0.25, 0);
   };
   windowCell(3, 1);
-  windowCell(4, 0.55);
+  windowCell(4, 0.75); // 暗一点的窗：线性约 0.5 × 3.2 ≈ HDR 1.6
   // stone：干砌石墙
   {
     const [x, y] = at(5, 0);
@@ -310,7 +318,7 @@ function buildAtlas(): AtlasSet {
     const [x, y] = at(4, 1);
     g.fillStyle = '#e0261c';
     g.fillRect(x, y, C, C);
-    e.fillStyle = '#5a0a06';
+    e.fillStyle = 'rgb(64,5,3)'; // 发光强度提到 3.2 后按线性亮度减半，和原来（#5a0a06 × 1.6）一样亮
     e.fillRect(x, y, C, C);
     rm(4, 1, 1, 1, 0.25, 0.1);
   }
@@ -374,7 +382,7 @@ function buildAtlas(): AtlasSet {
       g.fillStyle = 'rgba(0,0,0,0.06)';
       g.fillRect(x, y + k, C, 2);
     }
-    e.fillStyle = '#2a0402';
+    e.fillStyle = 'rgb(28,3,1)'; // 同上（原 #2a0402 × 1.6）
     e.fillRect(x, y, C, C);
   }
   {
@@ -434,7 +442,7 @@ function buildAtlas(): AtlasSet {
     g.strokeStyle = '#3a3b40';
     g.lineWidth = 4;
     g.strokeRect(x + 2, y + 2, C - 4, C - 4);
-    e.fillStyle = '#2c2004';
+    e.fillStyle = 'rgb(29,20,3)'; // 同上（原 #2c2004 × 1.6）
     e.fillRect(x + 30, y + 20, 72, 88);
   }
   for (let k = 0; k < 4; k++) {
@@ -599,23 +607,175 @@ export function getPropAtlas(): AtlasSet {
 }
 
 let sharedMat: THREE.MeshStandardMaterial | null = null;
-/** 所有物品共用的材质：顶点色 × 图集，发光图给窗户 / 灯泡 / 反光片，粗糙度 / 金属度按图集区域。 */
+
+/**
+ * 发光强度：窗户、灯泡格子的发光图是满值，乘上它 = HDR 3.2（线性），后期泛光门槛 1.05（村里 0.72）能抓到。
+ * 反光片、红旗、弯道牌这几个“略发光”的格子在图集里按线性亮度减半画，保持原来的亮度（原来整体 1.6）。
+ */
+const EMISSIVE_INTENSITY = 3.2;
+
+/** wood_planks 颜色图的线性平均色（Python 实测），用来把贴图变成“相对明暗”，颜色仍由顶点色决定。 */
+const WOOD_AVG = new THREE.Vector3(0.1024, 0.0494, 0.0256);
+
+/** 木纹着色器的共享 uniform（贴图到了以后在 onTexReady 里打开）。 */
+const woodU = {
+  uWoodMap: { value: null as THREE.Texture | null },
+  uWoodNrm: { value: null as THREE.Texture | null },
+  uWoodOn: { value: 0 },
+  uWoodNrmOn: { value: 0 },
+  uWoodAvg: { value: WOOD_AVG },
+  /** 木纹明暗的强度（0 = 只有顶点色，1 = 贴图原样的相对明暗）。 */
+  uWoodK: { value: 0.9 },
+  uWoodNs: { value: 0.8 },
+};
+
+/*
+ * 木纹：哪些像素是木头由图集区域决定（vMapUv 落在哪个 128 px 格子），不拆材质、不加绘制次数。
+ *   plankV（木屋墙板）：竖纹，替换掉图集里画的板缝（亮度 0.95 × 顶点色），平铺 2.6 m（一块板约 15 cm）；
+ *   bark（原木侧面）：沿原木方向（模型 x），底色 = 原来图集的树皮色，平铺 4 m；
+ *   woodV / woodH（立柱、木桩 / 横木、栏杆）：白底 × 顶点色，平铺 5 m（板宽约 30 cm，细杆上基本看不到板缝，只有木纹）。
+ * 平铺坐标 = 世界坐标投影到“木纹方向 g × 表面法线”的切平面上：g 取实例矩阵的模型 y（竖纹）或模型 x（横纹），
+ * 表面和 g 垂直时（柱顶、横木端面）换另一根轴。法线贴图用同一个切线框架（OpenGL +Y）。
+ * 采样：颜色 1 次 + 法线 1 次（low 档不采法线）。
+ */
+const WOOD_VERT_PARS = /* glsl */ `
+varying vec3 vWoodP;
+varying vec3 vWoodAx;
+varying vec3 vWoodAy;
+`;
+const WOOD_VERT = /* glsl */ `
+{
+  vec4 wp = vec4( transformed, 1.0 );
+  mat3 wim = mat3( 1.0 );
+  #ifdef USE_INSTANCING
+    wp = instanceMatrix * wp;
+    wim = mat3( instanceMatrix );
+  #endif
+  wp = modelMatrix * wp;
+  vWoodP = wp.xyz;
+  vWoodAx = normalize( mat3( modelMatrix ) * wim[ 0 ] );
+  vWoodAy = normalize( mat3( modelMatrix ) * wim[ 1 ] );
+}
+`;
+const WOOD_FRAG_PARS = /* glsl */ `
+varying vec3 vWoodP;
+varying vec3 vWoodAx;
+varying vec3 vWoodAy;
+uniform sampler2D uWoodMap;
+uniform sampler2D uWoodNrm;
+uniform float uWoodOn;
+uniform float uWoodNrmOn;
+uniform vec3 uWoodAvg;
+uniform float uWoodK;
+uniform float uWoodNs;
+`;
+const BARK_BASE = new THREE.Color(0x4f3a2b); // 原来图集树皮格子（#5a4130 + 深浅条纹）的平均色
+const WOOD_FRAG = /* glsl */ `
+{
+  vec2 wc = floor( vMapUv * 8.0 );
+  float wrow = 7.0 - wc.y;
+  int wm = 0;
+  vec3 wbase = vec3( 1.0 );
+  float wtile = 5.0;
+  if ( wrow == 1.0 && wc.x == 0.0 ) { wm = 1; wbase = vec3( 0.95 ); wtile = 2.6; }
+  else if ( wrow == 0.0 && wc.x == 6.0 ) { wm = 2; wbase = vec3( ${BARK_BASE.r.toFixed(4)}, ${BARK_BASE.g.toFixed(4)}, ${BARK_BASE.b.toFixed(4)} ); wtile = 4.0; }
+  else if ( wrow == 5.0 && wc.x == 4.0 ) { wm = 1; }
+  else if ( wrow == 5.0 && wc.x == 5.0 ) { wm = 2; }
+  // 世界法线（视空间 → 世界：右乘 viewMatrix = 乘转置）
+  vec3 wn = normalize( ( vec4( normal, 0.0 ) * viewMatrix ).xyz );
+  vec3 wg = wm == 1 ? vWoodAy : vWoodAx;
+  vec3 wg2 = wm == 1 ? vWoodAx : vWoodAy;
+  if ( abs( dot( wg, wn ) ) > 0.9 ) wg = wg2;
+  vec3 wT = normalize( cross( wg, wn ) );
+  vec3 wB = cross( wn, wT );
+  vec2 wuv = vec2( dot( vWoodP, wT ), dot( vWoodP, wB ) ) / wtile;
+  // 梯度在分支外算（分支里取样的 mip 才可靠）
+  vec2 wdx = dFdx( wuv );
+  vec2 wdy = dFdy( wuv );
+  if ( wm > 0 && uWoodOn > 0.5 ) {
+    vec3 tc = textureGrad( uWoodMap, wuv, wdx, wdy ).rgb;
+    const vec3 LW = vec3( 0.2126, 0.7152, 0.0722 );
+    float lr = dot( tc, LW ) / dot( uWoodAvg, LW );
+    vec3 det = mix( vec3( lr ), tc / uWoodAvg, 0.3 );
+    det = clamp( mix( vec3( 1.0 ), det, uWoodK ), 0.2, 2.2 );
+    diffuseColor.rgb = vColor.rgb * wbase * det;
+    #ifdef PROP_WOOD_NRM
+    if ( uWoodNrmOn > 0.5 ) {
+      vec3 tn = textureGrad( uWoodNrm, wuv, wdx, wdy ).xyz * 2.0 - 1.0;
+      tn.xy *= uWoodNs;
+      vec3 nw = normalize( wT * tn.x + wB * tn.y + wn * tn.z );
+      normal = normalize( ( viewMatrix * vec4( nw, 0.0 ) ).xyz );
+    }
+    #endif
+  }
+}
+`;
+
+function applyWoodQuality(m: THREE.MeshStandardMaterial, q: VisQuality): void {
+  const want = q !== 'low';
+  const has = !!m.defines?.PROP_WOOD_NRM;
+  if (want === has) return;
+  m.defines = m.defines ?? {};
+  if (want) m.defines.PROP_WOOD_NRM = '';
+  else delete m.defines.PROP_WOOD_NRM;
+  m.needsUpdate = true;
+}
+
+/** 所有物品共用的材质：顶点色 × 图集，发光图给窗户 / 灯泡 / 反光片，粗糙度 / 金属度按图集区域；木头部分叠外部木纹贴图。 */
 export function getPropMaterial(): THREE.MeshStandardMaterial {
   if (sharedMat) return sharedMat;
   const a = getPropAtlas();
-  sharedMat = new THREE.MeshStandardMaterial({
+  const m = new THREE.MeshStandardMaterial({
     map: a.map,
     vertexColors: true,
     emissiveMap: a.emissiveMap,
     emissive: new THREE.Color(0xffffff),
-    emissiveIntensity: 1.6,
+    emissiveIntensity: EMISSIVE_INTENSITY,
     roughnessMap: a.rmMap,
     metalnessMap: a.rmMap,
     roughness: 1,
     metalness: 1,
   });
-  sharedMat.name = 'props-shared';
-  return sharedMat;
+  m.name = 'props-shared';
+  m.defines = {};
+  applyWoodQuality(m, visQuality());
+  m.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, woodU);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', '#include <common>\n' + WOOD_VERT_PARS)
+      .replace('#include <project_vertex>', '#include <project_vertex>\n' + WOOD_VERT);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', '#include <common>\n' + WOOD_FRAG_PARS)
+      .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + WOOD_FRAG);
+  };
+  m.customProgramCacheKey = () => `props-wood-${m.defines?.PROP_WOOD_NRM !== undefined ? 1 : 0}`;
+  // 贴图异步到达：到之前保持图集的程序化木色（不黑、不闪），到了再打开。
+  onTexReady('wood_planks', 'color', (t) => {
+    woodU.uWoodMap.value = t;
+    woodU.uWoodOn.value = 1;
+  });
+  if (visQuality() !== 'low') loadWoodNormal();
+  if (!qualityHooked) {
+    qualityHooked = true;
+    onQualityChange((q) => {
+      if (!sharedMat) return;
+      applyWoodQuality(sharedMat, q);
+      if (q !== 'low') loadWoodNormal();
+    });
+  }
+  sharedMat = m;
+  return m;
+}
+
+let qualityHooked = false;
+let woodNrmAsked = false;
+function loadWoodNormal(): void {
+  if (woodNrmAsked) return;
+  woodNrmAsked = true;
+  onTexReady('wood_planks', 'normal', (t) => {
+    woodU.uWoodNrm.value = t;
+    woodU.uWoodNrmOn.value = 1;
+  });
 }
 
 let haloTex: THREE.CanvasTexture | null = null;
