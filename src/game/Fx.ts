@@ -389,6 +389,9 @@ export class Fx {
             float ndcY = c0.y / max(c0.w, 0.05);
             float low = smoothstep(-0.2, -0.6, ndcY);
             fade = smoothstep(uNear.x, uNear.y, depth) * (1.0 - low * 0.6 * (1.0 - smoothstep(5.5, 10.0, depth)));
+          } else if (mode < 1.5) {
+            // 碎石 / 雪块贴着镜头飞过时淡掉（不然是一个个糊的大白点）。
+            fade = smoothstep(0.7, 1.8, depth);
           }
           float cs = cos(iData.y); float sn = sin(iData.y);
           vec2 p = vec2(position.x * cs - position.y * sn, position.x * sn + position.y * cs) * size;
@@ -1050,7 +1053,7 @@ export class Fx {
           sz,
           (snowy ? 3.0 : 3.4) + Math.random() * 1.4,
           tintOf(),
-          snowy ? 0.42 : 0.36,
+          snowy ? 0.36 : 0.36,
           MODE_PUFF,
           0.1,
           (Math.random() - 0.5) * 0.25,
@@ -1081,7 +1084,7 @@ export class Fx {
             sz,
             (snowy ? 2.6 : 2.8) + Math.random() * 1.0,
             tintOf(),
-            snowy ? 0.5 : 0.42,
+            snowy ? 0.44 : 0.42,
             MODE_PUFF,
             0.08,
             (Math.random() - 0.5) * 0.4,
