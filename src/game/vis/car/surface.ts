@@ -16,9 +16,9 @@ import { visQuality, type VisQuality } from '../quality';
 
 /* ───────── 可调的数值（报告里列进调参面板：id 和这里的名字一致） ───────── */
 export const CAR_FX = {
-  /** car.dirtRate 脏污速度：30 m/s 直线行驶时每秒向上限靠近的比例。 */
+  /** car.dirtRate 脏污速度：每走 30 米（30 m/s 跑一秒）向上限靠近的比例。 */
   dirtRate: 0.024,
-  /** car.dirtSlip 打滑加脏：满打滑（slip ≥ 2）时每秒额外向上限靠近的比例。 */
+  /** car.dirtSlip 打滑加脏：四轮都在滑（slip ≥ 2）时每走 30 米额外向上限靠近的比例。 */
   dirtSlip: 0.06,
   /** car.dirtMax 脏污最大值（0..1，1 = 下半截几乎全被泥盖住）。 */
   dirtMax: 0.85,
@@ -31,10 +31,10 @@ export const CAR_FX = {
 // 调试 / 截图：window.__carFx.reflStrength = 0 关掉反射等（下一面重画时生效）。
 if (typeof window !== 'undefined') (window as unknown as { __carFx?: typeof CAR_FX }).__carFx = CAR_FX;
 
-/** 立方体相机按画质档：分辨率、每面最短间隔（毫秒）、半浮点。low 不做。 */
+/** 立方体相机按画质档：分辨率、两次画一面之间的最短间隔（毫秒；high 约每 2–3 帧一面，mid 约每 7 帧一面）、半浮点。low 不做。 */
 const REFL_Q: Record<VisQuality, { size: number; faceMs: number; half: boolean } | null> = {
-  high: { size: 128, faceMs: 24, half: true },
-  mid: { size: 64, faceMs: 90, half: false },
+  high: { size: 128, faceMs: 40, half: true },
+  mid: { size: 64, faceMs: 110, half: false },
   low: null,
 };
 /** 只给离镜头这么近的车做动态反射（米）。 */
@@ -63,7 +63,11 @@ const NOISE_GLSL = /* glsl */ `
     return mix(mix(mix(cfxHash(i), cfxHash(i + vec3(1,0,0)), f.x), mix(cfxHash(i + vec3(0,1,0)), cfxHash(i + vec3(1,1,0)), f.x), f.y),
                mix(mix(cfxHash(i + vec3(0,0,1)), cfxHash(i + vec3(1,0,1)), f.x), mix(cfxHash(i + vec3(0,1,1)), cfxHash(i + vec3(1,1,1)), f.x), f.y), f.z);
   }
+  #ifdef CFX_CHEAP
+  float cfxFbm(vec3 p){ return cfxNoise(p) * 0.75 + cfxNoise(p * 2.7 + 7.1) * 0.25; }
+  #else
   float cfxFbm(vec3 p){ return cfxNoise(p) * 0.55 + cfxNoise(p * 2.13 + 7.1) * 0.3 + cfxNoise(p * 4.37 + 3.7) * 0.15; }
+  #endif
 `;
 
 export interface CarSurface {
@@ -75,7 +79,7 @@ export interface CarSurface {
   update(car: CarState, dt: number): void;
   /** 直接设脏污（0..1，截图和调试用）。 */
   setDirt(mud: number, snow: number): void;
-  readonly stats: { faces: number; calls: number; ms: number };
+  readonly stats: { faces: number; calls: number; ms: number; mud: number; snow: number };
   dispose(): void;
 }
 
@@ -111,12 +115,16 @@ export const makeCarSurface = (fr: SurfaceFrame): CarSurface => {
   const uRefl = { value: 0 };
   const mud = { v: 0 };
   const snow = { v: 0 };
-  const stats = { faces: 0, calls: 0, ms: 0 };
+  const stats = { faces: 0, calls: 0, ms: 0, mud: 0, snow: 0 };
+  const lastPos = new THREE.Vector3();
+  let havePos = false;
 
   /* ── 着色器注入 ── */
   const patch = (m: THREE.Material, kind: SurfaceKind): void => {
     const physical = (m as THREE.MeshPhysicalMaterial).isMeshPhysicalMaterial === true;
     const refl = kind !== 'wheel';
+    // low 档：噪声少叠一层（脏污照样有，便宜一点）。
+    const cheap = visQuality() === 'low';
     m.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, { uDirt, uMud, uMudDry, uSnow, uIce, uBox, uAx, uCfxEnv: uEnv, uCfxRefl: uRefl });
       sh.vertexShader = sh.vertexShader
@@ -152,6 +160,7 @@ export const makeCarSurface = (fr: SurfaceFrame): CarSurface => {
           varying vec3 vCfxP; varying vec3 vCfxN;
           uniform vec2 uDirt; uniform vec3 uMud; uniform vec3 uMudDry; uniform vec3 uSnow; uniform vec3 uIce; uniform vec4 uBox; uniform vec4 uAx;
           uniform samplerCube uCfxEnv; uniform float uCfxRefl;
+          ${cheap ? '#define CFX_CHEAP' : ''}
           ${NOISE_GLSL}`,
         )
         .replace(
@@ -213,7 +222,7 @@ export const makeCarSurface = (fr: SurfaceFrame): CarSurface => {
         );
       }
     };
-    m.customProgramCacheKey = () => `cfx-${kind}-${physical ? 'p' : 's'}`;
+    m.customProgramCacheKey = () => `cfx-${kind}-${physical ? 'p' : 's'}-${cheap ? 'c' : 'f'}`;
   };
 
   /* ── 动态反射 ── */
@@ -327,7 +336,7 @@ export const makeCarSurface = (fr: SurfaceFrame): CarSurface => {
     };
   };
 
-  const update = (car: CarState, dt: number): void => {
+  const update = (car: CarState, _dt: number): void => {
     if (car.chassis?.held && car.speedAbs < 0.5) {
       // 发车位上（含重开一局）是干净的。
       if (mud.v + snow.v > 0 && car.track.progress < 5) setDirt(0, 0);
@@ -346,10 +355,14 @@ export const makeCarSurface = (fr: SurfaceFrame): CarSurface => {
       slip += Math.max(0, Math.min(2, w.slip) - 0.8);
     }
     const contact = nMud + nSnow + nTar;
-    if (contact === 0 || dt <= 0) return;
-    const sp = Math.min(1.6, car.speedAbs / 30);
-    const rate = CAR_FX.dirtRate * sp + CAR_FX.dirtSlip * Math.min(1, slip / 4.8) * Math.min(1, car.speedAbs / 8);
-    const step = (kind: number, w: number): number => 1 - Math.exp(-rate * w * dt * (kind / 4));
+    // 按实际走过的路涨（暂停、回放停住时不涨；复位跳车不算）。
+    const moved = havePos ? lastPos.distanceTo(car.position) : 0;
+    lastPos.copy(car.position);
+    havePos = true;
+    if (contact === 0 || moved <= 0 || moved > 20) return;
+    const d30 = moved / 30; // 以 30 m/s 跑 1 秒为一个单位
+    const rate = CAR_FX.dirtRate + CAR_FX.dirtSlip * Math.min(1, slip / 4.8);
+    const step = (kind: number, w: number): number => 1 - Math.exp(-rate * w * d30 * (kind / 4));
     const max = CAR_FX.dirtMax;
     if (nMud) mud.v += (max - mud.v) * step(nMud, 1);
     if (nSnow) snow.v += (max - snow.v) * step(nSnow, 1);
@@ -359,15 +372,19 @@ export const makeCarSurface = (fr: SurfaceFrame): CarSurface => {
       if (mud.v < capT) mud.v += (capT - mud.v) * step(nTar, CAR_FX.dirtTarmac);
     }
     // 雪地会慢慢盖住泥，泥地会慢慢盖住雪。
-    if (nSnow) mud.v *= Math.exp(-rate * 0.25 * dt);
-    if (nMud) snow.v *= Math.exp(-rate * 0.25 * dt);
+    if (nSnow) mud.v *= Math.exp(-rate * 0.25 * d30);
+    if (nMud) snow.v *= Math.exp(-rate * 0.25 * d30);
     uDirt.value.set(mud.v, snow.v);
+    stats.mud = mud.v;
+    stats.snow = snow.v;
   };
 
   const setDirt = (m: number, s: number): void => {
     mud.v = m;
     snow.v = s;
     uDirt.value.set(m, s);
+    stats.mud = m;
+    stats.snow = s;
   };
 
   return {
