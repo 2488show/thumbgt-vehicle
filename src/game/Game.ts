@@ -595,6 +595,7 @@ export class Game {
     this.hud.setVisible(true);
     this.hud.layout();
     this.menu.showLoading(false);
+    this.sound.setPacenotes(this.notes, this.spline); // [报告 8] 领航员
     this.sound.startRace(world);
     this.chase.cut(true); // [丙]
     // [乙] 开始录制
@@ -655,7 +656,7 @@ export class Game {
         const e = world.race.entryByCar[me];
         const medal = this.targets ? medalFor(e.finishTime, this.targets) : null;
         this.hud.shout(solo ? (medal ? MEDAL_NAME[medal] : '完赛') : position === 1 ? '冠军!' : `P${position}`, true, true);
-        this.sound.chime();
+        this.sound.finish(); // [报告 8] 过终点：有素材用素材，没有还是原来的提示音
         this.resultsAt = this.clock + 2.4;
         this.controls.enabled = false;
       }),
