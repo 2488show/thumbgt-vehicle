@@ -18,6 +18,21 @@ import * as THREE from 'three';
 import type { CarState } from '../core/types';
 import type { TrackSpline } from '../core/track/TrackSpline';
 
+const DEG = Math.PI / 180;
+
+/**
+ * 车内机位的基准构图（⑤ 机位包，对着参考帧 v006.5 / v033 / v036 / v042 调的）。
+ * - fov：竖直视场角（度）；fovSpeed：车速到顶时再加多少度。
+ *   竖屏 92°（水平约 51°）：略抬头平视，方向盘和仪表落在画面下三分之一，风挡框住路面和远景；
+ *   横屏 60°（水平约 102°，参考视频的视角）：车顶内衬和后视镜在上沿，左边侧视镜整只露出来，方向盘只占画面宽的四分之一。
+ * - pitch：基准低头角（度，负 = 往下看）；yaw：往车中线（右）偏多少度，后视镜落在右上角。
+ * - dyn：看弯、加减速俯仰、提速时视场角这些动态的幅度倍数（视场越窄，同样的转动在画面里越大，所以横屏缩一点）。
+ */
+export const COCKPIT_VIEW = {
+  portrait: { fov: 92, fovSpeed: 3.5, pitch: 2.5, yaw: 2, dyn: 1 },
+  landscape: { fov: 60, fovSpeed: 2.5, pitch: -6, yaw: 1.5, dyn: 0.7 },
+};
+
 /** Tunable amounts (1 = as designed). Written by the `camera.*` sliders through `Camera.set`. */
 export const CAM = {
   dist: 1,
@@ -469,11 +484,13 @@ export class Camera {
   /* ───────────────────────── cockpit (0.5x POV) ───────────────────────── */
 
   /**
-   * First-person rally cockpit camera.
-   * Uses ultra-wide 0.5x vertical FOV (~102 deg) in portrait and ~66 deg in landscape with near=0.05
-   * so stretched racing sleeves/gloves, steering wheel, LED dash, red kill-switch and wide road ahead all fit cleanly.
+   * 车内第一人称机位（⑤ 机位包按参考视频重新构图）。
+   * 眼点 `eyeLocal` 由 CockpitRig 从 BodyFrame 推出来（vis/car/cockpit.ts 的 cockpitSeat）；这里只定朝向和视场角：
+   * 竖屏和横屏各一套基准（COCKPIT_VIEW），在基准上叠转向看弯、加减速俯仰、侧倾、过坎和飞跃这些动态。
    */
-  cockpit(car: CarState, dtRaw: number, lead: number, portrait: boolean, eyeLocal: THREE.Vector3): void {
+  cockpit(car: CarState, dtRaw: number, lead: number, portrait: boolean, eyeIn: THREE.Vector3 & { wide?: THREE.Vector3 }): void {
+    // 横屏用横屏眼点（比竖屏眼点靠后一点，车顶内衬和后视镜进到画面上沿，和参考视频一样）。
+    const eyeLocal = !portrait && eyeIn.wide ? eyeIn.wide : eyeIn;
     const dt = Math.min(dtRaw || 0.016, 1 / 30);
     if (Math.abs(this.camera.near - 0.05) > 0.005 || this.camera.far < 3500) {
       this.camera.near = 0.05;
@@ -512,13 +529,15 @@ export class Camera {
     const slip = clamp(wrapPi(dir0 - yaw0), -0.9, 0.9);
     const steer = car.wheels[0]?.steerAngle ?? 0;
 
-    // Look target in car-local space aimed cleanly over wheel rim, hood, pods and road ahead
-    const targetLookYaw = clamp(slip * 0.32 + steer * 0.18, -0.2, 0.2);
-    // Landscape: a wider view tipped further down, so the whole wheel and the dash fit under a lower horizon.
-    const targetPitchOff = (portrait ? -1.15 - gLong * 0.16 : -2.9 - gLong * 0.14) - 0.25 * airK;
+    const view = portrait ? COCKPIT_VIEW.portrait : COCKPIT_VIEW.landscape;
+    // 看弯：往滑移和打舵的方向转头（幅度按视场角缩：横屏视场窄，转得少一点）。
+    const targetLookYaw = clamp(slip * 0.32 + steer * 0.18, -0.2, 0.2) * view.dyn;
+    // 俯仰（弧度）：基准低头角 + 加速抬头 / 刹车点头 + 飞跃时略低头看落点。
+    const targetPitchOff = DEG * (view.pitch - gLong * 0.9 * view.dyn - 1.4 * airK);
     const targetRoll = clamp(-gLat * 0.022, -0.04, 0.04);
 
-    const k = ease(10, dt);
+    // 切镜头（开局、重置、车库固定机位）时直接到位，平时缓动。
+    const k = this.snap ? 1 : ease(10, dt);
     this.cockpitLookYaw += (targetLookYaw - this.cockpitLookYaw) * k;
     this.cockpitPitch += (targetPitchOff - this.cockpitPitch) * k;
     this.cockpitRoll += (targetRoll - this.cockpitRoll) * k;
@@ -530,26 +549,24 @@ export class Camera {
     const buzzAmp = (0.0025 * speedK + 0.02 * hit) * CAM.buzz;
     const bx = Math.sin(b * 43.1) * buzzAmp;
     const by = Math.sin(b * 51.7 + 0.8) * buzzAmp;
-    // (Landscape sits the head 6 cm further back, so the whole wheel and the shifter fit under the wide view.)
-    const bz = -clamp(gLong * 0.015, -0.02, 0.02) - (portrait ? 0 : 0.06);
+    const bz = -clamp(gLong * 0.015, -0.02, 0.02);
 
     const landBuzz = this.land * this.land * 0.012 * CAM.air * Math.sin(b * 61.3);
     _v1.set(eyeLocal.x + bx - gLat * 0.012, eyeLocal.y + by + 0.035 * airK + headDip + landBuzz, eyeLocal.z + bz);
     _v1.applyQuaternion(_carQ).add(cp);
     this.camera.position.copy(_v1);
 
-    // Local forward target shifted slightly toward car centerline (-0.09m) so left pillar, wheel, dash & kill-switch all frame like ref video
-    const lookZ = 10.0;
-    // (Aimed a little towards the middle of the car; more so in landscape, which keeps the left A pillar at the edge.)
-    const lookX = eyeLocal.x - (portrait ? 0.34 : 0.62) + Math.sin(this.cockpitLookYaw) * lookZ;
-    _v2.set(lookX, eyeLocal.y + this.cockpitPitch, eyeLocal.z + lookZ);
+    // 视线方向（车身坐标，+x 左）：往车中线偏 view.yaw 度，叠上看弯；低头 cockpitPitch。
+    const yawL = this.cockpitLookYaw - view.yaw * DEG;
+    const cpit = Math.cos(this.cockpitPitch);
+    _v2.set(Math.sin(yawL) * cpit, Math.sin(this.cockpitPitch), Math.cos(yawL) * cpit).multiplyScalar(10);
+    _v2.add(_v1.set(eyeLocal.x, eyeLocal.y, eyeLocal.z));
     _v2.applyQuaternion(_carQ).add(cp);
     _upVec.set(Math.sin(this.cockpitRoll), Math.cos(this.cockpitRoll), 0).applyQuaternion(_carQ);
     this.camera.up.copy(_upVec);
     this.camera.lookAt(_v2);
 
-    const baseFov = portrait ? 100 : 84;
-    const fovWant = clamp(baseFov * CAM.fov + 3.5 * speedK + 3 * this.push * CAM.boost, 52, 112);
+    const fovWant = clamp(view.fov * CAM.fov + view.fovSpeed * speedK + 3 * this.push * CAM.boost * view.dyn, 36, 112);
     this.fovNow = this.snap ? fovWant : this.fovNow + (fovWant - this.fovNow) * ease(7, dt);
     this.setFov(this.fovNow);
 

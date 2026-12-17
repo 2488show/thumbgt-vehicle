@@ -20,6 +20,57 @@ const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(
 /** 方向盘轮圈半径（手的握点按这个放）。 */
 export const WHEEL_R = 0.152;
 
+/* ───────────────────────── 车内机位：眼点和方向盘（⑤ 机位包） ───────────────────────── */
+
+/**
+ * 车内构图的几个角度（对着参考帧 v006.5 / v033 / v036 / v042 量的）：
+ * - `cowl`：从眼睛看风挡下沿（仪表台上沿 / 机盖后沿）在水平线下多少度。越大眼睛越高、看到的路面越多。
+ * - `top`：竖屏眼点看风挡上沿（A 柱顶 / 车顶前沿）在水平线上多少度。竖屏是主场景、视场竖向很高，
+ *   上沿要贴着画面顶（车顶内衬只露一条），所以取得大，眼睛贴近风挡上沿。
+ * - `topWide`：横屏眼点的同一个角度。参考视频（横屏）里车顶内衬和后视镜在画面上沿，风挡上沿在水平线上约 20°，
+ *   所以横屏眼点沿着同一条「风挡下沿视线」往后、往上退一点。
+ * - `wheelDist`：眼睛到方向盘中心的前后距离（米）。参考里方向盘只占画面宽的四分之一，比我们原来远。
+ * - `wheelDrop`：方向盘中心比眼睛低多少（米）：方向盘上沿在画面里正好压着仪表台上沿，不挡路面。
+ */
+export const SEAT = { cowl: 19, top: 42, topWide: 20, wheelDist: 0.55, wheelDrop: 0.3, eyeIn: 0.03 };
+
+/** 车内机位的眼点：本身是竖屏眼点，`wide` 是横屏眼点（Camera.cockpit 横屏时用它）。 */
+export class CockpitEye extends THREE.Vector3 {
+  readonly wide = new THREE.Vector3();
+}
+
+/** 眼点：两条视线（风挡下沿在水平线下 `cowl` 度、上沿在水平线上 `top` 度）的交点，再按车顶、座椅限位。 */
+function eyeFor(F: BodyFrame, cowlDeg: number, topDeg: number, out: THREE.Vector3): THREE.Vector3 {
+  const tc = Math.tan((cowlDeg * Math.PI) / 180);
+  const tt = Math.tan((topDeg * Math.PI) / 180);
+  const cz = F.cowlZ;
+  const cy = F.hoodTop;
+  const tz = F.aTop.z;
+  const ty = F.aTop.y;
+  // y = cy + tc·(cz − z) = ty − tt·(tz − z)
+  let z = (cy + tc * cz - ty + tt * tz) / (tt + tc);
+  // 前后限位：不比车身给的眼点靠前 5 cm 以上，也不退到车顶后沿附近。
+  z = clamp(z, Math.max(F.roofRZ + 0.35, F.eye.z - 0.45), F.eye.z + 0.05);
+  // 头顶至少留 18 cm（头盔），眼睛至少比仪表台高 14 cm。
+  const y = clamp(cy + tc * (cz - z), F.hoodTop + 0.14, F.roofTop - 0.18);
+  return out.set(F.driverX - SEAT.eyeIn, y, z);
+}
+
+/**
+ * 车内机位的眼点和方向盘中心（车身坐标），全部从 BodyFrame 推出来：
+ * 风挡下沿 = (cowlZ, hoodTop)，风挡上沿 = aTop（A 柱内侧顶点）。方向盘放在竖屏眼点前 `wheelDist`、下 `wheelDrop`，
+ * 但不能顶进仪表台。车身换了（A 车身包）这里自动跟着变。
+ */
+export function cockpitSeat(F: BodyFrame): { eye: CockpitEye; wheel: THREE.Vector3 } {
+  const eye = new CockpitEye();
+  eyeFor(F, SEAT.cowl, SEAT.top, eye);
+  eyeFor(F, SEAT.cowl, SEAT.topWide, eye.wide);
+  // 方向盘：前后不顶进仪表台（仪表台立面在 cowlZ − 0.27 附近，留出转向柱）。
+  const wz = Math.min(eye.z + SEAT.wheelDist, F.cowlZ - 0.35);
+  const wheel = new THREE.Vector3(F.wheel.x, eye.y - SEAT.wheelDrop, wz);
+  return { eye, wheel };
+}
+
 /** 换挡灯：12 颗，7 绿 3 黄 2 红。 */
 const LED_N = 12;
 const LED_ON: RGB[] = [];
@@ -170,6 +221,10 @@ interface MirrorView {
   pitch: number;
   yaw: number;
   size: [number, number];
+  /** 这块渲染目标画过没有（没画过的是黑的，下一次渲染必须先画它）。 */
+  drawn: boolean;
+  /** 上次画它时镜子相机的世界位置：跳了很远（车库固定机位、换图、重开）就立刻重画，不等轮到它。 */
+  last: THREE.Vector3;
 }
 
 /**
@@ -184,6 +239,8 @@ export class CockpitMirrors {
   private frame = 0;
   private readonly fallback: THREE.CanvasTexture;
   private readonly offQuality: () => void;
+  private readonly shadowLights: THREE.DirectionalLight[] = [];
+  private buildShadows = false;
   /** 上一次镜子渲染的绘制次数和三角形数（性能记录用）。 */
   readonly stats = { calls: 0, triangles: 0 };
 
@@ -195,7 +252,7 @@ export class CockpitMirrors {
   add(anchor: THREE.Object3D | null, aspect: number, fovDeg: number, pitch: number, yaw: number, size: [number, number]): THREE.MeshBasicMaterial {
     const mat = this.track(new THREE.MeshBasicMaterial({ map: this.fallback, color: new THREE.Color(0.92, 0.94, 0.97) }));
     const cam = new THREE.PerspectiveCamera(fovDeg, aspect, 0.09, 420);
-    const v: MirrorView = { rt: null, cam, mat, anchor, pitch, yaw, size };
+    const v: MirrorView = { rt: null, cam, mat, anchor, pitch, yaw, size, drawn: false, last: new THREE.Vector3(1e9, 0, 0) };
     this.views.push(v);
     this.applyQuality(v);
     return mat;
@@ -250,37 +307,74 @@ export class CockpitMirrors {
     rt.texture.generateMipmaps = false;
     rt.texture.minFilter = THREE.LinearFilter;
     v.rt = rt;
+    v.drawn = false;
     v.mat.map = rt.texture;
     v.mat.needsUpdate = true;
   }
 
-  /** 渲染镜子。`hide` 是渲染镜子时要藏起来的东西（驾驶舱自己）。 */
+  /**
+   * 渲染镜子。`hide` 是渲染镜子时要藏起来的东西（驾驶舱自己）。
+   * 平时 high 档每帧轮流画一面、mid 档每 3 帧画一面；但还没画过的镜子、或者镜子相机一下子跳了很远
+   * （车库固定机位 setVisualShot 只调一次、换图、重开）的镜子，这一次就画，不然它会是黑的或者停在上一张图的画面。
+   */
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: THREE.Object3D): void {
     if (this.q === 'low' || this.views.length === 0) return;
     this.frame++;
+    // 灯的阴影贴图还没建（开局第一帧主画面还没画过，或者画质 / 光照改了阴影尺寸、贴图刚被释放）：这一次让镜子自己建，
+    // 否则阴影采样器绑到空贴图，WebGL 报「贴图格式和采样器不符」，那一批绘制被丢掉。投影灯每 2 秒左右重新找一遍。
+    if (this.frame % 120 === 1 || this.shadowLights.length === 0) {
+      this.shadowLights.length = 0;
+      scene.traverse((o) => {
+        const l = o as THREE.DirectionalLight;
+        if (l.isLight && l.castShadow && l.shadow) this.shadowLights.push(l);
+      });
+    }
+    this.buildShadows = this.shadowLights.some((l) => l.castShadow && !l.shadow.map);
+    let calls = 0;
+    let tris = 0;
     const every = this.q === 'high' ? 1 : 3;
-    if (this.frame % every !== 0) return;
-    const v = this.views[Math.floor(this.frame / every) % this.views.length];
-    if (!v.rt || !v.anchor) return;
-    v.anchor.updateWorldMatrix(true, false);
-    v.anchor.matrixWorld.decompose(_p, _q, _s);
+    const turn = this.frame % every === 0 ? this.views[Math.floor(this.frame / every) % this.views.length] : null;
+    for (const v of this.views) {
+      if (!v.rt || !v.anchor) continue;
+      v.anchor.updateWorldMatrix(true, false);
+      v.anchor.matrixWorld.decompose(_p, _q, _s);
+      const jumped = _p.distanceToSquared(v.last) > 25;
+      if (v !== turn && v.drawn && !jumped) continue;
+      this.draw(renderer, scene, hide, v);
+      calls += renderer.info.render.calls;
+      tris += renderer.info.render.triangles;
+    }
+    if (calls > 0) {
+      this.stats.calls = calls;
+      this.stats.triangles = tris;
+    }
+  }
+
+  private draw(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: THREE.Object3D, v: MirrorView): void {
+    if (!v.rt) return;
     v.cam.position.copy(_p);
     v.cam.quaternion.copy(_q).multiply(_qa.setFromEuler(_e.set(v.pitch, v.yaw, 0, 'YXZ')));
     v.cam.updateMatrixWorld(true);
+    v.last.copy(_p);
+    v.drawn = true;
     const prevTarget = renderer.getRenderTarget();
     const prevShadow = renderer.shadowMap.autoUpdate;
     const prevVisible = hide.visible;
+    // 侧视镜镜面在车身上（不在 hide 里）：画镜子时也藏起来，否则它采样的正是正在写的这张贴图（WebGL 反馈回路报错）。
+    const lensVisible = this.lens?.visible ?? false;
+    if (this.lens) this.lens.visible = false;
     hide.visible = false;
     // 阴影贴图用这一帧主画面的，不为镜子再画一遍。
-    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.autoUpdate = this.buildShadows;
+    if (this.buildShadows) renderer.shadowMap.needsUpdate = true;
+    this.buildShadows = false;
     renderer.setRenderTarget(v.rt);
     renderer.clear();
     renderer.render(scene, v.cam);
-    this.stats.calls = renderer.info.render.calls;
-    this.stats.triangles = renderer.info.render.triangles;
     renderer.setRenderTarget(prevTarget);
     renderer.shadowMap.autoUpdate = prevShadow;
     hide.visible = prevVisible;
+    if (this.lens) this.lens.visible = lensVisible;
   }
 
   dispose(): void {
@@ -585,6 +679,13 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
     tube(satin, hl, hr, 0.021, cCage, 12);
     // 车顶内衬：深色横带（参考帧最上沿那条黑边）。
     matte.geo(new THREE.BoxGeometry(hw * 1.6, 0.06, 0.18), cFoam, mat(V(0, roofTop - 0.03, F.roofFZ - 0.05)));
+    // ⑤ 机位：内衬前沿往下包到风挡上沿（A 柱顶下 1 cm）。参考横屏画面最上面那条黑边就是它，后视镜挂在它下面；
+    // 竖屏眼点更靠前，它只在最上面露一条。
+    {
+      const yb = F.aTop.y - 0.01;
+      const yt = roofTop + 0.01;
+      matte.geo(new THREE.BoxGeometry(Math.abs(F.aTop.x) * 2.1, yt - yb, 0.02), cFoam, mat(V(0, (yb + yt) / 2, F.aTop.z - 0.012)));
+    }
     // 雨刮（停在导流板上）。
     matte.geo(new THREE.BoxGeometry(0.46, 0.01, 0.016), cDash, mat(V(0.22, hoodTop - 0.002, cowlZ - 0.01), eul(0, 0.04, -0.03)));
     matte.geo(new THREE.BoxGeometry(0.46, 0.01, 0.016), cDash, mat(V(-0.24, hoodTop - 0.002, cowlZ - 0.0), eul(0, -0.04, 0.03)));
@@ -593,13 +694,20 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
   /* ── 7. 镜子：宽后视镜（车顶中间）、左侧视镜镜面（盖在车外的红壳上） ── */
   const mirrors = new CockpitMirrors(track);
   {
-    // 贴着风挡上沿，离眼睛约 0.5 m。
-    const mx = -0.02;
-    const my = roofTop - 0.19;
-    const mz = F.roofFZ + 0.1;
-    const mw = 0.27;
-    const mh = 0.07;
-    tube(matte, V(mx, roofTop - 0.1, mz + 0.03), V(mx, my + 0.03, mz + 0.01), 0.009, cDash, 8);
+    // ⑤ 机位：参考 v006.5 / v033 里后视镜挂在车顶内衬前沿下面、画面右上角（视线右 25°、上 15° 左右），只占画面宽的四分之一。
+    // 我们的风挡很斜，风挡上沿离眼睛只有 20 多厘米，所以镜子按「从眼点看过去的方向」摆：挂在内衬前沿（A 柱顶下 1 cm）
+    // 正下方，横向往驾驶员一侧挪到竖屏眼点右 45°（横屏眼点靠后，看过去约右 28°），宽度按距离取约 27° 视角。
+    // 竖屏视场窄（水平约 51°），镜子只在右上角、HUD 下面露一小角，不挡路。
+    const glassSlope = (F.aTop.y - hoodTop) / (F.aTop.z - cowlZ); // 风挡每往前 1 m 升多少（负数 = 降）
+    const mz = Math.max(F.aTop.z - 0.01, F.eye.z + 0.1);
+    const glassY = F.aTop.y + glassSlope * (mz - F.aTop.z);
+    const dzE = mz - F.eye.z;
+    const mw = clamp(dzE * 0.5, 0.11, 0.27);
+    const mh = mw * 0.3;
+    const mx = Math.max(0, F.eye.x - dzE * Math.tan((45 * Math.PI) / 180));
+    const my = Math.min(F.aTop.y - 0.01 - mh * 0.5 - 0.014, glassY - mh * 0.5 - 0.014, roofTop - 0.12);
+    // 镜座：一根短杆连到内衬。
+    tube(matte, V(mx, F.aTop.y - 0.005, mz + 0.008), V(mx, my + mh * 0.3, mz + 0.004), 0.007, cDash, 8);
     const housing = new THREE.ExtrudeGeometry(roundRect(mw + 0.02, mh + 0.018, 0.04), { depth: 0.03, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 2, curveSegments: 6 });
     matte.geo(housing, lin(0x111317), mat(V(mx, my, mz - 0.006)));
     const anchor = new THREE.Object3D();
