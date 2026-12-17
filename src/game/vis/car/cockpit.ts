@@ -13,6 +13,7 @@ import { Batch, eul, mat, SIDE_MIRROR_LENS, tube, type BodyFrame, type RGB } fro
 import { lin } from '../../toon';
 import { onQualityChange, visQuality, type VisQuality } from '../quality';
 import { boxProjectUv, carAniso, getCarbonTex } from './textures';
+import { loadTex, onTexReady } from '../tex';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, x));
@@ -734,14 +735,59 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
   /* ── 合批出网格 ── */
   const matteMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.06 }));
   const satinMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.18 }));
-  const carbonMat = track(
-    new THREE.MeshStandardMaterial({ map: getCarbonTex(), vertexColors: true, roughness: 0.42, metalness: 0.3, side: THREE.DoubleSide }),
-  );
   const carbonGeo = carbon.build();
-  boxProjectUv(carbonGeo, 0.09);
+  const carbonMat = track(makeCarbonMat(carbonGeo));
   group.add(new THREE.Mesh(track(matte.build()), matteMat));
   group.add(new THREE.Mesh(track(satin.build()), satinMat));
   group.add(new THREE.Mesh(track(carbonGeo), carbonMat));
 
   return { cluster, mirrors };
+}
+
+/**
+ * 车内碳纤维（[物] 包接外部贴图 carbon）：加载前是程序化斜纹（getCarbonTex，盒式投影 9 cm 一格），
+ * 贴图到了以后换成外部的颜色 / 法线 / 粗糙度图，uv 放大到 0.5 m 一格（一股纤维约 8 mm，手机上还能看清编织）。
+ * 清漆感：high 档用 MeshPhysicalMaterial 的清漆层（清漆粗糙度 0.08，下面的纤维按粗糙度图 0.31–0.44 变化），
+ * mid 档普通 PBR + 粗糙度图 + 法线图，low 档只换颜色图。
+ */
+function makeCarbonMat(geo: THREE.BufferGeometry): THREE.MeshStandardMaterial {
+  const OLD_TILE = 0.09;
+  const NEW_TILE = 0.5;
+  boxProjectUv(geo, OLD_TILE);
+  const q = visQuality();
+  const opts: THREE.MeshPhysicalMaterialParameters = { map: getCarbonTex(), vertexColors: true, roughness: 0.42, metalness: 0.3, side: THREE.DoubleSide };
+  const m: THREE.MeshStandardMaterial = q === 'high' ? new THREE.MeshPhysicalMaterial({ ...opts, clearcoat: 1, clearcoatRoughness: 0.08 }) : new THREE.MeshStandardMaterial(opts);
+  let rescaled = false;
+  const rescale = (): void => {
+    if (rescaled) return;
+    rescaled = true;
+    const uv = geo.getAttribute('uv') as THREE.BufferAttribute;
+    const k = OLD_TILE / NEW_TILE;
+    for (let i = 0; i < uv.array.length; i++) (uv.array as Float32Array)[i] *= k;
+    uv.needsUpdate = true;
+  };
+  // 法线 / 粗糙度图先开始下载（只是发请求，到了也先不用）。
+  if (q !== 'low') {
+    loadTex('carbon', 'normal');
+    loadTex('carbon', 'rough');
+  }
+  // 颜色图到了才一起换（uv 比例跟着改），法线 / 粗糙度在它之后接上，避免新旧比例混在一起。
+  onTexReady('carbon', 'color', (t) => {
+    rescale();
+    m.map = t;
+    m.metalness = 0.25;
+    m.needsUpdate = true;
+    if (q === 'low') return;
+    onTexReady('carbon', 'normal', (n) => {
+      m.normalMap = n;
+      m.normalScale.set(0.7, 0.7);
+      m.needsUpdate = true;
+    });
+    onTexReady('carbon', 'rough', (r) => {
+      m.roughnessMap = r;
+      m.roughness = 1; // 贴图本身 0.31–0.44
+      m.needsUpdate = true;
+    });
+  });
+  return m;
 }

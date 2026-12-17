@@ -42,8 +42,8 @@ export const COL = {
 /** 拉力警示带的木桩：细方木，有倒角，顶部削尖一点。 */
 export function stakeGeo(): THREE.BufferGeometry {
   const b = new GeoBuilder();
-  b.bevelBox(0, 0.42, 0, 0.055, 1.24, 0.055, 0.01, COL.stake);
-  b.cyl(0, 1.04, 0, 0.0, 0.038, 0.09, 4, COL.stakeDark, UV.white, 'solid', false, 0, 0, Math.PI / 4);
+  b.bevelBox(0, 0.42, 0, 0.055, 1.24, 0.055, 0.01, COL.stake, UV.woodV);
+  b.cyl(0, 1.04, 0, 0.0, 0.038, 0.09, 4, COL.stakeDark, UV.woodV, 'solid', false, 0, 0, Math.PI / 4);
   return b.build();
 }
 
@@ -197,7 +197,7 @@ export function logPileGeo(big: boolean, snow: boolean): THREE.BufferGeometry {
   }
   // 两侧挡桩
   for (const z of [-(rows[0] / 2) * r * 2.1 - 0.06, (rows[0] / 2) * r * 2.1 + 0.06]) {
-    for (const x of [-len * 0.3, len * 0.3]) b.bevelBox(x, 0.3, z, 0.09, 1.0, 0.09, 0.015, COL.stake);
+    for (const x of [-len * 0.3, len * 0.3]) b.bevelBox(x, 0.3, z, 0.09, 1.0, 0.09, 0.015, COL.stake, UV.woodV);
   }
   if (snow) {
     const w = rows[rows.length - 1] * r * 2 + 0.25;
@@ -210,14 +210,14 @@ export function logPileGeo(big: boolean, snow: boolean): THREE.BufferGeometry {
 /** 木栅栏（劈开的原木横杆）一段，单位长度：两根横杆，高 0.45 / 0.85。 */
 export function railFenceSpanGeo(color: number = COL.woodFence): THREE.BufferGeometry {
   const b = new GeoBuilder();
-  for (const y of [0.45, 0.86]) b.box(0.5, y, 0, 1.02, 0.09, 0.06, color);
+  for (const y of [0.45, 0.86]) b.box(0.5, y, 0, 1.02, 0.09, 0.06, color, UV.woodH);
   return b.build();
 }
 
 /** 栅栏立柱。 */
 export function fencePostGeo(color: number = COL.woodFence, h = 1.05, snowCap = false): THREE.BufferGeometry {
   const b = new GeoBuilder();
-  b.bevelBox(0, h / 2 - 0.15, 0, 0.1, h + 0.3, 0.1, 0.02, color);
+  b.bevelBox(0, h / 2 - 0.15, 0, 0.1, h + 0.3, 0.1, 0.02, color, UV.woodV);
   if (snowCap) b.bevelBox(0, h + 0.02, 0, 0.14, 0.07, 0.14, 0.03, COL.snow, UV.snow);
   return b.build();
 }
@@ -225,11 +225,11 @@ export function fencePostGeo(color: number = COL.woodFence, h = 1.05, snowCap = 
 /** 木屋村的红棕色木栏杆一段（参考 v078）：上下横木 + X 形斜撑，单位长度。`snow`：上横木积雪。 */
 export function xRailSpanGeo(snow: boolean): THREE.BufferGeometry {
   const b = new GeoBuilder();
-  b.box(0.5, 1.0, 0, 1.0, 0.1, 0.1, COL.redBrown);
-  b.box(0.5, 0.18, 0, 1.0, 0.08, 0.08, COL.redBrownDark);
-  // 斜撑在单位空间里画，放置后随段长拉伸
-  b.beam(V(0.03, 0.2, 0), V(0.97, 0.96, 0), 0.06, 0.07, COL.redBrown, UV.white, 'solid', V(0, 0, 1));
-  b.beam(V(0.03, 0.96, 0), V(0.97, 0.2, 0), 0.06, 0.07, COL.redBrown, UV.white, 'solid', V(0, 0, 1));
+  b.box(0.5, 1.0, 0, 1.0, 0.1, 0.1, COL.redBrown, UV.woodH);
+  b.box(0.5, 0.18, 0, 1.0, 0.08, 0.08, COL.redBrownDark, UV.woodH);
+  // 斜撑在单位空间里画，放置后随段长拉伸（木纹按横纹走，斜撑很细，看不出方向差）
+  b.beam(V(0.03, 0.2, 0), V(0.97, 0.96, 0), 0.06, 0.07, COL.redBrown, UV.woodH, 'solid', V(0, 0, 1));
+  b.beam(V(0.03, 0.96, 0), V(0.97, 0.2, 0), 0.06, 0.07, COL.redBrown, UV.woodH, 'solid', V(0, 0, 1));
   if (snow) b.box(0.5, 1.08, 0, 1.0, 0.06, 0.15, COL.snow, UV.snow);
   return b.build();
 }
@@ -345,12 +345,12 @@ export function chaletGeo(tall: boolean, variant: number): THREE.BufferGeometry 
     const dx = tall ? W * 0.33 : 0;
     b.add(g, trs(dx, y0 + 1.0, front - 0.01, 0, Math.PI, 0), 0xffffff, UV.door, 'fit');
     g.dispose();
-    b.box(dx, y0 + 2.15, front - 0.35, 1.6, 0.08, 0.8, wood); // 门檐
+    b.box(dx, y0 + 2.15, front - 0.35, 1.6, 0.08, 0.8, wood, UV.woodH); // 门檐
   }
   // 阳台（两层的房子）
   if (tall) {
     const by = y0 + 2.9;
-    b.box(0, by, front - 0.6, W - 0.6, 0.14, 1.2, wood);
+    b.box(0, by, front - 0.6, W - 0.6, 0.14, 1.2, wood, UV.woodH);
     b.box(0, by + 0.55, front - 1.18, W - 0.6, 0.1, 0.08, COL.chaletTrim);
     for (let k = 0; k <= 12; k++) b.box(-W / 2 + 0.3 + (k * (W - 0.6)) / 12, by + 0.3, front - 1.18, 0.06, 0.5, 0.06, COL.chaletTrim);
     b.box(0, by + 0.62, front - 1.16, W - 0.5, 0.06, 0.16, COL.snow, UV.snow);
@@ -368,8 +368,8 @@ export function chaletGeo(tall: boolean, variant: number): THREE.BufferGeometry 
   b.quad(V(x1, rY - 0.15, zf), V(x0, rY - 0.15, zf), V(x0, rY + ridgeH, 0), V(x1, rY + ridgeH, 0), COL.snow, UV.roofSnow);
   b.quad(V(x0, rY - 0.15, zb), V(x1, rY - 0.15, zb), V(x1, rY + ridgeH, 0), V(x0, rY + ridgeH, 0), COL.snow, UV.roofSnow);
   // 屋檐下的木面
-  b.quad(V(x0, rY - 0.15 - t, zf), V(x1, rY - 0.15 - t, zf), V(x1, rY + ridgeH - t, 0), V(x0, rY + ridgeH - t, 0), COL.chaletWood2);
-  b.quad(V(x1, rY - 0.15 - t, zb), V(x0, rY - 0.15 - t, zb), V(x0, rY + ridgeH - t, 0), V(x1, rY + ridgeH - t, 0), COL.chaletWood2);
+  b.quad(V(x0, rY - 0.15 - t, zf), V(x1, rY - 0.15 - t, zf), V(x1, rY + ridgeH - t, 0), V(x0, rY + ridgeH - t, 0), COL.chaletWood2, UV.woodH);
+  b.quad(V(x1, rY - 0.15 - t, zb), V(x0, rY - 0.15 - t, zb), V(x0, rY + ridgeH - t, 0), V(x1, rY + ridgeH - t, 0), COL.chaletWood2, UV.woodH);
   // 屋檐边（雪层厚度）
   b.quad(V(x1, rY - 0.15 - t, zf), V(x0, rY - 0.15 - t, zf), V(x0, rY - 0.15, zf), V(x1, rY - 0.15, zf), 0xdfe7f2, UV.snow);
   b.quad(V(x0, rY - 0.15 - t, zb), V(x1, rY - 0.15 - t, zb), V(x1, rY - 0.15, zb), V(x0, rY - 0.15, zb), 0xdfe7f2, UV.snow);
@@ -379,8 +379,8 @@ export function chaletGeo(tall: boolean, variant: number): THREE.BufferGeometry 
     const a = V(x, rY, -D / 2);
     const c = V(x, rY, D / 2);
     const top = V(x, rY + ridgeH - 0.35, 0);
-    if (sx > 0) b.tri(a, top, c, wood);
-    else b.tri(c, top, a, wood);
+    if (sx > 0) b.tri(a, top, c, wood, UV.plankV);
+    else b.tri(c, top, a, wood, UV.plankV);
     // 山墙上的小窗
     const g = new THREE.PlaneGeometry(0.8, 0.8);
     b.add(g, trs(x + sx * 0.02, rY + ridgeH * 0.4, 0, 0, (sx * Math.PI) / 2, 0), 0xffffff, UV.window, 'fit');
