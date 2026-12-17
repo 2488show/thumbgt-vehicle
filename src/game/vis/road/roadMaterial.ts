@@ -8,6 +8,16 @@
  *   high：两层细节、碎石、落叶、水坑、雪面闪光、冰面平面反射（半分辨率，靠近冰面才画）；
  *   mid ：同上，但冰面只用环境贴图 + 菲涅尔；
  *   low ：一层细节，不画水坑、落叶、闪光。
+ *
+ * 外部贴图（public/assets/tex，第六轮）：dirt_road、dirt_rut、snow_road、ice、asphalt，只通过 vis/tex.ts 加载。
+ * 贴图只当「细节」叠在程序化效果上：颜色用「贴图 / 贴图平均色」的比值去乘程序化颜色（整体色板不变），
+ * 法线、粗糙度同理；车辙、碎石、水坑、路边融合、雪面闪光、冰面反射全部保留。
+ * 打散重复：世界坐标取样，两种尺度（1 倍、0.37 倍频率）、各自旋转错开，用大尺度噪声决定两层的比例。
+ * 加载前 uTexOn = 0，完全是原来的程序化效果；需要的图全部到了才切到 1（不重编译）。
+ * 每个材质新增的贴图采样（high / mid / low）：
+ *   砂石  6 / 4 / 1（路面颜色×2、法线×2、车辙颜色、车辙法线）
+ *   雪    5 / 3 / 1（雪颜色×2、法线×2、粗糙度）；有冰面时 6 / 4 / 2（不用雪粗糙度，换成冰颜色、冰法线）
+ *   柏油  5 / 3 / 1（颜色×2、法线×2、粗糙度）
  */
 import * as THREE from 'three';
 import type { TrackSpline } from '../../../core/track/TrackSpline';
@@ -15,6 +25,7 @@ import { onQualityChange, visQuality, type VisQuality } from '../quality';
 import { ROAD_NOISE_GLSL } from './glsl';
 import { getRoadDetailTex } from './detailTex';
 import { IceReflector, buildIceMask, findIceZones } from './iceReflect';
+import { loadTex, onTexReady, type TexKind, type TexName } from '../tex';
 
 export type RoadKind = 'dirt' | 'snow' | 'tarmac';
 
@@ -30,6 +41,35 @@ export const ROAD_VERGE = { dirt: [0x8a8540, 0xa5904a], snow: [0xeef3f9, 0xdfe8f
 
 const qLevel = (q: VisQuality): number => (q === 'high' ? 2 : q === 'mid' ? 1 : 0);
 
+/**
+ * 每种路面用哪几张外部贴图、铺多大、比值强度。
+ * mean 是贴图的线性平均色（Python 按整张图算的），ck 是颜色细节强度，nk 是法线强度（乘在原来的细节法线强度上）。
+ */
+const TEX_CFG: Record<RoadKind, { main: TexName; second?: TexName; tile: number; mean: [number, number, number]; ck: number; nk: number }> = {
+  dirt: { main: 'dirt_road', second: 'dirt_rut', tile: 3.4, mean: [0.4031, 0.153, 0.0599], ck: 1.0, nk: 2.4 },
+  snow: { main: 'snow_road', second: 'ice', tile: 4.2, mean: [0.78, 0.8285, 0.88], ck: 0.55, nk: 1.6 },
+  tarmac: { main: 'asphalt', tile: 3.0, mean: [0.1703, 0.1762, 0.189], ck: 0.9, nk: 2.0 },
+};
+
+type TexSlot = 'uTC' | 'uTN' | 'uTR' | 'uT2C' | 'uT2N';
+
+/** 当前档位需要的贴图（和着色器里的 #if ROAD_Q 对应，改一边要改另一边）。 */
+const neededTex = (kind: RoadKind, q: number, ice: boolean): Array<[TexSlot, TexName, TexKind]> => {
+  const c = TEX_CFG[kind];
+  const out: Array<[TexSlot, TexName, TexKind]> = [['uTC', c.main, 'color']];
+  if (kind === 'snow' && ice) out.push(['uT2C', 'ice', 'color']);
+  if (q >= 1) {
+    out.push(['uTN', c.main, 'normal']);
+    if (kind === 'dirt') out.push(['uT2C', 'dirt_rut', 'color']);
+  }
+  if (q >= 2) {
+    if (kind === 'dirt') out.push(['uT2N', 'dirt_rut', 'normal']);
+    else if (kind === 'snow' && ice) out.push(['uT2N', 'ice', 'normal']);
+    else out.push(['uTR', c.main, 'rough']);
+  }
+  return out;
+};
+
 const VERT_PARS = /* glsl */ `
 varying vec2 vRUv; varying vec3 vRW; varying vec3 vRN;
 `;
@@ -44,6 +84,13 @@ uniform sampler2D uIce; uniform float uIceLen;
 uniform sampler2D uRefl; uniform mat4 uReflMat; uniform float uReflOn; uniform vec2 uReflTexel;
 #endif
 ${ROAD_NOISE_GLSL}
+uniform float uTexOn;
+uniform sampler2D uTC; uniform sampler2D uTN; uniform sampler2D uTR;   // 主贴图：颜色、法线、粗糙度
+uniform sampler2D uT2C; uniform sampler2D uT2N;                         // 第二套：砂石是车辙（dirt_rut），雪是冰（ice）
+const mat2 TR1 = mat2(0.92, -0.39, 0.39, 0.92);    // 第一层旋转约 23°
+const mat2 TR2 = mat2(0.485, 0.875, -0.875, 0.485); // 第二层旋转约 -61°
+/* 两层颜色混合后对比度会下降，按混合比例补回来。 */
+float rTexK(float w){ return 1.0 / sqrt(w * w + (1.0 - w) * (1.0 - w)); }
 float rRough = 1.0; vec3 rNW = vec3(0.0, 1.0, 0.0); vec3 rEmis = vec3(0.0); float rIce = 0.0;
 /* 车辙：两条高斯沟。x：到路中心的横向距离（米）。返回 (深度 0..1, 对 x 的斜率)。 */
 vec2 rRut(float x, float c, float sig){
@@ -81,6 +128,25 @@ vec3 rAlb;
     float mixK = smoothstep(0.3, 0.7, rNoise(wp * 0.19 + 5.0));
     dn = mix(dn, (d2.rg * 2.0 - 1.0) * R, mixK * 0.6) + (d2.rg * 2.0 - 1.0) * R * 0.25;
   #endif
+  // ── 外部贴图（世界坐标、两种尺度、旋转错开，大尺度噪声决定比例）──
+  vec2 tuA = (TR1 * wp) / TEX_TILE;
+  vec2 tuB = (TR2 * wp) / (TEX_TILE / 0.37) + vec2(0.31, 0.73);
+  float tw = 0.0;
+  vec2 dnP = dn;   // 原来的程序化细节法线（露出来的碎石还用它，保留石块的立体感）
+  vec3 tcol = texture2D(uTC, tuA).rgb;
+  #if ROAD_Q > 0
+    tw = 0.15 + 0.7 * smoothstep(0.25, 0.75, rFbm2(wp * 0.07 + 4.0));
+    tcol = mix(tcol, texture2D(uTC, tuB).rgb, tw);
+    vec2 tn = (texture2D(uTN, tuA).xy * 2.0 - 1.0) * TR1;
+    #if ROAD_Q > 1
+      tn = mix(tn, (texture2D(uTN, tuB).xy * 2.0 - 1.0) * TR2, tw);
+    #endif
+    tn *= rTexK(tw);
+    dn = mix(dn, tn * TEX_NK, uTexOn * 0.75);
+  #endif
+  // 比值：1 = 贴图平均色。离平均的偏差乘 TEX_CK（每种路面自己定强度）。
+  vec3 tRatio = 1.0 + (tcol / TEX_MEAN - 1.0) * rTexK(tw) * TEX_CK * uTexOn;
+  tRatio = clamp(tRatio, 0.55, 1.5);
   float m1 = rFbm(wp * 0.055);
   float m2 = rFbm2(wp * 0.31 + 2.0);
   float slopeX = 0.0;   // 横向坡度（dh/dx）
@@ -102,6 +168,23 @@ vec3 rAlb;
   rAlb = mix(rAlb, dirtL, smoothstep(0.55, 0.85, m2) * 0.35 * (1.0 - rut));
   rAlb *= 0.92 + 0.16 * (d1.b - 0.5) * 2.0 * 0.5 + 0.08 * (rNoise(wp * 2.3) - 0.5);
   rAlb = mix(rAlb, rutC, rut * 0.85);
+  // 贴图细节。内侧两条车辙（离中心 ±0.86 米）用 dirt_rut：它的两条车辙在 u = 0.289 / 0.711，
+  // 间距 0.422 张图 → 贴图横向铺 4.08 米正好对上，并且跟着程序化车辙一起摆动（wob）。
+  #if ROAD_Q > 0
+    vec2 tR = vec2(0.5 + (x - wob) / 4.08, s / 4.08);
+    vec3 rutTex = texture2D(uT2C, tR).rgb / vec3(0.2278, 0.0873, 0.0356);   // 车辙带中心的平均色
+    tRatio = mix(tRatio, clamp(1.0 + (rutTex - 1.0) * 0.8 * uTexOn, 0.55, 1.6), clamp(rA.x * 1.2, 0.0, 1.0));
+    #if ROAD_Q > 1
+      // 车辙贴图的法线（沿路的框架：横向 T、沿路 B）；程序化车辙的坡度相应减一点，免得沟太深。
+      vec3 B = cross(dp2, N) * du1.y + cross(N, dp1) * du2.y;
+      B = length(B) > 1e-8 ? normalize(B - N * dot(B, N)) : vec3(0.0, 0.0, 1.0);
+      vec2 rn = texture2D(uT2N, tR).xy * 2.0 - 1.0;
+      vec3 rnW = T * rn.x + B * rn.y;
+      dn += vec2(rnW.x, rnW.z) * clamp(rA.x * 1.4, 0.0, 1.0) * 0.45 * uTexOn;
+      slopeX += rA.y * 0.012 * uTexOn;
+    #endif
+  #endif
+  rAlb *= tRatio;
   rRough = 0.96 - rut * 0.08;
   nk = 0.55 + 0.25 * (1.0 - rut);
   // 路边：不规则的边，先是一条浅色浮土碎石带，再融进草和落叶。
@@ -114,6 +197,7 @@ vec3 rAlb;
   float st = smoothstep(1.0 - dens, 1.03 - dens, stone) * step(0.01, stone);
   vec3 stoneC = rLin(mix(vec3(0.27, 0.22, 0.19), vec3(0.52, 0.47, 0.42), step(0.8, fract(stone * 7.3))));
   rAlb = mix(rAlb, stoneC, st * 0.75);
+  dn = mix(dn, dnP, st);
   rRough = mix(rRough, 0.78, st);
   nk += st * 0.6;
   float grass = 1.0 - smoothstep(0.05, 0.45, e);
@@ -163,7 +247,11 @@ vec3 rAlb;
   rAlb = mix(snowB, snowA, smoothstep(0.2, 0.8, m1));
   rAlb *= 0.95 + 0.1 * d1.b;
   rAlb = mix(rAlb, rutC, rut * 0.75);
+  rAlb *= tRatio;
   rRough = mix(0.72, 0.42, rut);
+  #if ROAD_Q > 1 && !defined(ROAD_ICE)
+    rRough *= mix(1.0, texture2D(uTR, tuA).r / 0.821, uTexOn * 0.8);
+  #endif
   nk = 0.5 * (1.0 - rut * 0.5);
   // 路肩：隆起、更白的雪，边不规则。
   float e = edgeD + (rFbm(wp * 0.5) - 0.5) * 1.1 + (rNoise(wp * 2.7) - 0.5) * 0.25;
@@ -189,11 +277,22 @@ vec3 rAlb;
     vec3 cr = rCells(wp * 0.8);
     float crack = (1.0 - smoothstep(0.0, 0.018, cr.z)) * step(0.55, cr.y) * near * smoothstep(0.3, 0.6, rNoise(wp * 0.25 + 1.3));
     vec3 iceC = rLin(vec3(0.38, 0.47, 0.58));
+    // 冰贴图（一层，5.3 米，旋转错开）：冰下的明暗、气泡和白色裂纹。
+    vec2 tI = (TR2 * wp) / 5.3 + vec2(0.17, 0.41);
+    vec3 iceTex = texture2D(uT2C, tI).rgb / vec3(0.208, 0.3159, 0.4682);
+    float iceHi = max(dot(iceTex, vec3(0.3, 0.4, 0.3)) - 1.15, 0.0) * uTexOn;   // 白色裂纹 / 划痕
+    iceC *= clamp(1.0 + (iceTex - 1.0) * 1.0 * uTexOn, 0.6, 2.2);
     iceC = mix(iceC, rLin(vec3(0.80, 0.87, 0.95)), crack * 0.5);
     rIce = ice * (1.0 - dust);
     rAlb = mix(rAlb, iceC, rIce);
-    rRough = mix(rRough, mix(0.03, 0.35, crack), rIce);
+    rRough = mix(rRough, mix(0.03, 0.35, max(crack, clamp(iceHi * 1.5, 0.0, 1.0))), rIce);
     nk *= 1.0 - rIce * 0.9;
+    #if ROAD_Q > 1
+      // 冰的法线很轻：只让倒影有一点起伏（反射取样按法线偏移）。
+      vec2 iN = (texture2D(uT2N, tI).xy * 2.0 - 1.0) * TR2;
+      dn += iN * rIce * 0.5 * uTexOn;
+      nk = max(nk, rIce * 0.35 * uTexOn);
+    #endif
     slopeX *= 1.0 - rIce;
   #endif
 
@@ -205,11 +304,15 @@ vec3 rAlb;
   // 补丁（修补过的深色块）。
   float patchN = rNoise(floor(wp / 3.0) * 1.7 + 0.5);
   rAlb *= mix(1.0, 0.82, step(0.86, patchN) * step(0.5, rNoise(wp * 0.3)));
-  rAlb = mix(rAlb, rLin(vec3(0.58, 0.57, 0.55)), smoothstep(0.1, 0.5, stone) * 0.55);
+  rAlb = mix(rAlb, rLin(vec3(0.58, 0.57, 0.55)), smoothstep(0.1, 0.5, stone) * mix(0.55, 0.2, uTexOn));
+  rAlb *= tRatio;
   float lane = abs(abs(x) - uRoadW * 0.25);
   float polish = exp(-pow(lane / 0.5, 2.0)) * 0.6 + exp(-pow((abs(x) - uRoadW * 0.25 - 0.8) / 0.4, 2.0)) * 0.4;
   rAlb *= 1.0 - polish * 0.12;
   rRough = 0.82 - polish * 0.12;
+  #if ROAD_Q > 1
+    rRough *= mix(1.0, texture2D(uTR, tuA).r / 0.794, uTexOn);
+  #endif
   nk = 0.35;
   // 白边线（有磨损）和中间虚线。
   float wear = smoothstep(0.25, 0.6, rFbm(wp * 1.7));
@@ -261,10 +364,22 @@ export const makeRoadMaterial = (kind: RoadKind, opts: RoadMaterialOptions = {})
     uRoadW: { value: opts.width ?? 9.5 },
     uVergeA: { value: new THREE.Color(verge[0]) },
     uVergeB: { value: new THREE.Color(verge[1]) },
+    uTexOn: { value: 0 },
+    uTC: { value: null },
+    uTN: { value: null },
+    uTR: { value: null },
+    uT2C: { value: null },
+    uT2N: { value: null },
   };
+  const tc = TEX_CFG[kind];
+  const f = (n: number): string => n.toFixed(4);
   const defines: Record<string, string | number> = {
     ROAD_Q: qLevel(visQuality()),
     ROAD_TILE: kind === 'tarmac' ? '2.2' : kind === 'snow' ? '3.6' : '3.1',
+    TEX_TILE: f(tc.tile),
+    TEX_MEAN: `vec3(${tc.mean.map(f).join(', ')})`,
+    TEX_CK: f(tc.ck),
+    TEX_NK: f(tc.nk),
   };
   defines[kind === 'dirt' ? 'ROAD_DIRT' : kind === 'snow' ? 'ROAD_SNOW' : 'ROAD_TARMAC'] = '';
 
@@ -295,6 +410,28 @@ export const makeRoadMaterial = (kind: RoadKind, opts: RoadMaterialOptions = {})
     } else mask.tex.dispose();
   }
   mat.defines = defines;
+
+  // 外部贴图：只加载当前档位要用的；全部到了才把 uTexOn 置 1（之前是原来的程序化效果）。
+  const hasIce = iceTex !== null;
+  const ready = new Set<string>();
+  const asked = new Set<string>();
+  let disposed = false;
+  const refreshTex = (): void => {
+    const need = neededTex(kind, defines.ROAD_Q as number, hasIce);
+    for (const [slot, name, tk] of need) {
+      const key = `${name}_${tk}`;
+      uniforms[slot].value = loadTex(name, tk);
+      if (!asked.has(key)) {
+        asked.add(key);
+        onTexReady(name, tk, () => {
+          ready.add(key);
+          if (!disposed) refreshTex();
+        });
+      }
+    }
+    uniforms.uTexOn.value = need.every(([, n, k]) => ready.has(`${n}_${k}`)) ? 1 : 0;
+  };
+  refreshTex();
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uniforms);
     sh.vertexShader = sh.vertexShader
@@ -313,10 +450,12 @@ export const makeRoadMaterial = (kind: RoadKind, opts: RoadMaterialOptions = {})
   mat.customProgramCacheKey = () => `road-${kind}-${defines.ROAD_Q}-${iceTex ? 1 : 0}`;
   const off = onQualityChange((q) => {
     defines.ROAD_Q = qLevel(q);
+    refreshTex();
     mat.needsUpdate = true;
   });
   mat.addEventListener('dispose', () => {
     off();
+    disposed = true;
     reflector?.dispose();
     iceTex?.dispose();
   });
