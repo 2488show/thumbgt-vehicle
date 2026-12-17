@@ -135,7 +135,7 @@ export class Post {
   /** 离屏图是否是半浮点（HDR）。不支持时退回 8 位，泛光门槛相应降低，深度类效果关掉。 */
   readonly hdr: boolean;
   /** For tests: how the last frame was drawn. */
-  readonly status = { path: 'none' as 'post' | 'direct' | 'none', w: 0, h: 0, canvasW: 0, canvasH: 0, passes: 0, lens: '' };
+  readonly status = { path: 'none' as 'post' | 'direct' | 'none', w: 0, h: 0, canvasW: 0, canvasH: 0, passes: 0, lens: '', focus: 0, cockpit: 0 };
   sceneTriangles = 0;
   sceneCalls = 0;
 
@@ -600,15 +600,21 @@ export class Post {
           vec4 pc = uReproj * vec4(viewPos(vUv, min(Z, 2000.0)), 1.0);
           vec2 vel = (vUv - (pc.xy / pc.w * 0.5 + 0.5)) * uMb.x;
           float vl = length(vel);
-          vel *= min(1.0, 0.025 / max(vl, 1e-5)) * smoothstep(uMb.y, uMb.y * 1.8, Z);
+          // 最长 1.5% 屏幕；越靠近车（画面中心）越弱，只在边缘明显。
+          vel *= min(1.0, 0.015 / max(vl, 1e-5)) * smoothstep(uMb.y, uMb.y * 1.8, Z) * smoothstep(0.12, 0.55, r);
           if (length(vel / uTexel) < 0.8) {
             c = base(vUv);
           } else {
-            c = vec3(0.0);
+            // 取样点落在近处（车、车内）的不要：背景拖影不会把车身颜色拖出来（否则车边上一圈重影）。
+            vec3 acc = vec3(0.0);
+            float wsum = 0.0;
             for (int i = 0; i < MBLUR; i++) {
-              c += texture2D(tMap, vUv + vel * ((float(i) + 0.5) / float(MBLUR) - 0.5)).rgb;
+              vec2 tuv = vUv + vel * ((float(i) + 0.5) / float(MBLUR) - 0.5);
+              float w = step(uMb.y * 1.2, linZ(texture2D(tDepth, tuv).r));
+              acc += texture2D(tMap, tuv).rgb * w;
+              wsum += w;
             }
-            c /= float(MBLUR);
+            c = wsum > 0.5 ? acc / wsum : base(vUv);
           }
         #else
           // 很轻的径向速度模糊：车附近完全清楚，只在画面边缘（low 档）。
@@ -938,6 +944,8 @@ export class Post {
       for (const [k, v] of Object.entries(defs)) this.setDefine(this.mat, k, v);
       this.mat.needsUpdate = true;
     }
+    this.status.focus = Math.round(this.uDof.value.x * 100) / 100;
+    this.status.cockpit = Math.round(this.cockpitK * 100) / 100;
     this.status.lens = Object.entries(defs)
       .filter(([, v]) => v !== null)
       .map(([k]) => k)
