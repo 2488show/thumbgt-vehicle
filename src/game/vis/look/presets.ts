@@ -72,6 +72,11 @@ export interface LookPreset {
   haze: number;
   /** 0..：飘雪的量（0 = 不下雪），给 weather.ts。 */
   snowfall: number;
+  /* [镜头] 第 7 轮新增：调色查找表（public/assets/lut/*.png，tools/art/fitlut.py 拟合）的权重。
+     三个加起来 ≤ 1，剩下的部分不过查找表；随生态区过渡、木屋村混合一起平滑变化。 */
+  lutAutumn: number;
+  lutSnow: number;
+  lutVillage: number;
 }
 
 const base: LookPreset = {
@@ -113,6 +118,9 @@ const base: LookPreset = {
   sunHaze: 0,
   haze: 0,
   snowfall: 0,
+  lutAutumn: 1,
+  lutSnow: 0,
+  lutVillage: 0,
 };
 
 export const LOOKS: Record<LookId, LookPreset> = {
@@ -129,6 +137,8 @@ export const LOOKS: Record<LookId, LookPreset> = {
    */
   snow: {
     ...base,
+    lutAutumn: 0,
+    lutSnow: 1,
     sunColor: 0xffdcb0,
     sunIntensity: 4.9,
     sunElev: 13,
@@ -174,6 +184,8 @@ export const LOOKS: Record<LookId, LookPreset> = {
    */
   village: {
     ...base,
+    lutAutumn: 0,
+    lutVillage: 1,
     sunColor: 0xffd6a4,
     sunIntensity: 4.4,
     sunElev: 11,
@@ -252,6 +264,8 @@ export const LOOKS: Record<LookId, LookPreset> = {
   /** 长路高山雪段：和雪林一致（[气氛] 灰白天空、雪雾、飘雪；路很长，雾比雪林稍淡）。 */
   alpine: {
     ...base,
+    lutAutumn: 0,
+    lutSnow: 1,
     sunColor: 0xffd29c,
     sunIntensity: 5.0,
     sunElev: 16,
@@ -292,6 +306,7 @@ export const LOOKS: Record<LookId, LookPreset> = {
   /** 平地赛道（黄昏柏油）：保留原来的黄昏色，只换成新的光照管线。 */
   dusk: {
     ...base,
+    lutAutumn: 0,
     sunColor: 0xffc98a,
     sunIntensity: 4.6,
     sunElev: 12,
