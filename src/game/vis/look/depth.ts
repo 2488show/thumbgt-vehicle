@@ -40,8 +40,8 @@ type FbProps = { __webglFramebuffer?: WebGLFramebuffer; __webglMultisampledFrame
  */
 export class DepthGrabber {
   /** 单采样、带深度纹理的目标（颜色附件不用，最小尺寸跟随源）。 */
-  readonly target: THREE.WebGLRenderTarget;
-  readonly texture: THREE.DepthTexture;
+  target: THREE.WebGLRenderTarget;
+  texture: THREE.DepthTexture;
   private readonly sentinel: THREE.Mesh;
   private source: THREE.WebGLRenderTarget | null = null;
   /** 这一帧拷过没有（没拷时 Post 在场景画完后补拷一次）。 */
@@ -49,17 +49,9 @@ export class DepthGrabber {
   ok = true;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
-    this.texture = new THREE.DepthTexture(16, 16, THREE.UnsignedIntType);
-    this.texture.format = THREE.DepthFormat;
-    this.texture.minFilter = THREE.NearestFilter;
-    this.texture.magFilter = THREE.NearestFilter;
-    this.target = new THREE.WebGLRenderTarget(16, 16, {
-      depthBuffer: true,
-      depthTexture: this.texture,
-      type: THREE.UnsignedByteType,
-      samples: 0,
-    });
-    this.target.texture.name = 'lens:depthCopyColor';
+    const made = DepthGrabber.make(16, 16);
+    this.texture = made.texture;
+    this.target = made.target;
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0, 0, 0, 0, 0, 0, 0], 3));
     const m = new THREE.MeshBasicMaterial({ transparent: true, opacity: 0, depthWrite: false, depthTest: false, colorWrite: false });
@@ -72,6 +64,21 @@ export class DepthGrabber {
     };
   }
 
+  private static make(w: number, h: number): { texture: THREE.DepthTexture; target: THREE.WebGLRenderTarget } {
+    const texture = new THREE.DepthTexture(w, h, THREE.UnsignedIntType);
+    texture.format = THREE.DepthFormat;
+    texture.minFilter = THREE.NearestFilter;
+    texture.magFilter = THREE.NearestFilter;
+    const target = new THREE.WebGLRenderTarget(w, h, {
+      depthBuffer: true,
+      depthTexture: texture,
+      type: THREE.UnsignedByteType,
+      samples: 0,
+    });
+    target.texture.name = 'lens:depthCopyColor';
+    return { texture, target };
+  }
+
   /** 把哨兵挂进场景（每帧调用也没关系：已经在场景里就不动）。 */
   attach(scene: THREE.Scene): void {
     if (this.sentinel.parent !== scene) scene.add(this.sentinel);
@@ -82,7 +89,14 @@ export class DepthGrabber {
     this.source = source;
     this.grabbed = false;
     if (this.target.width !== source.width || this.target.height !== source.height) {
-      this.target.setSize(source.width, source.height);
+      // [收尾] 不用 setSize：three r185 的 RenderTarget.setSize 不管深度纹理，窗口改尺寸（横竖屏切换）以后
+      // 深度纹理还是旧尺寸，拷贝目标的附件尺寸不一致，每帧报 GL_INVALID_FRAMEBUFFER_OPERATION、深度图失效。
+      // 尺寸变了就整套重建（只在改尺寸那一帧发生）。
+      this.target.dispose();
+      this.texture.dispose();
+      const made = DepthGrabber.make(source.width, source.height);
+      this.texture = made.texture;
+      this.target = made.target;
     }
     current.texture = this.ok ? this.texture : null;
     current.near = camera.near;
