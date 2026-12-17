@@ -5,6 +5,7 @@
  * Per frame: controls → [fixed steps: player input → AI → physics → race] → cars / effects / camera → sound → HUD → draw.
  */
 import * as THREE from 'three';
+import { PERF } from './perfProbe';
 import { ARC } from '../physics/CarSim';
 import { Post } from './Post';
 import { Camera } from './Camera'; // [丙]
@@ -807,7 +808,9 @@ export class Game {
     physics.setInput(world.playerCarId, inp);
     ai.update(world, dt);
     for (const id of this.aiIds) physics.setInput(id, ai.getInput(id));
+    const tp = PERF.on ? PERF.now() : 0;
     physics.step(world, dt);
+    if (PERF.on) PERF.physics += PERF.now() - tp;
     race.update(world, dt);
     {
       const e = world.race.entryByCar[world.playerCarId];
@@ -847,6 +850,10 @@ export class Game {
     this.clock += dt;
     if (dt > 0) this.fps += (1 / dt - this.fps) * 0.05;
     if (this.phase === 'race') this.watchFrameRate(dt);
+    const perf = PERF.on;
+    const t0 = perf ? PERF.now() : 0;
+    const phys0 = PERF.physics;
+    let tSim = 0;
     this.controls.update(dt);
 
     const world = this.world;
@@ -863,6 +870,10 @@ export class Game {
       }
       if (n === MAX_PHYSICS_STEPS_PER_FRAME) this.acc = 0;
       world.realTime += dt;
+      if (perf) {
+        tSim = PERF.now() - t0;
+        PERF.logic += tSim - (PERF.physics - phys0);
+      }
       // [乙] 录制这一帧
       this.rec.frame(world, this.controls.view, dt);
       // [乙] end
@@ -971,8 +982,15 @@ export class Game {
     this.weather.update(this.phase === 'paused' ? 0 : dt, this.camera); // [气氛] 飘雪
     this.post.sunGlow = this.computeSunBloom();
     this.updateTail(dt);
+    const t2 = perf ? PERF.now() : 0;
     this.cockpitRig?.renderMirrors(this.renderer, this.scene);
     this.post.render(this.scene, this.camera);
+    if (perf) {
+      const t3 = PERF.now();
+      PERF.render += t3 - t2;
+      PERF.scene += t2 - t0 - tSim;
+      PERF.frames++;
+    }
   }
 
   /** [特效 8] 尾灯加速效果：读 Fx 的加速程度和扬尘，写尾灯亮度、光雾、拖尾、粒子染红、后期热浪和车内红光。 */
@@ -1226,6 +1244,9 @@ export class Game {
     this.look.update(0, this.camera, this.sunFocus); // [光]
     this.weather.update(0, this.camera); // [气氛] 飘雪
     this.post.sunGlow = this.computeSunBloom();
+    // [性能 9] 固定机位：先画一遍主画面（这一帧的阴影图按这个机位画好），镜子再用它，最后带着镜子再画一遍。
+    // 原来镜子用的是上一个机位那一帧的阴影图（车库里只在摆拍这一下画镜子），截图对比时结果依赖前一张的机位。
+    if (this.garageCockpit?.group.visible) this.post.render(this.scene, this.camera);
     this.garageCockpit?.renderMirrors(this.renderer, this.scene);
     this.post.render(this.scene, this.camera);
   }

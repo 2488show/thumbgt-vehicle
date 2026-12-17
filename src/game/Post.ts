@@ -27,6 +27,7 @@
 import * as THREE from 'three';
 import type { VisQuality } from './vis/quality';
 import { DepthGrabber } from './vis/look/depth';
+import { frozenTime } from './perfProbe';
 import { LENS, LENS_TIER, LUT_SIZE, blueNoise, lutTextures } from './vis/look/lens';
 
 const FULL_VERT = 'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }';
@@ -895,11 +896,12 @@ export class Post {
       // 步进到 70 m（阴影框以内），贴地雾层：车下 1 m 起，往上每 9 m 降到 1/e。
       (u.uVol.value as THREE.Vector4).set(q === 'high' ? 70 : 48, 0.0012, this.groundY + 1, 1 / 9);
       u.uBias.value = sun.shadow.bias - 0.0003;
-      u.uJit.value = (this.frame * 0.618034) % 1;
+      const frozen = frozenTime();
+      u.uJit.value = frozen ? 0 : (this.frame * 0.618034) % 1;
       const src = this.volFlip ? this.vB : this.vA;
       const dst = this.volFlip ? this.vA : this.vB;
       u.tHist.value = src.texture;
-      u.uHistK.value = cut || !this.volHistory ? 0 : 0.8;
+      u.uHistK.value = cut || !this.volHistory || frozen ? 0 : 0.8;
       this.pass(this.volMat, dst);
       this.volFlip = !this.volFlip;
       this.volHistory = true;
@@ -925,7 +927,7 @@ export class Post {
           this.shaftMat.defines.TAPS = taps;
           this.shaftMat.needsUpdate = true;
         }
-        this.shaftMat.uniforms.uJitter.value = (this.shaftMat.uniforms.uJitter.value + 0.618) % 1;
+        this.shaftMat.uniforms.uJitter.value = frozenTime() ? 0 : (this.shaftMat.uniforms.uJitter.value + 0.618) % 1;
         this.pass(this.shaftMat, this.qC);
       }
       const tw = 1 / this.qA.width;
@@ -991,7 +993,7 @@ export class Post {
     // 体积光强度：跟着赛道预设的「光柱」量走（秋林 0.55、雪林 0.75……）。
     u.uVolK.value = LENS.vol * g.shafts * 3.2;
     u.uGrain.value = LENS.grain;
-    u.uSeed.value = (this.frame % 64) * 17.31;
+    u.uSeed.value = frozenTime() ? 0 : (this.frame % 64) * 17.31;
     if (luts && lutOk) {
       const ready = (t: THREE.Texture): boolean => t.userData.ready === true;
       u.tLut0.value = luts[0];
