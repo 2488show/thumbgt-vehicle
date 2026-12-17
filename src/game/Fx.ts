@@ -12,6 +12,7 @@ import type { TrackSpline } from '../core/track/TrackSpline';
 import type { CarState, World } from '../core/types';
 import { specOf } from '../core/cars';
 import { visQuality } from './vis/quality';
+import { getSceneDepth } from './vis/look/depth';
 
 const CELLS = 4;
 const CELL_PX = 128;
@@ -256,6 +257,13 @@ const DUST = { dirt: 0xd4b48a, dirtDark: 0xb39472, haze: 0xd2bea0, snow: 0xf2f6f
 const STONE = { dirt: 0x5a4333, snow: 0xf4f8ff };
 /** [⑤] 一点点风：停在空中的尘慢慢往一边飘。 */
 const WIND = { x: 0.45, z: 0.25 };
+/**
+ * [D 第四轮] 软粒子（读 A 镜头包的场景深度图 getSceneDepth()）：烟团每个像素和它后面的场景（地面、车身、护栏、树）
+ * 的距离小于「软边距离」就淡掉，不再有一条硬线。软边距离 = clamp(团的大小 × k, min, max)（米）。
+ * 深度图是 null（底座、或 A 包关掉时）就退回原来的近似（按发射处地面高度淡出贴地的一截）。
+ * fx.softDist 调参项就是 k。
+ */
+export const FX_SOFT = { k: 0.3, min: 0.35, max: 3.0 };
 
 type Ground = 'tarmac' | 'dirt' | 'snow' | 'ice' | 'grass' | 'none';
 const groundOf = (surface: string): Ground =>
@@ -329,6 +337,22 @@ export class Fx {
   private sun: THREE.DirectionalLight | null = null;
   private hemi: THREE.HemisphereLight | null = null;
 
+  /** [D 第四轮] 深度图有没有接上（换了就重新编译粒子着色器：有深度图才定义 SOFT_DEPTH）。 */
+  private depthTex: THREE.Texture | null = null;
+  private syncDepth(): void {
+    const d = getSceneDepth();
+    const u = this.pMat.uniforms;
+    if (d.texture !== this.depthTex) {
+      this.depthTex = d.texture;
+      u.uDepth.value = d.texture;
+      if (d.texture) this.pMat.defines.SOFT_DEPTH = '';
+      else delete this.pMat.defines.SOFT_DEPTH;
+      this.pMat.needsUpdate = true;
+    }
+    if (d.texture) (u.uDepthNF.value as THREE.Vector2).set(d.near, d.far);
+    (u.uSoft.value as THREE.Vector3).set(FX_SOFT.k, FX_SOFT.min, FX_SOFT.max);
+  }
+
   constructor() {
     this.atlas = new THREE.CanvasTexture(drawAtlas());
     this.atlas.colorSpace = THREE.SRGBColorSpace;
@@ -369,11 +393,15 @@ export class Fx {
           uSun: { value: new THREE.Color(0, 0, 0) },
           uSunDir: { value: new THREE.Vector3(0, 1, 0) },
           uNear: { value: new THREE.Vector2(1.2, 3.5) },
+          uDepth: { value: null },
+          uDepthNF: { value: new THREE.Vector2(0.1, 1000) },
+          uSoft: { value: new THREE.Vector3(FX_SOFT.k, FX_SOFT.min, FX_SOFT.max) },
         },
       ]),
       vertexShader: /* glsl */ `
         attribute vec3 iPos; attribute vec3 iData; attribute vec3 iTint; attribute vec4 iExtra;
-        uniform vec3 uAmb; uniform vec3 uSun; uniform vec3 uSunDir; uniform vec2 uNear;
+        uniform vec3 uAmb; uniform vec3 uSun; uniform vec3 uSunDir; uniform vec2 uNear; uniform vec3 uSoft;
+        varying vec4 vClip; varying float vSoftD;
         varying vec2 vUv; varying vec3 vTint; varying vec3 vSunC; varying vec3 vRim; varying float vA; varying float vGlow; varying float vFogDepth;
         varying float vH; varying float vSoft;
         void main(){
@@ -401,6 +429,8 @@ export class Fx {
           vec3 wOff = transpose(mat3(viewMatrix)) * vec3(p, 0.0);
           vH = iPos.y + wOff.y - iExtra.z;
           vSoft = mode < 0.5 ? max(0.25, size * 0.22) : 0.0;
+          vClip = gl_Position;
+          vSoftD = mode < 0.5 ? clamp(size * uSoft.x, uSoft.y, uSoft.z) : 0.0;
           float cx = mod(iData.z, ${CELLS}.0); float cy = floor(iData.z / ${CELLS}.0);
           vUv = (vec2(cx, ${CELLS - 1}.0 - cy) + uv) / ${CELLS}.0;
           vec3 sunV = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
@@ -425,6 +455,11 @@ export class Fx {
       fragmentShader: /* glsl */ `
         uniform sampler2D map; varying vec2 vUv; varying vec3 vTint; varying vec3 vSunC; varying vec3 vRim; varying float vA; varying float vGlow; varying float vFogDepth;
         varying float vH; varying float vSoft;
+        varying vec4 vClip; varying float vSoftD;
+        #ifdef SOFT_DEPTH
+          #include <packing>
+          uniform sampler2D uDepth; uniform vec2 uDepthNF;
+        #endif
         #ifdef USE_FOG
           uniform vec3 fogColor;
           #ifdef FOG_EXP2
@@ -437,7 +472,16 @@ export class Fx {
           vec4 t = texture2D(map, vUv);
           float a = t.a * vA;
           // 软粒子：贴地的那一截淡掉。
-          if (vSoft > 0.0) a *= smoothstep(0.0, vSoft, vH);
+          if (vSoft > 0.0) {
+            #ifdef SOFT_DEPTH
+              // 真正的软粒子：这个像素后面的场景离烟团多远（视线方向的米数），越近越透明。
+              vec2 suv = vClip.xy / vClip.w * 0.5 + 0.5;
+              float sceneD = -perspectiveDepthToViewZ(texture2D(uDepth, suv).x, uDepthNF.x, uDepthNF.y);
+              a *= smoothstep(0.0, vSoftD, sceneD - vFogDepth);
+            #else
+              a *= smoothstep(0.0, vSoft, vH);
+            #endif
+          }
           if (a < 0.003) discard;
           // 图集 rgb 是团内明暗：天光照满，太阳按明暗照；薄的边缘透光（逆光时发亮）。
           vec3 c = t.rgb * vTint + vSunC * (t.r * t.r * 1.15);
@@ -1154,6 +1198,7 @@ export class Fx {
 
     /* ── particles ── */
     // [⑤] 车内视角（镜头在车身里）：近处的烟淡得更早，免得糊满风挡。
+    this.syncDepth();
     const cockpit = camera.position.distanceToSquared(player.position) < 2.2 * 2.2;
     const nearU = this.pMat.uniforms.uNear.value as THREE.Vector2;
     const kN = 1 - Math.exp(-dt * 6);
