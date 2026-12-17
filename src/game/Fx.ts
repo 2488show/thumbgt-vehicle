@@ -134,7 +134,67 @@ const drawAtlas = (): HTMLCanvasElement => {
     blob(cx - 10, cy - 8, 26, 1);
     blob(cx + 12, cy + 6, 24, 0.8, '220,232,248');
   });
+  // [⑤ 扬尘] 体积感的大团尘雾：逐像素分形噪声 × 几团高斯，边缘起伏、中间浓；rgb 是「顶上受光、底下背光」的明暗。
+  cloudCell(g, CLOUD_A, 11, 0.95, 5);
+  cloudCell(g, CLOUD_B, 23, 1.05, 7);
+  cloudCell(g, CLOUD_HAZE, 37, 0.7, 3);
   return cv;
+};
+
+/** 尘雾图集格子（借用不再画的拟声字格子）。 */
+const CLOUD_A = SPRITE.bang;
+const CLOUD_B = SPRITE.swish;
+const CLOUD_HAZE = SPRITE.clang;
+
+/** 逐像素画一格云：`seed` 换形状，`contrast` 噪声强弱，`lumps` 高斯团数。 */
+const cloudCell = (g: CanvasRenderingContext2D, idx: number, seed: number, contrast: number, lumps: number): void => {
+  const N = CELL_PX;
+  const rand = lcg(seed * 7919);
+  // 32×32 的格点噪声（四方连续不需要，格子之间有空白）。
+  const G = 33;
+  const grid = new Float32Array(G * G);
+  for (let k = 0; k < grid.length; k++) grid[k] = rand();
+  const vn = (x: number, y: number): number => {
+    const xi = Math.floor(x);
+    const yi = Math.floor(y);
+    const fx = x - xi;
+    const fy = y - yi;
+    const a = grid[(yi % G) * G + (xi % G)];
+    const b = grid[(yi % G) * G + ((xi + 1) % G)];
+    const c = grid[((yi + 1) % G) * G + (xi % G)];
+    const d = grid[((yi + 1) % G) * G + ((xi + 1) % G)];
+    const ux = fx * fx * (3 - 2 * fx);
+    const uy = fy * fy * (3 - 2 * fy);
+    return a + (b - a) * ux + (c - a) * uy + (a - b - c + d) * ux * uy;
+  };
+  const fbm = (x: number, y: number): number => vn(x, y) * 0.5 + vn(x * 2.03, y * 2.03) * 0.28 + vn(x * 4.1, y * 4.1) * 0.15 + vn(x * 8.3, y * 8.3) * 0.07;
+  const L: [number, number, number][] = [];
+  for (let k = 0; k < lumps; k++) {
+    const a = rand() * Math.PI * 2;
+    const d = Math.sqrt(rand()) * 0.32;
+    L.push([Math.cos(a) * d, Math.sin(a) * d * 0.8, 0.22 + rand() * 0.16]);
+  }
+  const img = g.createImageData(N, N);
+  for (let y = 0; y < N; y++) {
+    for (let x = 0; x < N; x++) {
+      const u = (x + 0.5) / N - 0.5;
+      const v = (y + 0.5) / N - 0.5;
+      let m = 0;
+      for (const [lx, ly, lr] of L) m += Math.exp(-((u - lx) ** 2 + (v - ly) ** 2) / (lr * lr));
+      m = Math.min(1, m * 0.75);
+      const r = Math.hypot(u, v) * 2;
+      const edge = Math.max(0, 1 - r) ** 0.8;
+      const n = fbm(x / 9 + 3, y / 9 + 5);
+      let dens = m * edge * (1 - contrast * 0.5 + contrast * n);
+      dens = Math.max(0, Math.min(1, (dens - 0.06) * 1.35));
+      // 顶上亮、底下暗（v 向下为正），噪声里的凸起也亮一点。
+      const shade = Math.max(0.55, Math.min(1, 0.86 - v * 0.55 + (n - 0.5) * 0.3));
+      const o = (y * N + x) * 4;
+      img.data[o] = img.data[o + 1] = img.data[o + 2] = Math.round(shade * 255);
+      img.data[o + 3] = Math.round(dens * 255);
+    }
+  }
+  g.putImageData(img, (idx % CELLS) * N, Math.floor(idx / CELLS) * N);
 };
 
 /** 粒子的画法：0 柔和烟团（受光、变大、淡出），1 实心小块（受光、大小不变），2 发光（叠加、不受光）。 */
@@ -168,12 +228,22 @@ interface Particle {
   mode: number;
   /** 水平速度的阻尼（每秒）。 */
   drag: number;
+  /** [⑤] 地面高度：着色器按离地高度把贴地的部分淡掉（软粒子的近似）；很低的值表示不淡。 */
+  gy: number;
+  /** [⑤] 到镜头的深度（排序用）。 */
+  d: number;
+  /** [⑤] 画的时候把中心抬高「当前大小 × lift」：烟团越长越大、但底边一直贴着地。 */
+  lift: number;
 }
 
+/**
+ * [⑤] 画质档：粒子上限、胎痕段数；`haze` 是否有停留很久的大片薄尘（把远处吃成一层纱）；
+ * `big` 大团尘雾的发射率系数（大透明粒子最吃填充率，低档少发一些、但单个更大一点补体积）。
+ */
 const QUALITY = {
-  high: { particles: 900, skid: 20000 },
-  mid: { particles: 560, skid: 10000 },
-  low: { particles: 260, skid: 4000 },
+  high: { particles: 900, skid: 20000, haze: true, big: 1 },
+  mid: { particles: 560, skid: 10000, haze: true, big: 0.7 },
+  low: { particles: 260, skid: 4000, haze: false, big: 0.45 },
 } as const;
 const MAX_P = QUALITY.high.particles;
 const MAX_SKID = QUALITY.high.skid;
@@ -182,8 +252,10 @@ const MAX_SKID = QUALITY.high.skid;
 const SKID_TINT = [new THREE.Color(0x2a2a2c), new THREE.Color(0x7a5644), new THREE.Color(0x9aaed0)];
 
 /** 秋林扬尘偏棕黄，雪雾冷白，柏油上的胎烟灰白，草上带点绿。 */
-const DUST = { dirt: 0xd2ae7c, dirtDark: 0xb08860, snow: 0xf4f8fc, ice: 0xe8f0fa, smoke: 0xdcd8d4, grass: 0xb8b47a };
+const DUST = { dirt: 0xd4b48a, dirtDark: 0xb39472, haze: 0xd2bea0, snow: 0xf2f6fb, snowShade: 0xd6e0ee, ice: 0xe8f0fa, smoke: 0xdcd8d4, grass: 0xbcb27a };
 const STONE = { dirt: 0x5a4333, snow: 0xf4f8ff };
+/** [⑤] 一点点风：停在空中的尘慢慢往一边飘。 */
+const WIND = { x: 0.45, z: 0.25 };
 
 type Ground = 'tarmac' | 'dirt' | 'snow' | 'ice' | 'grass' | 'none';
 const groundOf = (surface: string): Ground =>
@@ -234,6 +306,8 @@ export class Fx {
   private readonly tows: THREE.Mesh[] = [];
   private readonly emitAcc = new Float32Array(64 * 4);
   private readonly stoneAcc = new Float32Array(64 * 4);
+  /** [⑤] 整车大团尘雾的发射累计：每车 3 个（车后、甩尾侧喷、薄尘纱）。 */
+  private readonly carAcc = new Float32Array(64 * 3);
   private clock = 0;
   private quality = 1;
   // [视] Jumps: time each car has been off the ground and its last vertical speed in the air.
@@ -267,7 +341,7 @@ export class Fx {
     this.iPos = new THREE.InstancedBufferAttribute(new Float32Array(MAX_P * 3), 3);
     this.iData = new THREE.InstancedBufferAttribute(new Float32Array(MAX_P * 3), 3);
     this.iTint = new THREE.InstancedBufferAttribute(new Float32Array(MAX_P * 3), 3);
-    this.iExtra = new THREE.InstancedBufferAttribute(new Float32Array(MAX_P * 2), 2);
+    this.iExtra = new THREE.InstancedBufferAttribute(new Float32Array(MAX_P * 4), 4);
     for (const a of [this.iPos, this.iData, this.iTint, this.iExtra]) a.setUsage(THREE.DynamicDrawUsage);
     this.pGeo.setAttribute('iPos', this.iPos);
     this.pGeo.setAttribute('iData', this.iData);
@@ -275,6 +349,10 @@ export class Fx {
     this.pGeo.setAttribute('iExtra', this.iExtra);
     this.pGeo.instanceCount = 0;
     // 预乘 alpha 混合：同一次绘制里既有普通的烟（挡住后面）也有叠加的发光（只加亮）。
+    // [⑤] 软粒子的近似（拿不到深度图：主画面渲染到多重采样目标，不能边写边读）：
+    //   1) 每个顶点算回世界坐标，按离地高度把贴地的那一截淡掉，烟团和地面交界处没有硬边；
+    //   2) 按到镜头的距离淡出（车内视角淡得更早、更远，免得糊满风挡）。
+    // 受光：天光 + 太阳（顶上亮），镜头朝太阳时按前向散射给边缘加一圈亮（薄的地方更亮）。
     this.pMat = new THREE.ShaderMaterial({
       transparent: true,
       depthWrite: false,
@@ -283,11 +361,21 @@ export class Fx {
       blendEquation: THREE.AddEquation,
       blendSrc: THREE.OneFactor,
       blendDst: THREE.OneMinusSrcAlphaFactor,
-      uniforms: THREE.UniformsUtils.merge([THREE.UniformsLib.fog, { map: { value: null }, uLight: { value: new THREE.Color(1, 1, 1) }, uSunDir: { value: new THREE.Vector3(0, 1, 0) } }]),
+      uniforms: THREE.UniformsUtils.merge([
+        THREE.UniformsLib.fog,
+        {
+          map: { value: null },
+          uAmb: { value: new THREE.Color(1, 1, 1) },
+          uSun: { value: new THREE.Color(0, 0, 0) },
+          uSunDir: { value: new THREE.Vector3(0, 1, 0) },
+          uNear: { value: new THREE.Vector2(1.2, 3.5) },
+        },
+      ]),
       vertexShader: /* glsl */ `
-        attribute vec3 iPos; attribute vec3 iData; attribute vec3 iTint; attribute vec2 iExtra;
-        uniform vec3 uLight; uniform vec3 uSunDir;
-        varying vec2 vUv; varying vec3 vTint; varying float vA; varying float vGlow; varying float vFogDepth;
+        attribute vec3 iPos; attribute vec3 iData; attribute vec3 iTint; attribute vec4 iExtra;
+        uniform vec3 uAmb; uniform vec3 uSun; uniform vec3 uSunDir; uniform vec2 uNear;
+        varying vec2 vUv; varying vec3 vTint; varying vec3 vSunC; varying vec3 vRim; varying float vA; varying float vGlow; varying float vFogDepth;
+        varying float vH; varying float vSoft;
         void main(){
           vec4 mv = viewMatrix * vec4(iPos, 1.0);
           float depth = max(0.05, -mv.z);
@@ -296,32 +384,44 @@ export class Fx {
           float mode = iExtra.y;
           if (mode < 0.5) {
             // 烟和尘：不会大过屏幕的一定比例，靠近镜头前就淡掉；画面下方（仪表处）更早淡掉。
-            size = min(size, depth * 0.38);
+            size = min(size, depth * 0.55);
             vec4 c0 = projectionMatrix * mv;
             float ndcY = c0.y / max(c0.w, 0.05);
             float low = smoothstep(-0.2, -0.6, ndcY);
-            fade = smoothstep(1.8, 4.5, depth) * (1.0 - low * 0.7 * (1.0 - smoothstep(5.5, 10.0, depth)));
+            fade = smoothstep(uNear.x, uNear.y, depth) * (1.0 - low * 0.6 * (1.0 - smoothstep(5.5, 10.0, depth)));
           }
           float cs = cos(iData.y); float sn = sin(iData.y);
           vec2 p = vec2(position.x * cs - position.y * sn, position.x * sn + position.y * cs) * size;
           mv.xy += p;
           gl_Position = projectionMatrix * mv;
+          // 这个角在世界里的高度（视图矩阵的旋转部分转置回去）。
+          vec3 wOff = transpose(mat3(viewMatrix)) * vec3(p, 0.0);
+          vH = iPos.y + wOff.y - iExtra.z;
+          vSoft = mode < 0.5 ? max(0.25, size * 0.22) : 0.0;
           float cx = mod(iData.z, ${CELLS}.0); float cy = floor(iData.z / ${CELLS}.0);
           vUv = (vec2(cx, ${CELLS - 1}.0 - cy) + uv) / ${CELLS}.0;
-          // 受光：烟团朝太阳的一边亮一点（按顶点在团里的位置粗略估计）。
-          vec3 lit = uLight;
+          vec3 sunV = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
           if (mode < 1.5) {
-            vec3 sunV = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
-            float side = 0.85 + 0.25 * dot(normalize(vec3(position.xy, 0.6)), sunV);
-            lit *= side;
-          } else lit = vec3(1.0);
-          vTint = iTint * lit;
+            // 朝太阳的一边亮一点（按顶点在团里的位置粗估）。
+            float side = 0.8 + 0.3 * dot(normalize(vec3(position.xy, 0.55)), sunV);
+            vTint = iTint * uAmb;
+            vSunC = iTint * uSun * side;
+            // 前向散射（Henyey-Greenstein, g≈0.55）：视线（镜头→粒子）和太阳方向越一致越亮；只给烟团。
+            vec3 vd = normalize(mv.xyz);
+            float cosT = dot(vd, -sunV);
+            float g = 0.55;
+            float hg = (1.0 - g * g) / pow(1.0 + g * g - 2.0 * g * cosT, 1.5) * 0.25;
+            vRim = mode < 0.5 ? uSun * hg * mix(vec3(1.0), iTint, 0.35) : vec3(0.0);
+          } else {
+            vTint = iTint; vSunC = vec3(0.0); vRim = vec3(0.0);
+          }
           vA = iExtra.x * fade;
           vGlow = mode > 1.5 ? 1.0 : 0.0;
           vFogDepth = -mv.z;
         }`,
       fragmentShader: /* glsl */ `
-        uniform sampler2D map; varying vec2 vUv; varying vec3 vTint; varying float vA; varying float vGlow; varying float vFogDepth;
+        uniform sampler2D map; varying vec2 vUv; varying vec3 vTint; varying vec3 vSunC; varying vec3 vRim; varying float vA; varying float vGlow; varying float vFogDepth;
+        varying float vH; varying float vSoft;
         #ifdef USE_FOG
           uniform vec3 fogColor;
           #ifdef FOG_EXP2
@@ -333,8 +433,12 @@ export class Fx {
         void main(){
           vec4 t = texture2D(map, vUv);
           float a = t.a * vA;
+          // 软粒子：贴地的那一截淡掉。
+          if (vSoft > 0.0) a *= smoothstep(0.0, vSoft, vH);
           if (a < 0.003) discard;
-          vec3 c = t.rgb * vTint;
+          // 图集 rgb 是团内明暗：天光照满，太阳按明暗照；薄的边缘透光（逆光时发亮）。
+          vec3 c = t.rgb * vTint + vSunC * (t.r * t.r * 1.15);
+          c += vRim * (0.35 + 1.6 * (1.0 - t.a));
           float fogF = 0.0;
           #ifdef USE_FOG
             #ifdef FOG_EXP2
@@ -464,6 +568,7 @@ export class Fx {
     this.lastSkid.clear();
     this.emitAcc.fill(0);
     this.stoneAcc.fill(0);
+    this.carAcc.fill(0);
     for (const t of this.tows) this.group.remove(t);
     this.tows.length = 0;
     this.airT.fill(0);
@@ -518,10 +623,22 @@ export class Fx {
     spin = 0,
     grav = 0,
     drag = 2.2,
+    gy = -1e4,
+    lift = 0,
   ): void {
-    if (this.parts.length >= this.maxP) this.parts.shift();
+    // 满了就顶掉一个（顺序无所谓，每帧会按深度重排）。
+    if (this.parts.length >= this.maxP) {
+      const last = this.parts.pop() as Particle;
+      if (this.parts.length) this.parts[0] = last;
+    }
     const c = _col.setHex(tint);
-    this.parts.push({ x, y, z, vx, vy, vz, age: 0, life, size0, size1, rot: Math.random() * Math.PI * 2, spin, cell, r: c.r, g: c.g, b: c.b, peak, grav, alpha, mode, drag });
+    this.parts.push({ x, y, z, vx, vy, vz, age: 0, life, size0, size1, rot: Math.random() * Math.PI * 2, spin, cell, r: c.r, g: c.g, b: c.b, peak, grav, alpha, mode, drag, gy, lift, d: 0 });
+  }
+
+  /** [⑤] 烟团的发射余量：粒子快满时少发烟（不去顶掉正在空中停留的大团），碎石火花照发。 */
+  private room(): number {
+    const n = this.parts.length;
+    return Math.max(0, Math.min(1, (this.maxP * 0.92 - n) / (this.maxP * 0.3)));
   }
 
   private radiusOf(specId: string): number {
@@ -586,7 +703,7 @@ export class Fx {
       if (w.surface === 'asphalt' || w.surface === 'kerb' || w.surface === 'pit') tarmac++;
     }
     gy /= 4;
-    const cell = snowy ? SPRITE.snow : tarmac >= 3 ? SPRITE.smokeA : SPRITE.dust;
+    const cell = tarmac >= 3 ? SPRITE.smokeA : CLOUD_B;
     const tint = snowy ? DUST.snow : tarmac >= 3 ? DUST.smoke : DUST.dirt;
     const yaw = yawOfQ(car.quaternion);
     const fx = Math.sin(yaw);
@@ -610,15 +727,17 @@ export class Fx {
         0.4 + 1.0 * s + Math.random() * 0.5,
         (oz / ol) * out + car.velocity.z * 0.35,
         0.8,
-        2.2 + 2.0 * s + Math.random() * 0.8,
-        1.4 + 0.8 * s + Math.random() * 0.4,
+        2.8 + 2.6 * s + Math.random() * 1.0,
+        2.0 + 1.2 * s + Math.random() * 0.6,
         tint,
-        snowy ? 0.5 : 0.42,
+        snowy ? 0.5 : 0.45,
         MODE_PUFF,
-        0.18,
+        0.12,
         (Math.random() - 0.5) * 0.8,
-        -0.15,
+        -0.1,
         1.6,
+        gy,
+        0.28,
       );
     }
     if (tarmac < 3) {
@@ -677,22 +796,20 @@ export class Fx {
         if (!this.hemi && (o as THREE.HemisphereLight).isHemisphereLight) this.hemi = o as THREE.HemisphereLight;
       });
     }
-    const L = this.pMat.uniforms.uLight.value as THREE.Color;
-    L.setRGB(0, 0, 0);
+    // [⑤] 天光和太阳分开给（太阳只照团的亮面，逆光散射也用它）；系数照 MeshStandardMaterial 漫反射的 1/π 粗估。
+    const A = this.pMat.uniforms.uAmb.value as THREE.Color;
+    const S = this.pMat.uniforms.uSun.value as THREE.Color;
+    A.setRGB(0, 0, 0);
+    S.setRGB(0, 0, 0);
     if (this.sun) {
-      L.r += this.sun.color.r * this.sun.intensity * 0.55;
-      L.g += this.sun.color.g * this.sun.intensity * 0.55;
-      L.b += this.sun.color.b * this.sun.intensity * 0.55;
+      S.copy(this.sun.color).multiplyScalar((this.sun.intensity * 0.62) / Math.PI);
       (this.pMat.uniforms.uSunDir.value as THREE.Vector3).subVectors(this.sun.position, this.sun.target.position).normalize();
     }
     if (this.hemi) {
       const h = this.hemi;
-      L.r += (h.color.r * 0.7 + h.groundColor.r * 0.3) * h.intensity;
-      L.g += (h.color.g * 0.7 + h.groundColor.g * 0.3) * h.intensity;
-      L.b += (h.color.b * 0.7 + h.groundColor.b * 0.3) * h.intensity;
+      A.setRGB(h.color.r * 0.7 + h.groundColor.r * 0.3, h.color.g * 0.7 + h.groundColor.g * 0.3, h.color.b * 0.7 + h.groundColor.b * 0.3).multiplyScalar(h.intensity / Math.PI);
     }
-    if (!this.sun && !this.hemi) L.setRGB(Math.PI, Math.PI, Math.PI);
-    L.multiplyScalar(1 / Math.PI);
+    if (!this.sun && !this.hemi) A.setRGB(1, 1, 1);
   }
 
   update(world: World, track: TrackSpline, camera: THREE.PerspectiveCamera, player: CarState, dt: number, _speedFeel: number): void {
@@ -759,11 +876,29 @@ export class Fx {
     }
 
     /* ── what the tyres are doing ── */
+    const Q = QUALITY[visQuality()];
     for (const car of cars) {
       const near = car.isPlayer || car.position.distanceToSquared(camera.position) < 70 * 70;
       const radius = this.radiusOf(car.specId);
       const v = car.speedAbs;
       const vn = Math.max(1, v);
+      // [⑤] 车身横滑：后轴处的横向速度（车速 + 横摆角速度 × 后轴到重心的距离），甩尾时侧向喷尘用。
+      const yaw = yawOfQ(car.quaternion);
+      const fx = Math.sin(yaw);
+      const fz = Math.cos(yaw);
+      const rx = fz;
+      const rz = -fx;
+      const wy = car.angularVelocity ? car.angularVelocity.y : 0;
+      const vrx = car.velocity.x + wy * (-1.3 * fz);
+      const vrz = car.velocity.z - wy * (-1.3 * fx);
+      const latR = vrx * rx + vrz * rz;
+      let rearSlide = 0;
+      let rearN = 0;
+      let rearGy = 0;
+      let rearGround: Ground = 'none';
+      let rearSlip = false;
+      const scale = this.quality * (car.isPlayer ? 1 : 0.5);
+      const room = this.room();
       for (let i = 0; i < 4; i++) {
         const w = car.wheels[i];
         const key = car.id * 4 + i;
@@ -794,68 +929,78 @@ export class Fx {
         } else if (prev) prev.on = false;
 
         if (!near || !w.contact || !live || ground === 'none') continue;
-        const scale = this.quality * (car.isPlayer ? 1 : 0.5);
         const gy = w.worldPos.y - radius;
+        if (rear) {
+          rearSlide += slide;
+          rearN++;
+          rearGy += gy;
+          if (rearGround === 'none' || ground !== 'tarmac') rearGround = ground;
+          if (slipping) rearSlip = true;
+        }
 
-        /* 扬尘 / 雪雾 / 胎烟：一团团柔和的大烟，慢慢升起、变大、淡掉。 */
+        /* 轮边扬尘 / 雪雾 / 胎烟：贴着轮子的一小团，长得快、散得也快（大团在下面按整车发）。 */
         let rate = 0;
         if (ground === 'tarmac') {
           if (slipping) rate = Math.min(14, 5 + slide * 18) * (rear ? 1 : 0.45);
         } else if (v > 4) {
-          const base = ground === 'ice' ? 0.14 : ground === 'grass' ? 0.12 : ground === 'snow' ? 0.4 : 0.38;
-          rate = Math.min(16, v * base * (rear ? 1 : 0.35) * (1 + Math.min(1.5, slide * 2)));
+          const base = ground === 'ice' ? 0.1 : ground === 'grass' ? 0.1 : ground === 'snow' ? 0.32 : 0.3;
+          rate = Math.min(14, v * base * (rear ? 1 : 0.3) * (1 + Math.min(2, slide * 2.5)));
         }
         if (rate > 0) {
-          this.emitAcc[key] += rate * dt * scale;
+          this.emitAcc[key] += rate * dt * scale * room;
           const snowy = ground === 'snow' || ground === 'ice' || (snowStage && ground !== 'tarmac');
-          const tint = ground === 'tarmac' ? DUST.smoke : snowy ? (ground === 'ice' ? DUST.ice : DUST.snow) : ground === 'grass' ? DUST.grass : Math.random() < 0.3 ? DUST.dirtDark : DUST.dirt;
-          const cell = ground === 'tarmac' ? (Math.random() < 0.5 ? SPRITE.smokeA : SPRITE.smokeB) : snowy ? SPRITE.snow : SPRITE.dust;
           while (this.emitAcc[key] >= 1) {
             this.emitAcc[key] -= 1;
-            const big = (snowy ? 1.5 : 1.25) + Math.min(1.4, v * 0.03) + slide * 0.8;
+            const tint = ground === 'tarmac' ? DUST.smoke : snowy ? (ground === 'ice' ? DUST.ice : Math.random() < 0.3 ? DUST.snowShade : DUST.snow) : ground === 'grass' ? DUST.grass : Math.random() < 0.35 ? DUST.dirtDark : DUST.dirt;
+            const big = (snowy ? 1.3 : 1.1) + Math.min(1.2, v * 0.025) + slide * 0.8;
             this.emit(
-              cell,
+              Math.random() < 0.5 ? CLOUD_A : CLOUD_B,
               w.worldPos.x + (Math.random() - 0.5) * 0.4,
-              gy + 0.3 + Math.random() * 0.15,
+              gy + 0.15,
               w.worldPos.z + (Math.random() - 0.5) * 0.4,
-              car.velocity.x * 0.22 + (Math.random() - 0.5) * 1.6,
+              car.velocity.x * 0.25 + (Math.random() - 0.5) * 1.6,
               0.25 + Math.random() * 0.5,
-              car.velocity.z * 0.22 + (Math.random() - 0.5) * 1.6,
-              0.5,
-              big * (2.0 + Math.random() * 1.2),
-              (snowy ? 2.2 : 2.0) + Math.random() * 1.2,
+              car.velocity.z * 0.25 + (Math.random() - 0.5) * 1.6,
+              0.6,
+              big * (1.7 + Math.random() * 1.0),
+              1.3 + Math.random() * 0.8,
               tint,
-              ground === 'tarmac' ? 0.5 : snowy ? 0.7 : 0.66,
+              ground === 'tarmac' ? 0.5 : snowy ? 0.62 : 0.55,
               MODE_PUFF,
-              0.12,
+              0.1,
               (Math.random() - 0.5) * 0.6,
-              -0.12,
-              1.4,
+              -0.1,
+              1.6,
+              gy,
+              0.3,
             );
           }
         }
 
-        /* 碎石 / 雪块飞溅：从后轮往后上方甩出，打滑和猛加速时多。 */
+        /* 碎石 / 雪块飞溅：从后轮往后上方甩出，打滑和猛加速时多；甩尾时往外侧甩。 */
         if (ground === 'dirt' || ground === 'snow' || (ground === 'grass' && slipping)) {
           const thr = Math.max(0, car.engine.throttle ?? 0);
-          const kick = rear ? Math.min(40, (v > 3 ? v * 0.35 : 0) * (0.4 + slide * 2.5 + thr * 0.6)) : slipping ? v * 0.15 : 0;
+          const snowK = ground === 'snow' ? 1 + Math.min(2, slide * 3) : 1;
+          const kick = rear ? Math.min(40, (v > 3 ? v * 0.35 : 0) * (0.4 + slide * 2.5 + thr * 0.6)) * snowK : slipping ? v * 0.15 : 0;
           this.stoneAcc[key] += kick * dt * scale;
           while (this.stoneAcc[key] >= 1) {
             this.stoneAcc[key] -= 1;
             const side = (Math.random() - 0.5) * 3.2;
             const back = 2 + Math.random() * 4;
+            const out = latR * (0.25 + Math.random() * 0.35);
+            const snow = ground === 'snow';
             this.emit(
-              ground === 'snow' ? SPRITE.snowChunk : SPRITE.stone,
+              snow ? SPRITE.snowChunk : SPRITE.stone,
               w.worldPos.x,
               gy + 0.12,
               w.worldPos.z,
-              car.velocity.x * 0.55 - (car.velocity.x / vn) * back + (side * car.velocity.z) / vn,
+              car.velocity.x * 0.55 - (car.velocity.x / vn) * back + (side * car.velocity.z) / vn + rx * out,
               1.6 + Math.random() * 3.2,
-              car.velocity.z * 0.55 - (car.velocity.z / vn) * back - (side * car.velocity.x) / vn,
+              car.velocity.z * 0.55 - (car.velocity.z / vn) * back - (side * car.velocity.x) / vn + rz * out,
               0.05,
-              ground === 'snow' ? 0.07 + Math.random() * 0.08 : 0.04 + Math.random() * 0.06,
+              snow ? 0.08 + Math.random() * (0.08 + Math.min(0.14, slide * 0.15)) : 0.04 + Math.random() * 0.06,
               0.5 + Math.random() * 0.35,
-              ground === 'snow' ? STONE.snow : Math.random() < 0.6 ? STONE.dirt : 0x8a7a6a,
+              snow ? (Math.random() < 0.3 ? DUST.snowShade : STONE.snow) : Math.random() < 0.6 ? STONE.dirt : 0x8a7a6a,
               1,
               MODE_SOLID,
               0.05,
@@ -864,6 +1009,116 @@ export class Fx {
               0.3,
             );
           }
+        }
+      }
+
+      /* [⑤] 整车的大团尘雾：车后拖着的一大团（随车速和打滑长）、甩尾时侧向喷出的一大团、停留很久的薄尘纱。
+         少量大粒子（填充率友好）：每团几米到十几米，几秒才散。 */
+      if (rearN === 0 || !near || !live || v < 3) continue;
+      const ground = rearGround;
+      if (ground === 'none') continue;
+      const gy = rearGy / rearN;
+      const tarmac = ground === 'tarmac';
+      if (tarmac && !rearSlip) continue;
+      const snowy = ground === 'snow' || ground === 'ice' || (snowStage && !tarmac);
+      const grass = ground === 'grass';
+      const slideK = Math.min(1, Math.max(Math.max(0, Math.abs(latR) - 1.5) / 7, (rearSlide / rearN) * 1.2));
+      const speedK = Math.min(1.3, (v - 3) / 25);
+      const amt = ground === 'ice' ? 0.45 : grass ? 0.35 : tarmac ? 0.8 : 1;
+      const k3 = (car.id & 63) * 3;
+      const cbx = car.position.x - fx * 1.5;
+      const cbz = car.position.z - fz * 1.5;
+      const sgn = Math.sign(latR) || 1;
+      const tintOf = (): number =>
+        tarmac ? DUST.smoke : snowy ? (ground === 'ice' ? DUST.ice : Math.random() < 0.35 ? DUST.snowShade : DUST.snow) : grass ? DUST.grass : Math.random() < 0.4 ? DUST.dirtDark : DUST.dirt;
+      const sc = scale * room * Q.big * amt;
+      // 1) 车后的大团。
+      this.carAcc[k3] += (tarmac ? 4 * slideK : 3.2 * speedK * (1 + 1.5 * slideK)) * dt * sc;
+      while (this.carAcc[k3] >= 1) {
+        this.carAcc[k3] -= 1;
+        const off = (Math.random() - 0.5) * 1.4;
+        const sz = (snowy ? 7.5 : 6) * (0.85 + Math.random() * 0.4) * (1 + 0.45 * slideK) * (Q.big < 0.6 ? 1.2 : 1);
+        this.emit(
+          Math.random() < 0.5 ? CLOUD_A : CLOUD_B,
+          cbx + rx * off,
+          gy + 0.2,
+          cbz + rz * off,
+          car.velocity.x * 0.18 + (Math.random() - 0.5) * 1.4 + rx * latR * 0.2,
+          0.35 + Math.random() * 0.4,
+          car.velocity.z * 0.18 + (Math.random() - 0.5) * 1.4 + rz * latR * 0.2,
+          1.2,
+          sz,
+          (snowy ? 3.0 : 3.4) + Math.random() * 1.4,
+          tintOf(),
+          snowy ? 0.42 : 0.36,
+          MODE_PUFF,
+          0.1,
+          (Math.random() - 0.5) * 0.25,
+          -0.04,
+          0.9,
+          gy,
+          0.3,
+        );
+      }
+      // 2) 甩尾：外侧后轮往外甩出一大团。
+      if (slideK > 0.05 && !tarmac) {
+        this.carAcc[k3 + 1] += 12 * slideK * Math.min(1, speedK + 0.2) * dt * sc;
+        while (this.carAcc[k3 + 1] >= 1) {
+          this.carAcc[k3 + 1] -= 1;
+          const ox = car.position.x - fx * 1.3 + rx * sgn * 0.9;
+          const oz = car.position.z - fz * 1.3 + rz * sgn * 0.9;
+          const push = 2.5 + Math.abs(latR) * 0.45 + Math.random() * 1.5;
+          const sz = (snowy ? 8 : 6.5) * (0.8 + Math.random() * 0.45) * (0.7 + 0.5 * slideK);
+          this.emit(
+            Math.random() < 0.5 ? CLOUD_A : CLOUD_B,
+            ox,
+            gy + 0.2,
+            oz,
+            car.velocity.x * 0.25 + rx * sgn * push - fx * 1.5 + (Math.random() - 0.5) * 1.2,
+            0.6 + Math.random() * 0.8,
+            car.velocity.z * 0.25 + rz * sgn * push - fz * 1.5 + (Math.random() - 0.5) * 1.2,
+            0.9,
+            sz,
+            (snowy ? 2.6 : 2.8) + Math.random() * 1.0,
+            tintOf(),
+            snowy ? 0.5 : 0.42,
+            MODE_PUFF,
+            0.08,
+            (Math.random() - 0.5) * 0.4,
+            -0.04,
+            1.3,
+            gy,
+            0.3,
+          );
+        }
+      }
+      // 3) 停留很久的薄尘纱（高、中档）：大而淡，慢慢飘，把车后的远处画面吃成一层纱。
+      if (Q.haze && !tarmac) {
+        this.carAcc[k3 + 2] += 0.9 * speedK * (1 + slideK) * dt * sc;
+        while (this.carAcc[k3 + 2] >= 1) {
+          this.carAcc[k3 + 2] -= 1;
+          const off = (Math.random() - 0.5) * 3;
+          this.emit(
+            CLOUD_HAZE,
+            cbx + rx * off - fx * 1.5,
+            gy + 0.4,
+            cbz + rz * off - fz * 1.5,
+            car.velocity.x * 0.08 + WIND.x,
+            0.18,
+            car.velocity.z * 0.08 + WIND.z,
+            4,
+            (snowy ? 13 : 11) + Math.random() * 4,
+            6 + Math.random() * 2.5,
+            snowy ? DUST.snow : grass ? DUST.grass : DUST.haze,
+            snowy ? 0.16 : 0.15,
+            MODE_PUFF,
+            0.18,
+            (Math.random() - 0.5) * 0.1,
+            -0.02,
+            0.5,
+            gy,
+            0.26,
+          );
         }
       }
     }
@@ -887,16 +1142,21 @@ export class Fx {
     }
 
     /* ── particles ── */
-    let n = 0;
-    const P = this.iPos.array as Float32Array;
-    const D = this.iData.array as Float32Array;
-    const T = this.iTint.array as Float32Array;
-    const E = this.iExtra.array as Float32Array;
+    // [⑤] 车内视角（镜头在车身里）：近处的烟淡得更早，免得糊满风挡。
+    const cockpit = camera.position.distanceToSquared(player.position) < 2.2 * 2.2;
+    const nearU = this.pMat.uniforms.uNear.value as THREE.Vector2;
+    const kN = 1 - Math.exp(-dt * 6);
+    nearU.x += ((cockpit ? 3.5 : 1.0) - nearU.x) * kN;
+    nearU.y += ((cockpit ? 10 : 3.2) - nearU.y) * kN;
+    const wdx = WIND.x * dt;
+    const wdz = WIND.z * dt;
     for (let k = this.parts.length - 1; k >= 0; k--) {
       const p = this.parts[k];
       p.age += dt;
       if (p.age >= p.life) {
-        this.parts.splice(k, 1);
+        // 交换删除（顺序下面会重排）。
+        const last = this.parts.pop() as Particle;
+        if (k < this.parts.length) this.parts[k] = last;
         continue;
       }
       p.vy -= p.grav * dt;
@@ -906,17 +1166,32 @@ export class Fx {
       const damp = Math.exp(-p.drag * dt);
       p.vx *= damp;
       p.vz *= damp;
-      if (p.grav <= 0) p.vy *= Math.exp(-1.2 * dt);
+      if (p.grav <= 0) {
+        p.vy *= Math.exp(-1.2 * dt);
+        if (p.mode === MODE_PUFF) {
+          p.x += wdx;
+          p.z += wdz;
+        }
+      }
       p.rot += p.spin * dt;
     }
+    // 由远到近画（透明的大团叠起来才对）。
+    const me = camera.matrixWorldInverse.elements;
+    for (const p of this.parts) p.d = -(me[2] * p.x + me[6] * p.y + me[10] * p.z + me[14]);
+    this.parts.sort(byDepth);
+    let n = 0;
+    const P = this.iPos.array as Float32Array;
+    const D = this.iData.array as Float32Array;
+    const T = this.iTint.array as Float32Array;
+    const E = this.iExtra.array as Float32Array;
     for (const p of this.parts) {
       const f = p.age / p.life;
       let s: number;
       let a: number;
       if (p.mode === MODE_PUFF) {
-        // 很快冒出来，然后慢慢长大、淡掉。
-        s = p.size0 + (p.size1 - p.size0) * (1 - (1 - f) * (1 - f));
-        a = p.alpha * Math.min(1, f / Math.max(0.01, p.peak)) * (1 - f) ** 1.4;
+        // 很快冒出来，然后慢慢长大、慢慢淡掉。
+        s = p.size0 + (p.size1 - p.size0) * (1 - (1 - f) ** 2.2);
+        a = p.alpha * Math.min(1, f / Math.max(0.01, p.peak)) * (1 - f) ** 1.3;
       } else if (p.mode === MODE_SOLID) {
         s = p.size1;
         a = p.alpha * Math.min(1, (1 - f) / 0.2);
@@ -925,7 +1200,7 @@ export class Fx {
         a = p.alpha * (1 - f * f);
       }
       P[n * 3] = p.x;
-      P[n * 3 + 1] = p.y;
+      P[n * 3 + 1] = p.y + s * p.lift;
       P[n * 3 + 2] = p.z;
       D[n * 3] = s;
       D[n * 3 + 1] = p.rot;
@@ -933,8 +1208,10 @@ export class Fx {
       T[n * 3] = p.r;
       T[n * 3 + 1] = p.g;
       T[n * 3 + 2] = p.b;
-      E[n * 2] = a;
-      E[n * 2 + 1] = p.mode;
+      E[n * 4] = a;
+      E[n * 4 + 1] = p.mode;
+      E[n * 4 + 2] = p.gy;
+      E[n * 4 + 3] = 0;
       n++;
     }
     this.pGeo.instanceCount = n;
@@ -1008,6 +1285,7 @@ export class Fx {
 }
 
 const _col = new THREE.Color();
+const byDepth = (a: Particle, b: Particle): number => b.d - a.d;
 const _q = new THREE.Quaternion();
 const yawOfQ = (q: { w: number; x: number; y: number; z: number }): number => Math.atan2(2 * (q.w * q.y + q.x * q.z), 1 - 2 * (q.y * q.y + q.x * q.x));
 const _a = new THREE.Vector3();
