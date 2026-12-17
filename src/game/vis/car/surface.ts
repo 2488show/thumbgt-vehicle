@@ -21,8 +21,8 @@ export const CAR_FX = {
   dirtRate: 0.024,
   /** car.dirtSlip 打滑加脏：四轮都在滑（slip ≥ 2）时每走 30 米额外向上限靠近的比例。 */
   dirtSlip: 0.06,
-  /** car.dirtMax 脏污最大值（0..1，1 = 下半截几乎全被泥盖住）。 */
-  dirtMax: 0.85,
+  /** car.dirtMax 脏污最大值（0..1，1 = 下半截几乎全被泥盖住）。[收尾] 参考里车不太脏：0.85 → 0.6。 */
+  dirtMax: 0.6,
   /** 柏油上的脏污速度系数（几乎不脏）。 */
   dirtTarmac: 0.06,
   /** car.reflStrength 动态反射强度（菲涅尔前的总系数，车漆；玻璃再乘 1.2，正对着看也有 16% 的底）。 */

@@ -173,9 +173,13 @@ export function buildGloveGeo(thumb: number, teal: RGB, coral: RGB, detail: numb
     acc.geo(new THREE.BoxGeometry(0.009, 0.004, 0.07), teal, mat(V(0, bodyY + 0.021, -0.036), new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0.55, 0))));
   }
   // 四根手指：从手背里伸出来，绕着轮圈管卷 3.2–3.5 rad（约 190°–200°）（食指到小指长短不同），指节上一块护垫。
+  // [收尾] 四指并紧（间距 20.5 → 18 mm，指径 19.6 mm，相邻两指互相嵌进约 1.6 mm），侧面（指缝）压暗一档：
+  // 远看是一整片握住轮圈的手套、中间几道指缝，不再像一排分开的白圈。径向位置不变，不会多穿轮圈。
+  const seam: RGB = lin(0xaab0ba);
+  const fingerCol = (_p: THREE.Vector3, n: THREE.Vector3): RGB => (Math.abs(n.x) > 0.55 ? seam : glove);
   for (let k = 0; k < 4; k++) {
     // k = 0 食指（靠拇指一侧）… 3 小指。
-    const x = (1.5 - k) * 0.0205 * thumb;
+    const x = (1.5 - k) * 0.018 * thumb;
     const len = [1, 1.02, 1, 0.94][k];
     const a0 = 0.32;
     const a1 = a0 + 3.45 * len * (1 - 0.62 * open);
@@ -190,11 +194,12 @@ export function buildGloveGeo(thumb: number, teal: RGB, coral: RGB, detail: numb
       rad.push(r);
       probes.push({ p: pts[pts.length - 1].clone(), r, part: 'finger', id: k });
     }
-    acc.geo(sweep(pts, rad, fs, V(0, 1, 0), false, true), glove);
+    acc.geo(sweep(pts, rad, fs, V(0, 1, 0), false, true), fingerCol);
     acc.geo(new THREE.SphereGeometry(rad[rad.length - 1], fs, 4), glove, mat(pts[pts.length - 1]));
     const ap = 0.62;
     const rp = T + 0.0098 * 2 + FINGER_GAP + 0.0035;
-    acc.geo(new THREE.BoxGeometry(0.016, 0.007, 0.014), pad, mat(V(x, Math.cos(ap) * rp, Math.sin(ap) * rp), new THREE.Quaternion().setFromEuler(new THREE.Euler(ap, 0, 0))));
+    // 指节护垫加宽到和指间距一样（四块连成一条，像参考里一整条指节护片）。
+    acc.geo(new THREE.BoxGeometry(0.0178, 0.007, 0.014), pad, mat(V(x, Math.cos(ap) * rp, Math.sin(ap) * rp), new THREE.Quaternion().setFromEuler(new THREE.Euler(ap, 0, 0))));
   }
   // 拇指：从掌侧出来，压在轮圈内侧、朝车手的那一面（指腹离管面约 1 mm）。
   {

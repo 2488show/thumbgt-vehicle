@@ -15,7 +15,8 @@ export const sceneUniforms = {
 };
 /** [植被] 共用 uniform（调参面板改了以后直接生效）。 */
 export const vegUniforms = {
-  uBacklight: { value: 0.55 },
+  // [收尾] 秋林逆光偏黄：默认 0.55 → 0.35（VEG_TUNE.backlight 仍是 0.55，只用来把各材质的倍数归一）。
+  uBacklight: { value: 0.35 },
 };
 let lastNow = 0;
 export const tickSceneTime = (): void => {
