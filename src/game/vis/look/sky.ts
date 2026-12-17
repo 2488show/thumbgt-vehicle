@@ -21,6 +21,8 @@ export interface SkyUniforms {
   uCloud: { value: number };
   /** 日轮亮度（环境贴图里调低，免得反射里一个刺眼的点）。 */
   uSunDisc: { value: number };
+  /** [气氛] 0..1：太阳周围的大片柔光（雪雾里的太阳）。 */
+  uSunHaze: { value: number };
   uTime: { value: number };
 }
 
@@ -36,6 +38,7 @@ export const makeSkyUniforms = (): SkyUniforms => ({
   uSunDir: { value: new THREE.Vector3(0, 0.3, 1).normalize() },
   uCloud: { value: 0.5 },
   uSunDisc: { value: 1 },
+  uSunHaze: { value: 0 },
   uTime: { value: 0 },
 });
 
@@ -50,6 +53,7 @@ export const applySkyPreset = (u: SkyUniforms, p: LookPreset): void => {
   u.uCloudCol.value.setHex(p.cloudColor);
   u.uGround.value.setHex(p.fogColor).multiplyScalar(0.55);
   u.uCloud.value = p.cloud;
+  u.uSunHaze.value = p.sunHaze;
 };
 
 const SKY_VERT = /* glsl */ `
@@ -62,7 +66,7 @@ void main() {
 
 const SKY_FRAG = /* glsl */ `
 uniform vec3 uZenith, uMid, uHorizon, uHorizonSun, uHalo, uSunCol, uCloudCol, uGround, uSunDir;
-uniform float uCloud, uSunDisc, uTime;
+uniform float uCloud, uSunDisc, uSunHaze, uTime;
 varying vec3 vDir;
 float hash( vec2 p ) { return fract( sin( dot( p, vec2( 127.1, 311.7 ) ) ) * 43758.5453 ); }
 float vnoise( vec2 p ) {
@@ -101,6 +105,11 @@ void main() {
   // 太阳光晕（宽、柔）+ 日冕 + 日轮（HDR）。
   float a = max( sunDot, 0.0 );
   c += uHalo * ( pow( a, 8.0 ) * 0.2 + pow( a, 64.0 ) * 0.55 );
+  // [气氛] 雪雾把太阳散开：一大团暖白柔光，地平线附近更宽（雾层更厚）。
+  if ( uSunHaze > 0.0 ) {
+    float lowK = 1.0 - smoothstep( 0.0, 0.45, hp );
+    c += uHalo * uSunHaze * ( pow( a, 3.0 ) * ( 0.22 + 0.25 * lowK ) + pow( a, 20.0 ) * 0.6 + pow( a, 160.0 ) * 1.2 );
+  }
   c += uSunCol * pow( a, 600.0 ) * 3.0 * uSunDisc;
   c = mix( c, uSunCol * 24.0 * uSunDisc, smoothstep( 0.99935, 0.99965, sunDot ) * step( 0.001, uSunDisc ) );
   // 地平线以下：雾色渐暗（几乎不会露出来）。
@@ -145,7 +154,7 @@ export const buildSkyEnv = (renderer: THREE.WebGLRenderer, key: string, p: LookP
   const u = makeSkyUniforms();
   applySkyPreset(u, p);
   u.uSunDir.value.copy(sunDir);
-  u.uSunDisc.value = 0.12;
+  u.uSunDisc.value = 0.12 * p.sunDisc;
   const scene = new THREE.Scene();
   const mat = makeSkyMaterial(u);
   mat.depthTest = false;

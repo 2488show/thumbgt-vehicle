@@ -37,6 +37,7 @@ import { Recorder } from './Recorder';
 import { buildTrackScene, type TrackScene } from './TrackScene';
 import { buildRoadsideProps, type RoadsideProps } from './vis/props';
 import { Look } from './vis/look'; // [光]
+import { Weather } from './vis/look/weather'; // [气氛] 飘雪
 import { visQuality } from './vis/quality'; // [光]
 import { applyTunable, installTuning, loadSettings, saveSettings, type Settings, LOOK } from './settings';
 import { pilotBot } from '../sim/bots';
@@ -77,6 +78,7 @@ export class Game {
   private hemi!: THREE.HemisphereLight;
   private sunLight!: THREE.DirectionalLight;
   private look!: Look; // [光]
+  private weather!: Weather; // [气氛] 飘雪
   private readonly sessionGroup = new THREE.Group();
 
   private phase: Phase = 'garage';
@@ -156,6 +158,7 @@ export class Game {
     this.sunLight = new THREE.DirectionalLight(0xffd9a0, 6);
     this.scene.add(hemi, this.sunLight);
     this.look = new Look(this.renderer, this.scene, hemi, this.sunLight, this.post, this.settings.quality);
+    this.weather = new Weather(this.scene); // [气氛] 飘雪
 
     this.controls = new Controls(touch);
     this.hud = new Hud(ui);
@@ -971,6 +974,7 @@ export class Game {
       this.post.aberr = 0;
     }
     this.look.update(dt, this.camera, this.sunFocus); // [光]
+    this.weather.update(this.phase === 'paused' ? 0 : dt, this.camera); // [气氛] 飘雪
     this.post.sunGlow = this.computeSunBloom();
     this.cockpitRig?.renderMirrors(this.renderer, this.scene);
     this.post.render(this.scene, this.camera);
@@ -1199,6 +1203,7 @@ export class Game {
       poseCar(0, 0, 0, -0.04, spec.engine.limiter * 0.85, 5, 36);
     }
     this.look.update(0, this.camera, this.sunFocus); // [光]
+    this.weather.update(0, this.camera); // [气氛] 飘雪
     this.post.sunGlow = this.computeSunBloom();
     this.garageCockpit?.renderMirrors(this.renderer, this.scene);
     this.post.render(this.scene, this.camera);
