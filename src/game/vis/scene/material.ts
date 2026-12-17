@@ -136,7 +136,12 @@ if ( vCard > 0.5 ) {
   vec2 tdy = dFdy( vCUv * 512.0 );
   float tmip = max( 0.0, 0.5 * log2( max( dot( tdx, tdx ), dot( tdy, tdy ) ) ) );
   float ta = tc.a * ( 1.0 + tmip * 0.3 );
-  if ( ta < 0.5 ) discard;
+  // alpha-to-coverage：后期的渲染目标是多重采样的，把 alpha 锐化成约 1 像素宽的过渡交给覆盖率，卡片边缘是软的而不是锯齿。
+  // 没有多重采样时（低端机）只有这 1 像素过渡被当成不透明画出来，和透明测试几乎一样。
+  float tw = max( fwidth( ta ), 1e-4 );
+  float tA = clamp( ( ta - 0.5 ) / tw + 0.5, 0.0, 1.0 );
+  if ( tA < 0.02 ) discard;
+  diffuseColor.a = tA;
   diffuseColor.rgb *= tc.rgb * 1.25;
   vegTex = tc.r;
 }
@@ -176,6 +181,7 @@ export const vegMaterial = (o: VegOptions = {}): THREE.Material => {
   const mat = lambert
     ? new THREE.MeshLambertMaterial(common)
     : new THREE.MeshStandardMaterial({ ...common, roughness: o.roughness ?? 0.92, metalness: 0 });
+  if (o.cards) mat.alphaToCoverage = true;
   const windK = o.wind ?? 0;
   const windF = o.windFreq ?? 1.2;
   const trans = o.translucency ?? 0;

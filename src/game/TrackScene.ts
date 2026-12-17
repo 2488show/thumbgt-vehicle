@@ -1165,7 +1165,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
         const cl = (sign > 0 ? cliffL : cliffR)[i];
         if (onBridge) continue;
         // 草：贴着路边最密（压在路面边缘上），往外渐稀；密而乱、高低不一，一片片干草金
-        const nGrass = poisson((isSnow ? 1.6 : GRASS_DENSITY) * Dn);
+        const nGrass = poisson((isSnow ? 0.8 : GRASS_DENSITY) * Dn);
         for (let k = 0; k < nGrass; k++) {
           const out = hw - 0.45 + Math.pow(R(), 2.6) * (B + 9 - hw);
           const [x, z] = sidePoint(i, sign, out, R());
@@ -1174,7 +1174,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
           const y = groundAt(x, z) - 0.03;
           const dry = isSnow || fbm(x / 24, z / 24, 3) + (R() - 0.5) * 0.3 > 0.05;
           const tall = out > B - 0.6 && R() < (isSnow ? 0.6 : 0.35);
-          const sc = ((tall ? 0.75 : 0.7) + R() * 0.75) * (isSnow ? 0.65 : 1);
+          const sc = ((tall ? 0.75 : 0.7) + R() * 0.75) * (isSnow ? 0.5 : 1);
           scatter.add(tall ? VK.tallGrass : VK.grass, x, y, z, R() * TAU, sc, sc * (0.6 + R() * 0.8), sc, pick(dry ? C.dryGrass : C.grass, R(), 0.14, R()));
         }
         // [植被] 蕨、小树苗、倒木（秋林林边）
