@@ -9,6 +9,7 @@
 import * as THREE from 'three';
 import { onQualityChange, visQuality, type VisQuality } from '../quality';
 import { onTexReady } from '../tex';
+import { applyCloudShadow } from '../look/cloudShadow';
 
 const S = 1024;
 const C = 128;
@@ -749,6 +750,7 @@ export function getPropMaterial(): THREE.MeshStandardMaterial {
       .replace('#include <normal_fragment_maps>', '#include <normal_fragment_maps>\n' + WOOD_FRAG);
   };
   m.customProgramCacheKey = () => `props-wood-${m.defines?.PROP_WOOD_NRM !== undefined ? 1 : 0}`;
+  applyCloudShadow(m); // [收尾] 地面云影：串在木纹注入之后
   // 贴图异步到达：到之前保持图集的程序化木色（不黑、不闪），到了再打开。
   onTexReady('wood_planks', 'color', (t) => {
     woodU.uWoodMap.value = t;

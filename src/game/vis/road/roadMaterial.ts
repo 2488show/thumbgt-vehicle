@@ -23,6 +23,7 @@ import * as THREE from 'three';
 import type { TrackSpline } from '../../../core/track/TrackSpline';
 import { onQualityChange, visQuality, type VisQuality } from '../quality';
 import { ROAD_NOISE_GLSL } from './glsl';
+import { applyCloudShadow } from '../look/cloudShadow';
 import { getRoadDetailTex } from './detailTex';
 import { IceReflector, buildIceMask, findIceZones } from './iceReflect';
 import { loadTex, onTexReady, type TexKind, type TexName } from '../tex';
@@ -448,6 +449,7 @@ export const makeRoadMaterial = (kind: RoadKind, opts: RoadMaterialOptions = {})
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>\n${FRAG_EMIS}`);
   };
   mat.customProgramCacheKey = () => `road-${kind}-${defines.ROAD_Q}-${iceTex ? 1 : 0}`;
+  applyCloudShadow(mat); // [收尾] 地面云影（E 包）
   const off = onQualityChange((q) => {
     defines.ROAD_Q = qLevel(q);
     refreshTex();

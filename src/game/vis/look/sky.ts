@@ -50,12 +50,13 @@ export interface SkyExtra {
   speed: number;
   shadow: number;
 }
-const EXTRA_BASE: SkyExtra = { cum: 1, cover: 0.42, cirrus: 0.55, deck: 0, shade: 0x8e9fb8, speed: 9, shadow: 0.42 };
+// [收尾] 云影接到地面、路、植被、车、物品以后实测：0.42 时最多只暗约 5%（直射光在后期 / 查找表之后占比不大），调到 0.6。
+const EXTRA_BASE: SkyExtra = { cum: 1, cover: 0.42, cirrus: 0.55, deck: 0, shade: 0x8e9fb8, speed: 9, shadow: 0.6 };
 export const SKY_EXTRA: Record<LookId, SkyExtra> = {
   autumn: { ...EXTRA_BASE },
   forest: { ...EXTRA_BASE },
   meadow: { ...EXTRA_BASE, cum: 1.1, cover: 0.46, shade: 0x93a6c0 },
-  cliff: { ...EXTRA_BASE, cum: 0.65, cover: 0.36, shade: 0x8a9cb8, shadow: 0.38 },
+  cliff: { ...EXTRA_BASE, cum: 0.65, cover: 0.36, shade: 0x8a9cb8, shadow: 0.55 },
   snow: { cum: 0.35, cover: 0.58, cirrus: 0.2, deck: 0.45, shade: 0xa3b2c8, speed: 6, shadow: 0.22 },
   village: { cum: 0.2, cover: 0.68, cirrus: 0.1, deck: 0.68, shade: 0xb9bfc8, speed: 5, shadow: 0.12 },
   alpine: { cum: 0.5, cover: 0.55, cirrus: 0.3, deck: 0.35, shade: 0xa2b0c4, speed: 7, shadow: 0.28 },
@@ -149,7 +150,7 @@ export const syncSkyExtras = (u: SkyUniforms, dt: number, live: boolean): void =
   if (!live) return;
   CS.uCsThresh.value = coverToThresh(_ex.cover * amt);
   CS.uCsSun.value.copy(u.uSunDir.value);
-  CS.uCsStrength.value = _ex.shadow * SKY_TUNE.cloudShadow * cloudShadowQuality();
+  CS.uCsStrength.value = Math.min(0.9, _ex.shadow * SKY_TUNE.cloudShadow * cloudShadowQuality());
   const w = (_ex.speed * SKY_TUNE.cloudSpeed * dt) / CLOUD_TILE_M;
   const wv = CS.uCsWind.value;
   wv.x = (wv.x + WIND_DIR.x * w) % 64;

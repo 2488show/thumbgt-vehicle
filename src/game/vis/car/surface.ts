@@ -13,6 +13,7 @@
 import * as THREE from 'three';
 import type { CarState, SurfaceType } from '../../../core/types';
 import { visQuality, type VisQuality } from '../quality';
+import { cloudShadowKey, patchCloudShadow } from '../look/cloudShadow';
 
 /* ───────── 可调的数值（报告里列进调参面板：id 和这里的名字一致） ───────── */
 export const CAR_FX = {
@@ -221,8 +222,10 @@ export const makeCarSurface = (fr: SurfaceFrame): CarSurface => {
           #include <opaque_fragment>`,
         );
       }
+      // [收尾] 地面云影（E 包）：车开进云影时车身的太阳直射光一起变暗。
+      patchCloudShadow(sh);
     };
-    m.customProgramCacheKey = () => `cfx-${kind}-${physical ? 'p' : 's'}-${cheap ? 'c' : 'f'}`;
+    m.customProgramCacheKey = () => `cfx-${kind}-${physical ? 'p' : 's'}-${cheap ? 'c' : 'f'}|${cloudShadowKey()}`;
   };
 
   /* ── 动态反射 ── */

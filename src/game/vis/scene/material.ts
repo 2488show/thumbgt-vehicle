@@ -6,6 +6,7 @@ import * as THREE from 'three';
 import { visQuality } from '../quality';
 import { patchBarkShader, patchRockShader } from './ground';
 import { getCardAtlas } from './cards';
+import { applyCloudShadow } from '../look/cloudShadow';
 
 /** 全局时间和风力：TrackScene / LongHighwayScene 每帧调 tickSceneTime。 */
 export const sceneUniforms = {
@@ -225,6 +226,8 @@ export const vegMaterial = (o: VegOptions = {}): THREE.Material => {
     if (bark) patchBarkShader(sh);
   };
   mat.customProgramCacheKey = () => `veg:${windK}:${windF}:${trans}:${surf ?? ''}:${bark}:${q}:${!!o.cards}:${!!o.snow}:${o.backlight ?? 0}:${o.fade ?? ''}`;
+  // [收尾] 地面云影：串在 B 包全部替换（map / color / emissive / normal_fragment_begin）之后注入。
+  applyCloudShadow(mat);
   cache.set(key, mat);
   return mat;
 };

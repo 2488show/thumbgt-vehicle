@@ -15,6 +15,7 @@
  */
 import * as THREE from 'three';
 import { visQuality } from '../quality';
+import { applyCloudShadow } from '../look/cloudShadow';
 import { loadTex, onTexReady, type TexName, type TexKind } from '../tex';
 
 /* 各贴图的平均色（manifest 里实测的均色，sRGB），换成线性后取倒数，用来把采样值变成围绕 1 的比值。 */
@@ -237,6 +238,7 @@ export const groundMaterial = (o: GroundOpts): THREE.MeshStandardMaterial => {
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>\n${useNormal ? GROUND_NORMAL_FRAG : ''}`);
   };
   mat.customProgramCacheKey = () => `scene-ground:${o.base}:${o.forest}:${o.rockProj}:${q}:${!!o.fallback}`;
+  applyCloudShadow(mat); // [收尾] 地面云影（E 包）
   return mat;
 };
 
