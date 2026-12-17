@@ -29,8 +29,8 @@ const DEG = Math.PI / 180;
  * - dyn：看弯、加减速俯仰、提速时视场角这些动态的幅度倍数（视场越窄，同样的转动在画面里越大，所以横屏缩一点）。
  */
 export const COCKPIT_VIEW = {
-  portrait: { fov: 92, fovSpeed: 3.5, pitch: 2.5, yaw: 2, dyn: 1 },
-  landscape: { fov: 60, fovSpeed: 2.5, pitch: -6, yaw: 1.5, dyn: 0.7 },
+  portrait: { fov: 96, fovSpeed: 3.5, pitch: 2, yaw: 2, dyn: 1 },
+  landscape: { fov: 60, fovSpeed: 2.5, pitch: -8, yaw: 1.5, dyn: 0.7 },
 };
 
 /** Tunable amounts (1 = as designed). Written by the `camera.*` sliders through `Camera.set`. */

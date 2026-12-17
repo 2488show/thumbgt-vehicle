@@ -16,7 +16,7 @@ import * as THREE from 'three';
 import type { CarSpec } from '../core/cars';
 import type { CarState } from '../core/types';
 import { Batch, bodyFrame, eul, mat, type BodyFrame, type RGB } from './CarMesh';
-import { buildCockpitInterior, ClusterDisplay, CockpitEye, CockpitMirrors, cockpitSeat, WHEEL_R } from './vis/car/cockpit';
+import { buildCockpitInterior, ClusterDisplay, type Collider, CockpitEye, CockpitMirrors, cockpitSeat, RearMirror, WHEEL_R, WHEEL_T, WHEEL_TILT } from './vis/car/cockpit';
 import { lin } from './toon';
 import { CockpitArms } from './vis/crew/arms';
 import { visQuality } from './vis/quality';
@@ -57,12 +57,49 @@ class Spring {
 }
 
 
-/* 双臂和手套（袖子贴图、手套几何体）由 ② 人 包的 vis/crew/arms.ts 生成。 */
+/* 双臂和手套（袖子贴图、手套几何体）由 vis/crew/arms.ts 生成。 */
+
+/**
+ * 握方向盘的姿势（第七轮重新对齐）：
+ * - `angle`：握点在水平辐条上方多少弧度（0.40 ≈ 23°，即 9:20 / 2:40）。原来 0.26，小指压到辐条端的加宽块。
+ * - `beta`：手背朝向，在轮圈截面里从「径向朝外」往「朝车手」转多少弧度。手背基本朝外（车手看到手背和小臂从外侧伸过来，
+ *   和参考 v006.5 / v033 一样），四指从外侧经过前面卷到内侧，指尖从轮圈内侧露出来。原来约 0.67，腕在轮圈里侧，
+ *   方向盘打到底时小臂横在仪表前面。
+ * 握点在轮圈管的中心线上，手套按轮圈尺寸卷手指（vis/crew/arms.ts 的 buildGloveGeo），所以不会插进轮圈。
+ */
+export const GRIP = { angle: 0.4, beta: 0.4 };
+/** 方向盘最多转多少弧度（前轮角 × 2.6 再限位）。第七轮从 1.25 收到 1.12（64°）：再多辐条会扫过挡位数字。 */
+export const WHEEL_LOCK = 1.12;
+
+/** 穿模检查（tools/test/cockpit-clip）要的几何，全部在 CockpitRig 的局部坐标（= 车身坐标）里。 */
+export interface CockpitClipGeometry {
+  /** 轮圈：wheelSpin → rig 的矩阵（局部 xy 是轮盘面，z 朝仪表台），中心线半径 R，管半径 T。 */
+  rim: { m: THREE.Matrix4; R: number; T: number };
+  /** 辐条、喇叭盖（已经乘上 wheelSpin 的矩阵，局部 → rig）。 */
+  wheel: { c: Collider; m: THREE.Matrix4 }[];
+  /** 仪表台、仪表罩、防滚架、门板、扶手箱等。 */
+  colliders: Collider[];
+  arms: ReturnType<CockpitArms['probe']>[];
+  /** 挡位数字的四个角、换挡灯条的四个角。 */
+  digit: THREE.Vector3[];
+  leds: THREE.Vector3[];
+  /** 最近一次渲染驾驶舱时的相机（局部矩阵、视场角、宽高比）；还没渲染过是 null。 */
+  cam: { m: THREE.Matrix4; fov: number; aspect: number } | null;
+  /** 后视镜现在用的是哪套摆位（竖屏 = true），镜面中心和宽高。 */
+  portrait: boolean;
+  mirror: { center: THREE.Vector3; width: number; height: number };
+  /** 换挡：右手离开方向盘的程度 0..1、换挡杆角度。 */
+  reach: number;
+  lever: number;
+  steer: number;
+}
 
 export class CockpitRig {
   readonly group = new THREE.Group();
   /** 车内机位眼点（竖屏）；`eyeLocal.wide` 是横屏眼点。 */
   readonly eyeLocal = new CockpitEye();
+  /** 车身框架（眼点、方向盘已经换成 cockpitSeat 推出来的），穿模检查算构图用。 */
+  readonly frame: BodyFrame;
 
   private readonly wheelSpin = new THREE.Group();
   private readonly gripL = new THREE.Object3D();
@@ -76,6 +113,13 @@ export class CockpitRig {
 
   private readonly cluster: ClusterDisplay;
   private readonly mirrors: CockpitMirrors;
+  private readonly rearMirror: RearMirror;
+  private readonly colliders: Collider[];
+  private readonly wheelColliders: Collider[];
+  /** 最近一次渲染驾驶舱用的相机（主画面；镜子渲染时驾驶舱是藏起来的）。 */
+  private lastCam: THREE.PerspectiveCamera | null = null;
+  /** 测试用：活着的驾驶舱（浏览器里挂在 window.__cockpitRigs，截图脚本靠它摆姿势）。 */
+  static readonly instances = new Set<CockpitRig>();
   private clusterAge = 1;
 
   private readonly disposables: { dispose(): void }[] = [];
@@ -103,6 +147,7 @@ export class CockpitRig {
     // 车内机位（⑤）：眼点和方向盘从 BodyFrame 的风挡位置推出来（vis/car/cockpit.ts 的 cockpitSeat），
     // 换成这两个字段后，仪表台、方向盘、肩点（手臂按 F.eye / F.wheel 摆）都跟着走。
     const F: BodyFrame = { ...bodyFrame(spec), ...cockpitSeat(bodyFrame(spec)) };
+    this.frame = F;
     this.topGear = spec.gearbox.ratios.length;
     const hw = spec.width * 0.5;
     const cowlZ = F.cowlZ;
@@ -123,22 +168,35 @@ export class CockpitRig {
     const interior = buildCockpitInterior(spec, F, { group: this.group, wheelSpin: this.wheelSpin, lever: this.lever, knob: this.knob, hbLever: this.hbLever, track });
     this.cluster = interior.cluster;
     this.mirrors = interior.mirrors;
+    this.rearMirror = interior.rearMirror;
+    this.colliders = interior.colliders;
+    this.wheelColliders = interior.wheelColliders;
     const wheelMount = new THREE.Group();
     wheelMount.position.set(wheelX, wheelY, wheelZ);
-    wheelMount.rotation.x = 0.22;
+    wheelMount.rotation.x = WHEEL_TILT;
     this.group.add(wheelMount);
     wheelMount.add(this.wheelSpin);
     const wR = WHEEL_R;
-    // Grips at a quarter to three (slightly above the spokes).
-    this.gripL.position.set(wR * 0.97, 0.04, -0.004);
-    this.gripR.position.set(-wR * 0.97, 0.04, -0.004);
+    // 握点：轮圈管中心线上，水平辐条上方 GRIP.angle。
+    this.gripL.position.set(wR * Math.cos(GRIP.angle), wR * Math.sin(GRIP.angle), 0);
+    this.gripR.position.set(-wR * Math.cos(GRIP.angle), wR * Math.sin(GRIP.angle), 0);
     this.wheelSpin.add(this.gripL, this.gripR);
 
-    /* ── 6. Arms and gloves：② 人 包（vis/crew/arms.ts），两条胳膊 + 两只手套一个网格 ── */
-    this.arms = new CockpitArms({ teal: 0x18a6a4, coral: 0xe84630, detail: visQuality() === 'low' ? 0.6 : 1 });
+    /* ── 6. 双臂和手套（vis/crew/arms.ts），两条胳膊 + 两只手套一个网格 ── */
+    this.arms = new CockpitArms({ teal: 0x18a6a4, coral: 0xe84630, detail: visQuality() === 'low' ? 0.6 : 1, grip: { rimR: WHEEL_R, rimT: WHEEL_T, beta: GRIP.beta } });
     track(this.arms);
     this.group.add(this.arms.mesh);
-    for (const side of [1, -1]) this.arm.push({ side, shoulder: V(wheelX + side * 0.23, F.eye.y - 0.36, F.eye.z - 0.02) });
+    // 记下主画面的相机：横竖屏切后视镜的摆位、穿模检查算屏幕遮挡都要用。
+    this.arms.mesh.onBeforeRender = (_r, _s, cam) => {
+      const c = cam as THREE.PerspectiveCamera;
+      if (!c.isPerspectiveCamera) return;
+      this.lastCam = c;
+      this.rearMirror.setPortrait(c.aspect < 1);
+    };
+    CockpitRig.instances.add(this);
+    if (typeof window !== 'undefined') (window as unknown as { __cockpitRigs?: Set<CockpitRig> }).__cockpitRigs = CockpitRig.instances;
+    // 肩点：眼下 0.30 m（第七轮从 0.36 抬高：手转到上半圈时小臂不再从下往上横在仪表前面）。
+    for (const side of [1, -1]) this.arm.push({ side, shoulder: V(wheelX + side * 0.23, F.eye.y - 0.3, F.eye.z - 0.02) });
 
     this.drawCluster(4, 118, 0.72);
   }
@@ -239,12 +297,25 @@ export class CockpitRig {
     this.hbLever.rotation.x = this.hbSpring.step(eng.handbrake ? -0.45 : 0, step);
 
     // Steering wheel turns with the front wheels (hands follow it).
-    const targetWheelRot = clamp(-(car.wheels[0]?.steerAngle ?? 0) * 2.6, -1.25, 1.25);
+    const targetWheelRot = clamp(-(car.wheels[0]?.steerAngle ?? 0) * 2.6, -WHEEL_LOCK, WHEEL_LOCK);
     this.steerSmooth += (targetWheelRot - this.steerSmooth) * Math.min(1, step * 16);
+    this.rearMirror.setPortrait(this.portraitNow());
+    this.pose(reach);
+  }
+
+  /** 横竖屏：看上一次渲染驾驶舱的相机；还没渲染过就看窗口。 */
+  private portraitNow(): boolean {
+    if (this.lastCam) return this.lastCam.aspect < 1;
+    return typeof window !== 'undefined' ? window.innerHeight > window.innerWidth : false;
+  }
+
+  /** 按现在的方向盘角度、右手伸向换挡杆的程度摆方向盘、换挡杆、两条胳膊。 */
+  private pose(reach: number): void {
     this.wheelSpin.rotation.z = this.steerSmooth;
 
     this.group.updateMatrixWorld(true);
     _inv.copy(this.group.matrixWorld).invert();
+    _wheelC.setFromMatrixPosition(this.wheelSpin.matrixWorld).applyMatrix4(_inv);
     for (const a of this.arm) {
       const left = a.side > 0;
       // Where the hand wants to be: on the rim, or (right hand) on the shift knob, blended along an arc.
@@ -255,31 +326,94 @@ export class CockpitRig {
         r = clamp(reach, -0.1, 1.1);
         _knob.setFromMatrixPosition(this.knob.matrixWorld).applyMatrix4(_inv);
         _grip.lerpVectors(_gripW, _knob, r);
-        const arc = Math.sin(Math.PI * clamp(r, 0, 1));
-        _grip.y += arc * 0.07;
-        _grip.z -= arc * 0.06;
+        // 离开方向盘分三段（返回时倒过来）：先在原地张开手指（0–0.1），再顺着手背方向抬离轮圈 4 cm（0.1–0.25），
+        // 然后沿一条往车手这边弯的弧线到杆上，快到杆时再握拢。手指只在贴着轮圈不动的时候开合，所以不会穿过轮圈。
+        const rc = clamp(r, 0, 1);
+        const go = smoothstep((rc - 0.25) / 0.75);
+        _grip.lerpVectors(_gripW, _knob, go);
+        _lift.set(0, 1, 0).applyQuaternion(_qWheel);
+        _grip.addScaledVector(_lift, 0.04 * smoothstep((rc - 0.1) / 0.15) * (1 - smoothstep((rc - 0.6) / 0.3)));
+        // 弧线往外鼓（离方向盘中心越来越远的方向），手从轮圈外面绕过去，不从方向盘中间、仪表前面横穿。
+        const arc = Math.sin(Math.PI * go);
+        _gripC.subVectors(_grip, _wheelC).setZ(0);
+        if (_gripC.lengthSq() > 1e-6) _grip.addScaledVector(_gripC.normalize(), arc * 0.07);
+        _grip.y += arc * 0.02;
+        _grip.z -= arc * 0.08;
         // Lever grip: knuckles forward-up, back of the hand outwards.
         _m.makeBasis(_bx.set(0, 0, -1), _by.set(-1, 0.25, 0).normalize(), _bz.set(-0.1, 0.55, 0.83).normalize());
         _bx.crossVectors(_by, _bz).normalize();
         _by.crossVectors(_bz, _bx).normalize();
         _m.makeBasis(_bx, _by, _bz);
         _qLever.setFromRotationMatrix(_m);
-        _qHand.slerpQuaternions(_qWheel, _qLever, clamp(r, 0, 1));
+        _qHand.slerpQuaternions(_qWheel, _qLever, go);
       } else {
         _grip.copy(_gripW);
         _qHand.copy(_qWheel);
       }
       // Wrist behind the knuckles, on the back-of-hand side of the rim.
-      _wrist.copy(CockpitArms.WRIST).applyQuaternion(_qHand).add(_grip);
-      // Two-bone IK, elbow out and down.
-      _pole.set(a.side * 0.9, -1, -0.15);
+      _wrist.copy(this.arms.wrist).applyQuaternion(_qHand).add(_grip);
+      // Two-bone IK, elbow out and down；手转到上半圈时手肘往外抬（小臂从侧面过来，不横在仪表前面）。
+      _gripC.copy(_grip).sub(_wheelC);
+      const up = clamp(_gripC.y / WHEEL_R, 0, 1);
+      _pole.set(a.side * 0.7, -1 + 1.15 * smoothstep((up - 0.3) / 0.6), -0.15);
       solveIK(a.shoulder, _wrist, 0.3, 0.29, _pole, _elbow);
-      this.arms.setArm(left ? 0 : 1, a.shoulder, _elbow, _wrist, _grip, _qHand);
+      // 换挡：手离开方向盘时先张开手指（不然卷着的手指会穿过轮圈），落到换挡杆上再握回去。
+      const open = left ? 0 : smoothstep(r / 0.1) * (1 - smoothstep((r - 0.8) / 0.2));
+      this.arms.setArm(left ? 0 : 1, a.shoulder, _elbow, _wrist, _grip, _qHand, open);
     }
     this.arms.commit();
   }
 
+  /* ───────────── 测试用（tools/test/cockpit-clip）───────────── */
+
+  /** 现在的姿势（方向盘角度、右手伸向换挡杆的程度、换挡杆角度），截图脚本用 debugSetPose 原样摆回来。 */
+  get debugPoseState(): { steer: number; reach: number; lever: number } {
+    return { steer: this.steerSmooth, reach: this.reachSpring.x, lever: this.leverSpring.x };
+  }
+
+  /** 直接摆一个姿势（不走弹簧和换挡计时）。 */
+  debugSetPose(p: { steer: number; reach: number; lever: number }): void {
+    this.steerSmooth = p.steer;
+    this.reachSpring.set(p.reach);
+    this.reachLin = clamp(p.reach, 0, 1);
+    this.leverSpring.set(p.lever);
+    this.lever.rotation.x = p.lever;
+    this.pose(p.reach);
+  }
+
+  /** 无头测试没有渲染：直接告诉驾驶舱主画面用的是哪个相机（横竖屏、穿模检查的屏幕遮挡都按它算）。 */
+  debugSetCamera(cam: THREE.PerspectiveCamera): void {
+    this.lastCam = cam;
+    this.rearMirror.setPortrait(cam.aspect < 1);
+  }
+
+  /** 穿模检查要的全部几何（CockpitRig 局部坐标）。`cam` 不给就用最近一次渲染驾驶舱的相机。 */
+  clipGeometry(cam?: THREE.PerspectiveCamera): CockpitClipGeometry {
+    this.group.updateMatrixWorld(true);
+    _inv.copy(this.group.matrixWorld).invert();
+    const local = (o: THREE.Object3D): THREE.Matrix4 => new THREE.Matrix4().multiplyMatrices(_inv, o.matrixWorld);
+    const spin = local(this.wheelSpin);
+    const c = cam ?? this.lastCam;
+    if (c) c.updateMatrixWorld(true);
+    const cl = local(this.cluster.group);
+    return {
+      rim: { m: spin, R: WHEEL_R, T: WHEEL_T },
+      wheel: this.wheelColliders.map((w) => ({ c: w, m: spin })),
+      colliders: this.colliders,
+      arms: [this.arms.probe(0), this.arms.probe(1)],
+      digit: ClusterDisplay.DIGIT.map((p) => p.clone().applyMatrix4(cl)),
+      leds: ClusterDisplay.LEDS.map((p) => p.clone().applyMatrix4(cl)),
+      cam: c ? { m: local(c), fov: c.fov, aspect: c.aspect } : null,
+      portrait: c ? c.aspect < 1 : this.portraitNow(),
+      mirror: this.rearMirror.current,
+      reach: this.reachSpring.x,
+      lever: this.leverSpring.x,
+      steer: this.steerSmooth,
+    };
+  }
+
   dispose(): void {
+    CockpitRig.instances.delete(this);
     this.mirrors.dispose();
     for (const d of this.disposables) d.dispose();
   }
@@ -298,18 +432,17 @@ function wheelHandBasis(spin: THREE.Object3D, inv: THREE.Matrix4, side: number, 
   _ax.set(1, 0, 0).applyMatrix4(_m);
   _ay.set(0, 1, 0).applyMatrix4(_m);
   _az.set(0, 0, 1).applyMatrix4(_m);
-  // 握点在约 2:45 / 9:15：径向朝外、沿轮圈向上。
-  const ca = Math.cos(HAND_ANGLE);
-  const sa = Math.sin(HAND_ANGLE);
+  // 握点：径向朝外、沿轮圈向上。
+  const ca = Math.cos(GRIP.angle);
+  const sa = Math.sin(GRIP.angle);
   _bz.copy(_ax).multiplyScalar(side * ca).addScaledVector(_ay, sa); // 径向（暂存）
-  _by.copy(_bz).multiplyScalar(0.78).addScaledVector(_az, -0.62).normalize(); // 手背：朝外、朝车手
+  _by.copy(_bz).multiplyScalar(Math.cos(GRIP.beta)).addScaledVector(_az, -Math.sin(GRIP.beta)).normalize(); // 手背：朝外、朝车手
   _bx.copy(_ax).multiplyScalar(side * sa).addScaledVector(_ay, -ca).multiplyScalar(side); // = −side × 沿轮圈向上
   _bx.addScaledVector(_by, -_bx.dot(_by)).normalize();
   _bz.crossVectors(_bx, _by).normalize();
   _m3.makeBasis(_bx, _by, _bz);
   out.setFromRotationMatrix(_m3);
 }
-const HAND_ANGLE = 0.26;
 
 /** Two-bone IK: elbow for a shoulder→target reach with the given bone lengths, bent towards `pole`. */
 function solveIK(s: THREE.Vector3, t: THREE.Vector3, l1: number, l2: number, pole: THREE.Vector3, out: THREE.Vector3): void {
@@ -352,3 +485,6 @@ const _bz = new THREE.Vector3();
 const _qWheel = new THREE.Quaternion();
 const _qLever = new THREE.Quaternion();
 const _qHand = new THREE.Quaternion();
+const _lift = new THREE.Vector3();
+const _wheelC = new THREE.Vector3();
+const _gripC = new THREE.Vector3();
