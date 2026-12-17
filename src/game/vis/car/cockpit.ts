@@ -14,6 +14,7 @@ import { lin } from '../../toon';
 import { onQualityChange, visQuality, type VisQuality } from '../quality';
 import { boxProjectUv, carAniso, getCarbonTex } from './textures';
 import { loadTex, onTexReady } from '../tex';
+import { seeAllLayers } from '../layers';
 
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, x));
@@ -277,6 +278,7 @@ export class CockpitMirrors {
   add(anchor: THREE.Object3D | null, aspect: number, fovDeg: number, pitch: number, yaw: number, size: [number, number]): THREE.MeshBasicMaterial {
     const mat = this.track(new THREE.MeshBasicMaterial({ map: this.fallback, color: new THREE.Color(0.92, 0.94, 0.97) }));
     const cam = new THREE.PerspectiveCamera(fovDeg, aspect, 0.09, 420);
+    seeAllLayers(cam); // [收尾] 后视镜照样看到草和小物件（只有车漆反射不画它们）
     const v: MirrorView = { rt: null, cam, mat, anchor, pitch, yaw, size, drawn: false, last: new THREE.Vector3(1e9, 0, 0) };
     this.views.push(v);
     this.applyQuality(v);

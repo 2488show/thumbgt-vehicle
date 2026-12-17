@@ -32,16 +32,20 @@ export const CAR_FX = {
 // 调试 / 截图：window.__carFx.reflStrength = 0 关掉反射等（下一面重画时生效）。
 if (typeof window !== 'undefined') (window as unknown as { __carFx?: typeof CAR_FX }).__carFx = CAR_FX;
 
-/** 立方体相机按画质档：分辨率、两次画一面之间的最短间隔（毫秒；high 约每 2–3 帧一面，mid 约每 7 帧一面）、半浮点。low 不做。 */
+/**
+ * 立方体相机按画质档：分辨率、两次画一面之间的最短间隔（毫秒）、半浮点。low 不做。
+ * [收尾] 守性能：high 40 → 60 ms（60 帧时约每 4 帧一面，一圈 0.36 s），mid 110 → 130 ms（约每 8 帧一面）；
+ * 远平面 160 → 90 m；草、蕨、小石头、路边小物件不进反射（vis/layers.ts）。每面从约 76 次绘制降到约 30 次。
+ */
 const REFL_Q: Record<VisQuality, { size: number; faceMs: number; half: boolean } | null> = {
-  high: { size: 128, faceMs: 40, half: true },
-  mid: { size: 64, faceMs: 110, half: false },
+  high: { size: 128, faceMs: 60, half: true },
+  mid: { size: 64, faceMs: 130, half: false },
   low: null,
 };
 /** 只给离镜头这么近的车做动态反射（米）。 */
 const REFL_RANGE = 26;
 /** 立方体相机的远平面（米）：远处是天和雾，不必画。 */
-const REFL_FAR = 160;
+const REFL_FAR = 90;
 
 type DirtKind = 'mud' | 'snow' | 'tarmac' | 'none';
 const dirtOf = (s: SurfaceType): DirtKind =>

@@ -6,6 +6,7 @@
  */
 import * as THREE from 'three';
 import { visQuality } from '../quality';
+import { noReflect } from '../layers';
 
 export interface ScatterLod {
   geo: THREE.BufferGeometry;
@@ -20,6 +21,11 @@ export interface ScatterLod {
 export interface ScatterKind {
   near: ScatterLod;
   far?: ScatterLod;
+  /**
+   * [收尾] 车漆动态反射里画不画。不填时：有远处简化模型的（树）画；没有、而且近处范围 < 200 米的小东西
+   * （草、蕨、灌木、落叶、小石头、倒木）不画——反射只有 128²，看不出来，每面能省一半以上的绘制。
+   */
+  reflect?: boolean;
 }
 
 interface CellMesh {
@@ -171,6 +177,7 @@ export class Scatter {
           return im;
         };
         const near = mk(kind.near);
+        if (!(kind.reflect ?? (!!kind.far || kind.near.range >= 200))) noReflect(near);
         const far = null;
         this.trianglesNear += (kind.near.geo.getAttribute('position').count / 3) * idx.length;
         cell.meshes.push({ kind: k, near, far });

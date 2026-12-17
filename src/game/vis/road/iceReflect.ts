@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import type { TrackSpline } from '../../../core/track/TrackSpline';
+import { seeAllLayers } from '../layers';
 
 export interface IceZone {
   /** 冰面中点（世界坐标），用来判断镜头离得近不近。 */
@@ -96,6 +97,7 @@ export class IceReflector {
     private readonly scale = 0.5,
   ) {
     this.target = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 0 });
+    seeAllLayers(this.cam); // [收尾] 冰面反射照样看到草和小物件
     this.target.texture.generateMipmaps = false;
   }
 

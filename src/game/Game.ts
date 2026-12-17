@@ -41,6 +41,7 @@ import { Weather } from './vis/look/weather'; // [气氛] 飘雪
 import { visQuality } from './vis/quality'; // [光]
 import { applyTunable, installTuning, loadSettings, saveSettings, type Settings, LOOK } from './settings';
 import { pilotBot } from '../sim/bots';
+import { seeAllLayers } from './vis/layers';
 
 type Phase = 'garage' | 'loading' | 'grid' | 'race' | 'paused' | 'results';
 
@@ -143,6 +144,7 @@ export class Game {
   constructor(canvas: HTMLCanvasElement, touch: HTMLElement, ui: HTMLElement) {
     this.host = canvas.parentElement as HTMLElement;
     this.settings = loadSettings();
+    seeAllLayers(this.camera); // [收尾] 主相机看所有层（车漆反射的立方体相机只看第 0 层）
     if (!CAR_SPECS.some((c) => c.id === this.settings.carId)) this.settings.carId = CAR_SPECS[0].id;
 
     // [丙] No multisampling on the canvas: the scene is drawn into Post's multisampled target, the canvas only

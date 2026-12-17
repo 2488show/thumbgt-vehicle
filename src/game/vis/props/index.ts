@@ -39,6 +39,7 @@ import {
   COL,
 } from './models';
 import { place, type Kind } from './place';
+import { noReflect } from '../layers';
 
 export const PROPS_V2 = true;
 
@@ -140,6 +141,8 @@ export function buildRoadsideProps(track: TrackSpline, def: TrackDefinition, hei
       renderOrder: kind === 'pool' ? 1 : 0,
     });
     layers.push(layer);
+    // [收尾] 小件（显示半径 < 450 米：标桩、彩带、护栏、木桩、路牌、木堆、石墙）不进车漆动态反射。
+    if (sp.radius < 450) noReflect(layer.mesh);
     group.add(layer.mesh);
   }
   const halo = pl.halos.length ? new HaloLayer(pl.halos.map((p) => ({ p, size: 2.2 })), haloMat, 700) : null;
