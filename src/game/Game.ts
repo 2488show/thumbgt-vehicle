@@ -119,8 +119,6 @@ export class Game {
   private chase!: Camera;
   private post!: Post;
   private lead = 0;
-  private pushOn = false;
-  private pushFlame = 0;
   private slowFrames = 0;
   private fastFrames = 0;
   private autoScale = 1;
@@ -911,23 +909,9 @@ export class Game {
       }
       if (simulating) {
         this.updateDrift(me, dt);
-        // The push out of a slide: flames from the exhaust and the speed lines come on.
+        // The push out of a slide (boost strip / perfect landing). [特效 8] 不再从排气喷火：尾灯效果（tailBoost）
+        // 自己读 Fx 的加速程度；镜头冲击（Camera.onBoost）、震动（Hud）和声音照旧。
         const push = me.engine.exitBoost ?? 0;
-        if (push > 0.05) {
-          this.pushFlame -= dt;
-          if (this.pushFlame <= 0) {
-            this.exhaustPop(!this.pushOn);
-            this.pushFlame = 0.11;
-          }
-          if (!this.pushOn) {
-            // The push now only comes from a boost strip or a perfect landing: the HUD shouts those itself
-            // ('car:boost-zone', 'car:landing') and buzzes the hand; the camera punches by itself (Camera.onBoost).
-          }
-          this.pushOn = true;
-        } else {
-          this.pushOn = false;
-          this.pushFlame = 0;
-        }
         const feel = this.chase.speedFeel(me, push, this.driftLive > 0); // [丙]
         this.fx.update(world, this.spline, this.camera, me, dt * (simulating ? LOOK.timeScale : 1), this.phase === 'race' ? feel : 0);
       }
