@@ -5,7 +5,7 @@
  * 秋林偏暖金，雪林偏冷蓝。
  */
 
-export type LookId = 'autumn' | 'snow' | 'forest' | 'cliff' | 'meadow' | 'alpine' | 'dusk';
+export type LookId = 'autumn' | 'snow' | 'village' | 'forest' | 'cliff' | 'meadow' | 'alpine' | 'dusk';
 
 export interface LookPreset {
   /* 太阳 */
@@ -63,6 +63,15 @@ export interface LookPreset {
   /** 镜头光斑（逆光时）的量。 */
   flare: number;
   vignette: number;
+  /* [气氛] 第 5 轮新增 */
+  /** 日轮亮度系数（雪雾里的太阳是一团柔光，不是清楚的圆盘）。 */
+  sunDisc: number;
+  /** 0..1：太阳周围大片柔光（雪雾 / 薄云把太阳散开）。 */
+  sunHaze: number;
+  /** 0..1：整体柔光（后期里把画面和自己的模糊图混一点，空气里一层发光的雾）。 */
+  haze: number;
+  /** 0..：飘雪的量（0 = 不下雪），给 weather.ts。 */
+  snowfall: number;
 }
 
 const base: LookPreset = {
@@ -100,6 +109,10 @@ const base: LookPreset = {
   shafts: 0.55,
   flare: 0.45,
   vignette: 0.32,
+  sunDisc: 1,
+  sunHaze: 0,
+  haze: 0,
+  snowfall: 0,
 };
 
 export const LOOKS: Record<LookId, LookPreset> = {
@@ -110,35 +123,95 @@ export const LOOKS: Record<LookId, LookPreset> = {
     lift: [0.035, 0.03, 0.045],
     saturation: 1.08,
   },
-  /** 雪林（阿尔卑斯雪林 alpine-snow）：冷蓝、雪面高光发光、冷白雾。参考 v063.0 v078.0 v087.0。 */
+  /**
+   * 雪林（阿尔卑斯雪林 alpine-snow）。[气氛] 第 5 轮重调：参考 v066 v078 v087 v102——
+   * 暖黄的低太阳逆光、天空偏灰白、空气里一层发光的雪雾（逆光时整片泛暖白金色）、远处树林被雾吃掉层次、对比柔和、飘雪。
+   */
   snow: {
     ...base,
-    sunColor: 0xffd8a8,
-    sunIntensity: 5.4,
-    sunElev: 17,
-    hemiSky: 0xc4d8f2,
-    hemiGround: 0x8ea3c2,
-    hemiIntensity: 1.2,
+    sunColor: 0xffdcb0,
+    sunIntensity: 4.9,
+    sunElev: 13,
+    hemiSky: 0xcdd9ea,
+    hemiGround: 0xa2b0c6,
+    hemiIntensity: 1.3,
+    envIntensity: 0.62,
+    skyZenith: 0x8ea5c0,
+    skyMid: 0xc3cedb,
+    skyHorizon: 0xe8e8e6,
+    skyHorizonSun: 0xffead0,
+    sunHalo: 0xffdcb0,
+    cloud: 0.85,
+    cloudColor: 0xf0ece6,
+    fogColor: 0xc6d2e2,
+    fogSunColor: 0xffe6c4,
+    fogSun: 0.7,
+    fogNear: 6,
+    fogScale: 420,
+    fogMax: 0.97,
+    hfogDensity: 0.009,
+    hfogOffset: 4,
+    hfogFalloff: 16,
+    exposure: 0.95,
+    lift: [0.055, 0.06, 0.075],
+    gain: [1.0, 1.0, 1.0],
+    gamma: 1.02,
+    saturation: 1.02,
+    contrast: 0.96,
+    bloomThreshold: 0.88,
+    bloomStrength: 0.42,
+    shafts: 0.75,
+    flare: 0.35,
+    vignette: 0.26,
+    sunDisc: 0.35,
+    sunHaze: 0.75,
+    haze: 0.08,
+    snowfall: 1,
+  },
+  /**
+   * [气氛] 雪林木屋村（villageSpans 那一段）：雾更暖更密，整片泛成暖白金色，灯和窗的光晕更明显（参考 v075 v078）。
+   * Look 按车离村子的距离在 snow 和这里之间平滑混合，不单独用。
+   */
+  village: {
+    ...base,
+    sunColor: 0xffd6a4,
+    sunIntensity: 4.4,
+    sunElev: 11,
+    hemiSky: 0xd4deec,
+    hemiGround: 0xa4b4cc,
+    hemiIntensity: 1.35,
     envIntensity: 0.6,
-    skyZenith: 0x3d70b0,
-    skyMid: 0x8fb6de,
-    skyHorizon: 0xe4ebf2,
-    skyHorizonSun: 0xffe6c6,
-    sunHalo: 0xffd4a0,
-    cloud: 0.45,
-    fogColor: 0xc3d1e2,
-    fogSunColor: 0xffe2bf,
-    fogSun: 0.6,
-    fogNear: 12,
-    fogScale: 700,
-    hfogDensity: 0.008,
-    exposure: 0.88,
-    lift: [0.025, 0.035, 0.06],
-    gain: [0.96, 1.0, 1.05],
-    saturation: 1.0,
-    contrast: 1.08,
-    bloomThreshold: 0.95,
-    bloomStrength: 0.38,
+    skyZenith: 0xb4bfcc,
+    skyMid: 0xd8d6d0,
+    skyHorizon: 0xefece6,
+    skyHorizonSun: 0xfff0d8,
+    sunHalo: 0xffe4c0,
+    cloud: 0.9,
+    cloudColor: 0xf4f0ea,
+    fogColor: 0xd4dbe6,
+    fogSunColor: 0xfff2e0,
+    fogSun: 0.85,
+    fogNear: 4,
+    fogScale: 300,
+    fogMax: 0.975,
+    hfogDensity: 0.012,
+    hfogOffset: 4,
+    hfogFalloff: 18,
+    exposure: 0.97,
+    lift: [0.055, 0.06, 0.08],
+    gain: [1.02, 1.0, 0.97],
+    gamma: 1.03,
+    saturation: 1.02,
+    contrast: 0.93,
+    bloomThreshold: 0.72,
+    bloomStrength: 0.6,
+    shafts: 0.6,
+    flare: 0.3,
+    vignette: 0.24,
+    sunDisc: 0.2,
+    sunHaze: 1,
+    haze: 0.12,
+    snowfall: 1.25,
   },
   /** 塞拉隆达长路：森林段（和秋林同一套，稍绿一点）。 */
   forest: {
@@ -176,32 +249,45 @@ export const LOOKS: Record<LookId, LookPreset> = {
     gain: [1.04, 1.0, 0.92],
     saturation: 1.1,
   },
-  /** 长路高山雪段：和雪林一致。 */
+  /** 长路高山雪段：和雪林一致（[气氛] 灰白天空、雪雾、飘雪；路很长，雾比雪林稍淡）。 */
   alpine: {
     ...base,
-    sunColor: 0xffd8a8,
-    sunIntensity: 5.4,
-    sunElev: 19,
-    hemiSky: 0xc4d8f2,
-    hemiGround: 0x8ea3c2,
-    hemiIntensity: 1.2,
-    envIntensity: 0.6,
-    skyZenith: 0x4d7db6,
-    skyMid: 0x9ec0e0,
-    skyHorizon: 0xe4ebf2,
-    skyHorizonSun: 0xffe6c6,
-    sunHalo: 0xffd4a0,
-    fogColor: 0xc3d1e2,
-    fogSunColor: 0xffe2bf,
-    fogSun: 0.6,
-    fogScale: 800,
+    sunColor: 0xffd29c,
+    sunIntensity: 5.0,
+    sunElev: 16,
+    hemiSky: 0xd0d9e6,
+    hemiGround: 0x9eadc4,
+    hemiIntensity: 1.3,
+    envIntensity: 0.62,
+    skyZenith: 0x87a1c0,
+    skyMid: 0xbccada,
+    skyHorizon: 0xe6e8ea,
+    skyHorizonSun: 0xffe4bc,
+    sunHalo: 0xffd09a,
+    cloud: 0.75,
+    cloudColor: 0xf0ece6,
+    fogColor: 0xcad4e2,
+    fogSunColor: 0xffdcae,
+    fogSun: 0.85,
+    fogNear: 8,
+    fogScale: 520,
+    fogMax: 0.95,
     hfogDensity: 0.012,
-    exposure: 0.92,
-    lift: [0.025, 0.035, 0.06],
-    gain: [0.96, 1.0, 1.05],
-    saturation: 0.97,
-    bloomThreshold: 0.95,
-    bloomStrength: 0.38,
+    hfogFalloff: 14,
+    exposure: 0.95,
+    lift: [0.05, 0.055, 0.07],
+    gain: [1.01, 1.0, 0.99],
+    saturation: 0.96,
+    contrast: 0.95,
+    bloomThreshold: 0.9,
+    bloomStrength: 0.4,
+    shafts: 0.7,
+    flare: 0.35,
+    vignette: 0.28,
+    sunDisc: 0.45,
+    sunHaze: 0.6,
+    haze: 0.1,
+    snowfall: 0.85,
   },
   /** 平地赛道（黄昏柏油）：保留原来的黄昏色，只换成新的光照管线。 */
   dusk: {

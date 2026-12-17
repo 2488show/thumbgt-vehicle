@@ -17,6 +17,8 @@ import type { Post } from '../../Post';
 import { initQuality, onQualityChange, reportFrame, setQualityCap, visQuality, type VisQuality } from '../quality';
 import { FOG_SUN, FOG_SUN_COL, HFOG, installLookFog } from './fog';
 import { LOOKS, lookIdOf, type LookId, type LookPreset } from './presets';
+import { TrackSpline } from '../../../core/track/TrackSpline';
+import { villageSpans } from '../props/landmarks';
 import { applySkyPreset, buildSkyEnv, makeSkyMesh, makeSkyUniforms, type SkyUniforms } from './sky';
 
 export { LOOKS, lookIdOf, type LookId, type LookPreset } from './presets';
@@ -60,6 +62,10 @@ const NUM_KEYS = [
   'shafts',
   'flare',
   'vignette',
+  'sunDisc',
+  'sunHaze',
+  'haze',
+  'snowfall',
 ] as const;
 type NumKey = (typeof NUM_KEYS)[number];
 
@@ -78,6 +84,14 @@ class LookState {
     for (const k of NUM_KEYS) this.n[k] = p[k];
     this.lift.fromArray(p.lift);
     this.gain.fromArray(p.gain);
+  }
+  /** [气氛] 抄另一份。 */
+  copy(o: LookState): this {
+    for (const k of COLOR_KEYS) this.c[k].copy(o.c[k]);
+    for (const k of NUM_KEYS) this.n[k] = o.n[k];
+    this.lift.copy(o.lift);
+    this.gain.copy(o.gain);
+    return this;
   }
   /** 朝目标走 k（0..1）。 */
   toward(p: LookPreset, k: number): void {
@@ -102,11 +116,23 @@ const SHADOW: Record<VisQuality, { map: number; half: number; radius: number } |
 };
 
 let active: Look | null = null;
+/** [气氛] 当前飘雪的量（0 = 不下雪），随生态区过渡和木屋村混合变化。给 weather.ts。 */
+let snowfallNow = 0;
+/** [气氛] 0..1：车在木屋村里的程度。 */
+let villageNow = 0;
+export const lookSnowfall = (): number => snowfallNow;
+export const lookVillage = (): number => villageNow;
 
 export class Look {
   readonly skyUniforms: SkyUniforms = makeSkyUniforms();
   readonly sky: THREE.Mesh;
   private state: LookState;
+  /** [气氛] 实际写到灯 / 雾 / 后期的数值 = state 再朝木屋村混 villageK。 */
+  private eff: LookState;
+  /** [气氛] 木屋村路段中心线上的采样点（xz，每 8 m 一个）；空 = 这条路没有村子。 */
+  private villagePts: number[] = [];
+  /** [气氛] 0..1：车在村子里的程度（平滑过）。 */
+  private villageK = 0;
   private target: LookPreset;
   private id: LookId = 'autumn';
   private targetId: LookId = 'autumn';
@@ -129,6 +155,7 @@ export class Look {
     active = this;
     this.target = LOOKS.autumn;
     this.state = new LookState(this.target);
+    this.eff = new LookState(this.target);
     renderer.shadowMap.enabled = true;
     renderer.shadowMap.type = THREE.PCFShadowMap;
     // 离屏图里不做色调映射（后期里做）；直接画到屏幕的退路用 ACES。
@@ -200,8 +227,34 @@ export class Look {
       const mat = m.material as THREE.ShaderMaterial;
       if (mat && mat.isShaderMaterial && mat.side === THREE.BackSide && mat.uniforms && 'sunDir' in mat.uniforms) m.visible = false;
     });
+    // [气氛] 木屋村：沿村子路段每 8 m 取一个中心线点，车靠近时雾更暖更密、灯光晕更明显。
+    this.villagePts = [];
+    this.villageK = 0;
+    const spans = villageSpans(def);
+    if (spans.length) {
+      const spline = new TrackSpline(def);
+      for (const sp of spans) {
+        for (let s = sp.s0; s <= sp.s1; s += 8) {
+          const p = spline.sample(s).position;
+          this.villagePts.push(p.x, p.z);
+        }
+      }
+    }
     this.refreshEnv();
     this.apply();
+  }
+
+  /** [气氛] 车离木屋村路段的水平距离（米）；没有村子返回很大的数。 */
+  private villageDist(x: number, z: number): number {
+    const v = this.villagePts;
+    let best = 1e12;
+    for (let i = 0; i < v.length; i += 2) {
+      const dx = v[i] - x;
+      const dz = v[i + 1] - z;
+      const d = dx * dx + dz * dz;
+      if (d < best) best = d;
+    }
+    return Math.sqrt(best);
   }
 
   /** 长路换生态区（或任何时候换一套光）：几秒内平滑过渡。 */
@@ -238,7 +291,9 @@ export class Look {
 
   /** 把当前数值写到灯、雾、天空、后期。 */
   private apply(): void {
-    const s = this.state;
+    // [气氛] 木屋村混合（车在村子里 villageK → 1）。
+    const s = this.eff.copy(this.state);
+    if (this.villageK > 0.001) s.toward(LOOKS.village, this.villageK);
     const n = s.n;
     this.sun.color.copy(s.c.sunColor);
     this.sun.intensity = n.sunIntensity;
@@ -272,6 +327,8 @@ export class Look {
     u.uGround.value.copy(s.c.fogColor).multiplyScalar(0.55);
     u.uCloud.value = n.cloud;
     u.uSunDir.value.copy(this.sunDir);
+    u.uSunDisc.value = n.sunDisc;
+    u.uSunHaze.value = n.sunHaze;
     const g = this.post.grade;
     g.exposure = n.exposure;
     g.lift.copy(s.lift);
@@ -283,6 +340,9 @@ export class Look {
     g.bloomStrength = n.bloomStrength;
     g.shafts = n.shafts;
     g.flare = n.flare;
+    g.haze = n.haze;
+    snowfallNow = n.snowfall;
+    villageNow = this.villageK;
     this.post.vignette = n.vignette;
     this.post.sunColor.copy(s.c.sunColor);
   }
@@ -306,6 +366,11 @@ export class Look {
       }
     }
     this.skyUniforms.uTime.value = this.time;
+    // [气氛] 木屋村：离村子路段 25 m 以内算全进，90 m 以外算出村；dt = 0（固定机位）时直接到位。
+    if (this.villagePts.length) {
+      const want = 1 - THREE.MathUtils.smoothstep(this.villageDist(focus.x, focus.z), 25, 90);
+      this.villageK = dt > 0 ? this.villageK + (want - this.villageK) * (1 - Math.exp(-dt * 1.2)) : want;
+    } else this.villageK = 0;
     this.sky.position.copy(camera.position);
     // 高度雾的底：车下方 offset 米（山谷里的雾）。
     HFOG.x = focus.y - this.state.n.hfogOffset;

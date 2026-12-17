@@ -29,6 +29,8 @@ export interface GradeParams {
   bloomStrength: number;
   shafts: number;
   flare: number;
+  /** [气氛] 0..1：整体柔光（画面和自己 1/4 分辨率的模糊图混合，空气里一层发光的雾）。0 = 关。 */
+  haze: number;
 }
 
 export class Post {
@@ -71,6 +73,7 @@ export class Post {
     bloomStrength: 0.32,
     shafts: 0.5,
     flare: 0.4,
+    haze: 0,
   };
   /** Multisample count actually used (0 = none; edges smoothed in the pass instead). */
   readonly samples: number;
@@ -105,13 +108,15 @@ export class Post {
         uExp: { value: 1 },
         uSunUv: { value: this.sunUv },
         uAspect: { value: 1 },
+        uBloomK: { value: 1 },
+        uHaze: { value: 0 },
       },
       fragmentShader: /* glsl */ `
         precision highp float;
         varying vec2 vUv;
         uniform sampler2D tMap;
         uniform vec2 uTexel, uSunUv;
-        uniform float uThr, uExp, uAspect;
+        uniform float uThr, uExp, uAspect, uBloomK, uHaze;
         void main(){
           // 4×4 像素逐个取（采在像素中心，不依赖半浮点图的线性过滤，有的设备不支持），按亮度加权平均（Karis 平均）：
           // 轮毂、车漆上一两个像素的高光不会变成方形亮斑。
@@ -136,7 +141,8 @@ export class Post {
           vec2 sd = (vUv - uSunUv) * vec2(uAspect, 1.0);
           float near = exp(-dot(sd, sd) * 5.0);
           float sky = smoothstep(0.55, 1.4, l);
-          gl_FragColor = vec4(c * w, sky * near);
+          // [气氛] rgb = 泛光源 × 泛光强度 + 整体柔光（整幅画面 × haze，模糊后在合成里替换掉原图的同样一份）。
+          gl_FragColor = vec4(c * w * uBloomK + min(c, vec3(4.0)) * uHaze, sky * near);
         }`,
     });
     this.blurMat = new THREE.ShaderMaterial({
@@ -192,6 +198,7 @@ export class Post {
         tBloom: { value: this.qB.texture },
         tShaft: { value: this.qC.texture },
         uBloom: { value: 0 },
+        uHaze: { value: 0 },
         uShaft: { value: 0 },
         uFlare: { value: 0 },
         uBlur: { value: 0 },
@@ -213,7 +220,7 @@ export class Post {
         precision highp float;
         varying vec2 vUv;
         uniform sampler2D tMap, tBloom, tShaft;
-        uniform float uBlur, uVig, uAspect, uFlash, uBloom, uShaft, uFlare, uExp, uGamma, uSat, uCon;
+        uniform float uBlur, uVig, uAspect, uFlash, uBloom, uHaze, uShaft, uFlare, uExp, uGamma, uSat, uCon;
         uniform vec2 uCentre, uTexel, uSunUv;
         uniform vec3 uSunCol, uLift, uGain;
         vec3 base(vec2 uv){
@@ -278,7 +285,8 @@ export class Post {
           }
           c *= uExp;
           // 泛光 + 光柱 + 镜头光斑（HDR 里加，然后一起色调映射）。
-          c += texture2D(tBloom, vUv).rgb * uBloom;
+          // [气氛] 整体柔光：原图拿掉 haze 那一份，由模糊图（亮部提取里已经加进去）补回来，总亮度不变、画面变柔。
+          c = c * (1.0 - uHaze) + texture2D(tBloom, vUv).rgb * uBloom;
           if (uShaft > 0.001) {
             float sh = texture2D(tShaft, vUv).r;
             c += uSunCol * sh * uShaft;
@@ -381,6 +389,9 @@ export class Post {
       const thr = this.hdr ? g.bloomThreshold : Math.min(0.82, g.bloomThreshold);
       this.brightMat.uniforms.uThr.value = thr;
       this.brightMat.uniforms.uExp.value = g.exposure;
+      // [气氛] 泛光强度挪到亮部提取里乘（数学上和原来一样），这样同一张模糊图还能顺带装整体柔光。
+      this.brightMat.uniforms.uBloomK.value = g.bloomStrength;
+      this.brightMat.uniforms.uHaze.value = g.haze;
       this.pass(this.brightMat, this.qA);
       if (wantShafts) {
         const taps = q === 'high' ? 28 : 16;
@@ -405,7 +416,8 @@ export class Post {
       this.mat.uniforms.tBloom.value = this.qA.texture;
     }
     const u = this.mat.uniforms;
-    u.uBloom.value = effects ? g.bloomStrength : 0;
+    u.uBloom.value = effects ? 1 : 0;
+    u.uHaze.value = effects ? g.haze : 0;
     u.uShaft.value = wantShafts ? g.shafts * glow : 0;
     u.uFlare.value = effects ? g.flare * glow : 0;
     u.uBlur.value = this.blur;
