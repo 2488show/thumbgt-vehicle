@@ -9,6 +9,9 @@ import { loadTex, onTexReady } from '../tex';
 import { CLOUD_GLSL, CS, getCloudNoise } from '../look/cloudShadow';
 
 export const hazeUniform = { value: new THREE.Color(0xd8cbb4) };
+/** [天] 调参：远山雾化倍率（1 = 表里的值；>1 更淡更蓝，<1 更清楚）。合并时接 TUNABLES 的 mountain.haze。 */
+export const mountainHazeK = { value: 1 };
+if (typeof window !== 'undefined') (window as unknown as { __mountainHaze: typeof mountainHazeK }).__mountainHaze = mountainHazeK;
 
 export interface RingOpts {
   radius: number;
@@ -72,6 +75,7 @@ const HAZE_FRAG = /* glsl */ `
 varying vec3 vMtWorld;
 ${CLOUD_GLSL}
 uniform vec3 uHaze;
+uniform float uHazeK;
 uniform sampler2D tBand;
 uniform float uBandOn;
 varying float vHaze;
@@ -90,6 +94,7 @@ export const mountainMaterial = (): THREE.MeshBasicMaterial => {
   });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uHaze = hazeUniform;
+    sh.uniforms.uHazeK = mountainHazeK;
     sh.uniforms.tBand = { value: band };
     sh.uniforms.uBandOn = bandOn;
     CS.tCloudNoise.value = getCloudNoise();
@@ -115,7 +120,7 @@ export const mountainMaterial = (): THREE.MeshBasicMaterial => {
       .replace('#include <color_fragment>', `#include <color_fragment>
   // [天] 云影落在远山上：一块块缓慢移动的暗斑（只压暗本色，雾照样盖上去，所以越远越淡）
   diffuseColor.rgb *= mix( 1.0, cloudShadowAt( vMtWorld ), 0.85 );
-  diffuseColor.rgb = mix(diffuseColor.rgb, uHaze, vHaze);`);
+  diffuseColor.rgb = mix(diffuseColor.rgb, uHaze, clamp( vHaze * uHazeK, 0.0, 1.0 ));`);
   };
   mat.customProgramCacheKey = () => 'scene-mountain-v7';
   return mat;

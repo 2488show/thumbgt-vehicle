@@ -31,6 +31,7 @@ export interface SkyUniforms {
   uCum: { value: number };
   uCirrus: { value: number };
   uDeck: { value: number };
+  uGlare: { value: number };
 }
 
 /**
@@ -69,6 +70,8 @@ export const SKY_TUNE = {
   cloudSpeed: 1,
   /** 地面云影强度倍率 */
   cloudShadow: 1,
+  /** 日轮眩光（六芒）倍率 */
+  glare: 1,
 };
 // 调试 / 截图用：window.__skyTune.cloudShadow = 2 等（只读写上面三个倍率，不影响玩法）
 if (typeof window !== 'undefined') (window as unknown as { __skyTune: typeof SKY_TUNE }).__skyTune = SKY_TUNE;
@@ -138,6 +141,7 @@ export const syncSkyExtras = (u: SkyUniforms, dt: number, live: boolean): void =
   u.uCum.value = Math.min(1.2, _ex.cum * amt);
   u.uCirrus.value = _ex.cirrus * Math.min(1.5, amt);
   u.uDeck.value = Math.min(1, _ex.deck * amt);
+  u.uGlare.value = SKY_TUNE.glare;
   if (!live) return;
   CS.uCsThresh.value = coverToThresh(_ex.cover * amt);
   CS.uCsSun.value.copy(u.uSunDir.value);
@@ -166,6 +170,7 @@ export const makeSkyUniforms = (): SkyUniforms => ({
   uCum: { value: EXTRA_BASE.cum },
   uCirrus: { value: EXTRA_BASE.cirrus },
   uDeck: { value: 0 },
+  uGlare: { value: 1 },
   // 云噪声和风、云量门槛：和地面云影共用同一组 uniform 对象（改一处都生效）
   tCloudNoise: (CS.tCloudNoise.value = getCloudNoise(), CS.tCloudNoise),
   uCsWind: CS.uCsWind,
@@ -208,7 +213,7 @@ void main() {
  */
 const SKY_FRAG = /* glsl */ `
 uniform vec3 uZenith, uMid, uHorizon, uHorizonSun, uHalo, uSunCol, uCloudCol, uGround, uSunDir, uCloudShade;
-uniform float uCloud, uSunDisc, uSunHaze, uTime, uCum, uCirrus, uDeck;
+uniform float uCloud, uSunDisc, uSunHaze, uTime, uCum, uCirrus, uDeck, uGlare;
 varying vec3 vDir;
 ${CLOUD_GLSL}
 vec4 tn( vec2 uv ) { return texture2D( tCloudNoise, uv ); }
@@ -331,7 +336,7 @@ void main() {
     vec3 t = d - uSunDir * sunDot;
     float ang = atan( dot( t, b2 ), dot( t, b1 ) );
     float ray = pow( abs( cos( ang * 3.0 ) ), 60.0 );
-    c += uSunCol * ray * pow( a, 900.0 ) * 1.6 * uSunDisc * clear;
+    c += uSunCol * ray * pow( a, 900.0 ) * 1.6 * uGlare * uSunDisc * clear;
   }
 #endif
   c += uSunCol * pow( a, 600.0 ) * 3.0 * uSunDisc * clear;
