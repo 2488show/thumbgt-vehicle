@@ -30,6 +30,7 @@ import type { CarState, SurfaceType, World } from '../core/types';
 import { ARC } from '../physics/CarSim';
 import { events } from '../core/events';
 import { AudioBank, LoopSet } from './audio/assets';
+export { AudioBank } from './audio/assets';
 import { CODRIVER, CodriverVoice } from './audio/Codriver';
 import type { Pacenote } from '../race/Pacenotes';
 import type { TrackSpline } from '../core/track/TrackSpline';
@@ -609,7 +610,7 @@ export class Sound {
   /** [界声] Unsubscribe from the event bus (boost strip, landing) for the race in progress. */
   private offs: (() => void)[] = [];
   /** [报告 8] Recorded assets (empty until public/assets/audio/manifest.json lists some), their loops, the co-driver. */
-  readonly bank = new AudioBank();
+  bank = new AudioBank();
   private loops: LoopSet | null = null;
   private codriver: CodriverVoice | null = null;
   private pace: { notes: Pacenote[]; track: TrackSpline } | null = null;
@@ -629,8 +630,17 @@ export class Sound {
       }
       this.attach(this.live);
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) this.releasePhone();
+        if (document.hidden) {
+          this.releasePhone();
+          this.codriver?.reset();
+        }
       });
+      // [报告 8] iOS lets speech synthesis talk only after a first utterance from a tap: an empty one here.
+      try {
+        if ('speechSynthesis' in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+      } catch {
+        /* no speech: the pacenotes stay text only */
+      }
     }
     // 'interrupted' is what iPhones report after a call or a switch of app.
     if (this.live.state !== 'running') void this.live.resume().catch(() => undefined);
@@ -1766,11 +1776,12 @@ export class Sound {
    * second, exactly as the game would. `groups` lists the mixer groups to keep (all when omitted). Returns the mono
    * mix and the one-shot events with their times.
    */
-  static async renderScript(spec: CarSpec, frames: SoundFrame[], fps: number, groups?: SoundGroup[]): Promise<{ samples: Float32Array; events: SoundEvent[] }> {
+  static async renderScript(spec: CarSpec, frames: SoundFrame[], fps: number, groups?: SoundGroup[], bank?: AudioBank): Promise<{ samples: Float32Array; events: SoundEvent[] }> {
     const sr = 44100;
     const seconds = frames.length / fps + 0.5;
     const off = new OfflineAudioContext(1, Math.floor(sr * seconds), sr);
     const snd = new Sound();
+    if (bank) snd.bank = bank;
     snd.volume = 1;
     snd.attach(off);
     if (groups) for (const g of GROUPS) snd.setGroup(g, groups.includes(g) ? 1 : 0);

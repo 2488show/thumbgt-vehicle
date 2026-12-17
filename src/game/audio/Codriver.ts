@@ -1,14 +1,15 @@
 /**
  * 领航员语音（报告 8）：把 Pacenotes.ts 生成的路书念出来。
  *
- * 拼接方案：按「词片段」录音（cd_zuo = 左、cd_3 = 三、cd_jie = 接 ……，见 FRAGMENTS），一句话 = 若干片段按顺序
+ * 拼接方案：按「词片段」录音（cd_zuo = 左、cd_n3 = 三、cd_jie = 接 ……，见 FRAGMENTS），一句话 = 若干片段按顺序
  * 接着放，片段之间留 GAP 秒。片段素材放在 public/assets/audio/（文件名 cd_<id>.mp3，可带 _1 _2 变体）。
  *
  * 占位：一句话里有任何一个片段没有素材，就整句改用浏览器语音合成（speechSynthesis，中文语音）；浏览器没有中文语音
  * 就不出声，只靠 HUD 上已有的路书文字。
  *
  * 时机：车到路书点的距离 ≤ max(MIN_REACH, 车速 × 提前秒数) 时念（默认提前 2.6 秒）；45 米内紧跟的下一条用「接」连成一句；
- * 这一条之后到下一条还有 70 米以上，句尾加距离（一百、两百……，超过 600 米说「长直道」）。
+ * 这一条之后到下一条还有 70 米以上，句尾加距离（八十、一百、两百……就近取整，超过 600 米说「长直道」）。
+ * 注意：片段 id 不能是纯数字（文件名末尾的 _数字 表示变体），所以「三」是 n3。
  * 同一时间只念一句：前一句没念完，新句子排队（最多 2 句，再多丢最早的）；轮到它时如果离路书点不到 0.7 秒（或已经开过），丢掉。
  */
 import type { Pacenote } from '../../race/Pacenotes';
@@ -19,12 +20,12 @@ import type { AudioBank } from './assets';
 export const FRAGMENTS: { id: string; text: string; reserved?: boolean }[] = [
   { id: 'zuo', text: '左' },
   { id: 'you', text: '右' },
-  { id: '1', text: '一' },
-  { id: '2', text: '二' },
-  { id: '3', text: '三' },
-  { id: '4', text: '四' },
-  { id: '5', text: '五' },
-  { id: '6', text: '六' },
+  { id: 'n1', text: '一' },
+  { id: 'n2', text: '二' },
+  { id: 'n3', text: '三' },
+  { id: 'n4', text: '四' },
+  { id: 'n5', text: '五' },
+  { id: 'n6', text: '六' },
   { id: 'fajia', text: '发卡' },
   { id: 'chang', text: '长' },
   { id: 'jie', text: '接' },
@@ -46,7 +47,7 @@ export const FRAGMENTS: { id: string; text: string; reserved?: boolean }[] = [
   { id: 'huibaiyou', text: '回柏油' },
   { id: 'zuobanbian', text: '左半边' },
   { id: 'youbanbian', text: '右半边' },
-  { id: 'd50', text: '五十' },
+  { id: 'd50', text: '五十', reserved: true },
   { id: 'd80', text: '八十' },
   { id: 'd100', text: '一百' },
   { id: 'd150', text: '一百五' },
@@ -82,7 +83,6 @@ const DIST: [number, string][] = [
   [150, 'd150'],
   [100, 'd100'],
   [80, 'd80'],
-  [50, 'd50'],
 ];
 
 /** 一条路书 → 片段 id 列表。 */
@@ -92,7 +92,7 @@ export const tokensOf = (n: Pacenote): string[] => {
     case 'corner':
       t.push(n.dir > 0 ? 'zuo' : 'you');
       if (n.grade === 0) t.push('fajia');
-      else t.push(String(Math.min(6, Math.max(1, n.grade))));
+      else t.push(`n${Math.min(6, Math.max(1, n.grade))}`);
       if (/长$/.test(n.text)) t.push('chang');
       break;
     case 'crest': {
@@ -128,8 +128,9 @@ export const tokensOf = (n: Pacenote): string[] => {
 export const distanceToken = (d: number): string | null => {
   if (d > 600) return 'changzhi';
   if (d < 70) return null;
-  for (const [m, id] of DIST) if (d >= m) return id;
-  return null;
+  // 就近取整（75 米报「八十」，不报成更小的数）。
+  for (const [m, id] of DIST) if (d >= m * 0.9) return id;
+  return 'd80';
 };
 
 export interface Call {
@@ -223,6 +224,8 @@ export class CodriverVoice {
   private voice: SpeechSynthesisVoice | null | undefined = undefined;
   private sources = new Set<AudioBufferSourceNode>();
   log: CodriverLog[] | null = null;
+  /** 过时丢掉的句子数（离线检查看）。 */
+  dropped = 0;
   /** 没有素材、浏览器语音合成也不可用：只显示文字（HUD 已经在显示）。 */
   textOnly = false;
 
@@ -309,7 +312,7 @@ export class CodriverVoice {
     if (!live) return;
     for (const c of p.update(s, v)) {
       this.queue.push(c);
-      if (this.queue.length > QUEUE) this.queue.shift();
+      if (this.queue.length > QUEUE) this.queue.shift(), this.dropped++;
     }
     if (this.speaking) {
       this.speechTimer -= dt;
@@ -318,7 +321,10 @@ export class CodriverVoice {
     if (this.speaking || this.ctx.currentTime < this.busyUntil) return;
     while (this.queue.length) {
       const c = this.queue.shift() as Call;
-      if (!p.fresh(c, s, v)) continue;
+      if (!p.fresh(c, s, v)) {
+        this.dropped++;
+        continue;
+      }
       this.say(c);
       break;
     }
