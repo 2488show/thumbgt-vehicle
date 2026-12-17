@@ -66,6 +66,9 @@ const NUM_KEYS = [
   'sunHaze',
   'haze',
   'snowfall',
+  'lutAutumn',
+  'lutSnow',
+  'lutVillage',
 ] as const;
 type NumKey = (typeof NUM_KEYS)[number];
 
@@ -168,6 +171,7 @@ export class Look {
     sun.shadow.bias = -0.0004;
     sun.shadow.normalBias = 0.04;
     scene.add(sun.target);
+    post.sunLight = sun; // [镜头] 体积光读太阳的阴影贴图
     initQuality(qualitySetting);
     this.applyQuality(visQuality());
     onQualityChange((q) => this.applyQuality(q));
@@ -345,6 +349,9 @@ export class Look {
     villageNow = this.villageK;
     this.post.vignette = n.vignette;
     this.post.sunColor.copy(s.c.sunColor);
+    // [镜头] 调色查找表权重、体积光用的太阳方向。
+    this.post.lutW.set(n.lutAutumn, n.lutSnow, n.lutVillage);
+    this.post.sunDirWorld.copy(this.sunDir);
   }
 
   /**
@@ -375,8 +382,23 @@ export class Look {
     // 高度雾的底：车下方 offset 米（山谷里的雾）。
     HFOG.x = focus.y - this.state.n.hfogOffset;
     this.apply();
+    this.focusLens(dt, camera, focus);
     this.placeShadow(camera, focus);
     this.placeSun(camera);
+  }
+
+  /**
+   * [镜头] 景深对焦：追车时对焦在车上（镜头到车的距离），车内视角（镜头离车中心 < 2.5 m）对焦到风挡外。
+   * 平滑约 0.15 s；dt = 0（固定机位）时直接到位。贴地雾层的高度跟着车。
+   */
+  private focusLens(dt: number, camera: THREE.Camera, focus: THREE.Vector3): void {
+    camera.getWorldPosition(_v1);
+    const dist = _v1.distanceTo(focus);
+    const ck = dist < 2.5 ? 1 : 0;
+    const k = dt > 0 ? 1 - Math.exp(-dt * 7) : 1;
+    this.post.focusDist += (dist - this.post.focusDist) * k;
+    this.post.cockpitK += (ck - this.post.cockpitK) * (dt > 0 ? 1 - Math.exp(-dt * 10) : 1);
+    this.post.groundY = focus.y;
   }
 
   private placeShadow(camera: THREE.Camera, focus: THREE.Vector3): void {
