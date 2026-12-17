@@ -217,6 +217,12 @@ export interface CarView {
   setDirt?(mud: number, snow: number): void;
   /** [D 第四轮] 车漆动态反射、脏污的状态（调试用）。 */
   surface?: CarSurface;
+  /** [特效 8] 两个尾灯灯组中心（车身坐标，左、右），加速效果从这里出发。 */
+  tailLamps?: THREE.Vector3[];
+  /** [特效 8] 尾灯 i 现在的世界坐标（跟着这一帧的车身侧倾、俯仰；在 update 之后调）。 */
+  tailLampWorld?(i: number, out: THREE.Vector3): THREE.Vector3;
+  /** [特效 8] 尾灯额外亮度倍数（1 = 平时；加速放能时 4–6 倍，HDR 给泛光抓）。 */
+  setTailBoost?(mult: number): void;
   dispose(): void;
 }
 
@@ -871,6 +877,8 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
   const decal = new Batch();
   const lampF = new Batch();
   const lampR = new Batch();
+  /** [特效 8] 尾灯灯组中心（车身坐标）。 */
+  const tailPts: THREE.Vector3[] = [];
   const glass = new Batch();
   const interior = new Batch();
   const crew = new Batch();
@@ -1533,6 +1541,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
       const gq = new THREE.PlaneGeometry(xt * 0.62, 0.26);
       gq.rotateY(Math.PI);
       glowRear.geo(gq, 0xffffff, mat(fpt(false, sd * xt * 0.76, (yT0 + yT1) / 2, 0.025)));
+      tailPts.push(fpt(false, sd * xt * 0.8, (yT0 + yT1) / 2, 0.02));
     }
     glowRear.geo(new THREE.PlaneGeometry(xt * 1.2, 0.09).rotateY(Math.PI), 0xffffff, mat(fpt(false, 0, yBar, 0.025)));
     // 车标：抽象几何形（不是任何真实品牌），两道嵌套的山形折线，亮金属色，在灯条下面正中。
@@ -1610,6 +1619,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
         const gq = new THREE.PlaneGeometry((hi - lo) * 1.6, (ly1 - ly0) * 3.2);
         gq.rotateY(Math.PI);
         glowRear.geo(gq, 0xffffff, mat(V((lo + hi) / 2, (ly0 + ly1) / 2, zT - 0.025)));
+        tailPts.push(V((lo + hi) / 2, (ly0 + ly1) / 2, zT - 0.02));
       }
       if (st.lamps === 'round') {
         for (const f of [0.3, 0.72]) disc(lampR, false, lo + (hi - lo) * f, (ly0 + ly1) / 2, zT - 0.006, (ly1 - ly0) * 0.48, 0xff2a1a, 14);
@@ -2256,12 +2266,15 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
   const spinQ = new THREE.Quaternion();
   let lit = true;
   let braking = false;
+  let tailMult = 1;
   // 灯是 HDR 亮度（>1），后期泛光只抓这些和太阳、雪面高光。射灯和前灯另有一层朝前的光晕片。
   const applyLamps = (): void => {
     lampFMat.color.setScalar(lit ? LAMP.front : 0.45);
-    lampRMat.color.setScalar(braking ? LAMP.brake : lit ? LAMP.tail : 0.4);
+    // [特效 8] 加速：灯本体按倍数冲高（刹车灯亮度为底，回旋镖形状仍是灯本身画出来的），光晕片只涨一半，免得糊成一团。
+    const tb = tailMult > 1.01 ? LAMP.tail * tailMult : 0;
+    lampRMat.color.setScalar(Math.max(tb, braking ? LAMP.brake : lit ? LAMP.tail : 0.4));
     glowF.visible = lit;
-    glowMatR.uniforms.uStrength.value = braking ? LAMP.glowBrake : LAMP.glowTail;
+    glowMatR.uniforms.uStrength.value = (braking ? LAMP.glowBrake : LAMP.glowTail) * (1 + (tailMult - 1) * 0.5);
   };
   applyLamps();
 
@@ -2332,6 +2345,18 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
       surf.setDirt(m, sn);
     },
     surface: surf,
+    tailLamps: tailPts,
+    tailLampWorld(i: number, out: THREE.Vector3): THREE.Vector3 {
+      const p = tailPts[i] ?? tailPts[0];
+      if (!p) return out.set(0, 0.8, -2).applyQuaternion(root.quaternion).add(root.position);
+      return out.copy(p).applyEuler(body.rotation).add(body.position).applyQuaternion(root.quaternion).add(root.position);
+    },
+    setTailBoost(mult: number): void {
+      const m = Math.max(1, mult);
+      if (Math.abs(m - tailMult) < 0.01) return;
+      tailMult = m;
+      applyLamps();
+    },
     dispose(): void {
       surf.dispose();
       for (const m of meshes) m.geometry.dispose();

@@ -393,12 +393,18 @@ export class Fx {
           uDepth: { value: null },
           uDepthNF: { value: new THREE.Vector2(0.1, 1000) },
           uSoft: { value: new THREE.Vector3(FX_SOFT.k, FX_SOFT.min, FX_SOFT.max) },
+          // [特效 8] 尾灯照尘雾：两个尾灯的位置、朝后的方向、颜色 × 强度。
+          uTailA: { value: new THREE.Vector3() },
+          uTailB: { value: new THREE.Vector3() },
+          uTailBack: { value: new THREE.Vector3(0, 0, -1) },
+          uTailCol: { value: new THREE.Color(0, 0, 0) },
         },
       ]),
       vertexShader: /* glsl */ `
         attribute vec3 iPos; attribute vec3 iData; attribute vec3 iTint; attribute vec4 iExtra;
         uniform vec3 uAmb; uniform vec3 uSun; uniform vec3 uSunDir; uniform vec2 uNear; uniform vec3 uSoft;
-        varying vec4 vClip; varying float vSoftD;
+        uniform vec3 uTailA; uniform vec3 uTailB; uniform vec3 uTailBack; uniform vec3 uTailCol;
+        varying vec4 vClip; varying float vSoftD; varying vec3 vTail;
         varying vec2 vUv; varying vec3 vTint; varying vec3 vSunC; varying vec3 vRim; varying float vA; varying float vGlow; varying float vFogDepth;
         varying float vH; varying float vSoft;
         void main(){
@@ -425,6 +431,16 @@ export class Fx {
           // 这个角在世界里的高度（视图矩阵的旋转部分转置回去）。
           vec3 wOff = transpose(mat3(viewMatrix)) * vec3(p, 0.0);
           vH = iPos.y + wOff.y - iExtra.z;
+          // [特效 8] 尾灯点光：车尾后方的尘雾朝灯的一侧染红（灯朝后照，前面不照）。
+          vTail = vec3(0.0);
+          if (mode < 0.5 && uTailCol.r > 0.001) {
+            vec3 wp = iPos + wOff;
+            vec3 dA = wp - uTailA; vec3 dB = wp - uTailB;
+            float lA = dot(dA, dA); float lB = dot(dB, dB);
+            float cA = smoothstep(-0.25, 0.5, dot(dA, uTailBack) * inversesqrt(lA + 1e-4));
+            float cB = smoothstep(-0.25, 0.5, dot(dB, uTailBack) * inversesqrt(lB + 1e-4));
+            vTail = uTailCol * (cA / (1.0 + lA * 0.9) + cB / (1.0 + lB * 0.9));
+          }
           vSoft = mode < 0.5 ? max(0.25, size * 0.22) : 0.0;
           vClip = gl_Position;
           vSoftD = mode < 0.5 ? clamp(size * uSoft.x, uSoft.y, uSoft.z) : 0.0;
@@ -452,7 +468,7 @@ export class Fx {
       fragmentShader: /* glsl */ `
         uniform sampler2D map; varying vec2 vUv; varying vec3 vTint; varying vec3 vSunC; varying vec3 vRim; varying float vA; varying float vGlow; varying float vFogDepth;
         varying float vH; varying float vSoft;
-        varying vec4 vClip; varying float vSoftD;
+        varying vec4 vClip; varying float vSoftD; varying vec3 vTail;
         #ifdef SOFT_DEPTH
           #include <packing>
           uniform sampler2D uDepth; uniform vec2 uDepthNF;
@@ -483,6 +499,8 @@ export class Fx {
           // 图集 rgb 是团内明暗：天光照满，太阳按明暗照；薄的边缘透光（逆光时发亮）。
           vec3 c = t.rgb * vTint + vSunC * (t.r * t.r * 1.15);
           c += vRim * (0.35 + 1.6 * (1.0 - t.a));
+          // [特效 8] 尾灯照到的一侧（团的亮面多吃一点，薄边透光）。
+          c += vTail * (0.45 + 0.55 * t.r + 0.6 * (1.0 - t.a));
           float fogF = 0.0;
           #ifdef USE_FOG
             #ifdef FOG_EXP2
@@ -806,6 +824,18 @@ export class Fx {
     this.boostK = Math.max(this.boostK, k);
     this.boostSustain = 0.6 + 0.35 * charge;
     void car;
+  }
+
+  /** [特效 8] 车尾附近的扬尘 / 雪雾量（0..1 左右，平滑过），尾灯光雾的浓淡跟着它。 */
+  dustNear = 0;
+
+  /** [特效 8] 尾灯照尘雾（tailBoost 每帧给）：两个尾灯的世界坐标、朝后的方向、颜色 × 强度（全黑 = 不照）。 */
+  setTailLight(a: THREE.Vector3, b: THREE.Vector3, back: THREE.Vector3, col: THREE.Color): void {
+    const u = this.pMat.uniforms;
+    (u.uTailA.value as THREE.Vector3).copy(a);
+    (u.uTailB.value as THREE.Vector3).copy(b);
+    (u.uTailBack.value as THREE.Vector3).copy(back);
+    (u.uTailCol.value as THREE.Color).copy(col);
   }
 
   /** [特效 8] 加速的程度（0..1，放能后保持、结束后衰减），尾灯效果读它。 */
@@ -1206,6 +1236,10 @@ export class Fx {
     const D = this.iData.array as Float32Array;
     const T = this.iTint.array as Float32Array;
     const E = this.iExtra.array as Float32Array;
+    // [特效 8] 车尾后方 7 m 内的烟尘量（团大小 × 不透明度之和）。
+    const tx = player.position.x - Math.sin(yawOfQ(player.quaternion)) * 3.5;
+    const tz = player.position.z - Math.cos(yawOfQ(player.quaternion)) * 3.5;
+    let dust = 0;
     for (const p of this.parts) {
       const f = p.age / p.life;
       let s: number;
@@ -1230,6 +1264,7 @@ export class Fx {
       T[n * 3] = p.r;
       T[n * 3 + 1] = p.g;
       T[n * 3 + 2] = p.b;
+      if (p.mode === MODE_PUFF && (p.x - tx) ** 2 + (p.z - tz) ** 2 < 49) dust += a * s;
       E[n * 4] = a;
       E[n * 4 + 1] = p.mode;
       E[n * 4 + 2] = p.gy;
@@ -1237,6 +1272,7 @@ export class Fx {
       n++;
     }
     this.pGeo.instanceCount = n;
+    this.dustNear += (Math.min(1.2, dust / 40) - this.dustNear) * Math.min(1, dt * 3);
     this.iPos.needsUpdate = true;
     this.iData.needsUpdate = true;
     this.iTint.needsUpdate = true;

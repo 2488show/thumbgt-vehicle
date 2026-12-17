@@ -28,6 +28,7 @@ import { buildCarMesh, shadowTexture, type CarView } from './CarMesh';
 import { CockpitRig } from './CockpitRig';
 import { Controls } from './Controls';
 import { Fx, SPRITE } from './Fx';
+import { TailBoost } from './vis/fx/tailBoost';
 import { Hud, formatTime } from './Hud';
 import { Menu } from './Menu';
 import { Sound } from './Sound';
@@ -72,6 +73,8 @@ export class Game {
   private readonly hud: Hud;
   private readonly menu: Menu;
   private readonly fx = new Fx();
+  /** [特效 8] 加速效果：尾灯爆亮、光雾、尾焰拖影、热浪（vis/fx/tailBoost.ts）。 */
+  private readonly tail = new TailBoost(this.camera);
   private trackDef = COURSES[0];
   private spline!: TrackSpline;
   private trackScene!: TrackScene;
@@ -152,7 +155,7 @@ export class Game {
     this.post = new Post(this.renderer);
     this.chase = new Camera(this.camera, this.post, this.fx); // [丙]
 
-    this.scene.add(this.sessionGroup, this.fx.group);
+    this.scene.add(this.sessionGroup, this.fx.group, this.tail.group);
     // [光] 灯、天空、雾、阴影、调色、画质档都交给 Look（src/game/vis/look）。
     const hemi = new THREE.HemisphereLight(0xbcd4ee, 0x6e5c44, 1.25);
     this.hemi = hemi;
@@ -481,6 +484,7 @@ export class Game {
     this.world = null;
     this.aiIds = [];
     this.fx.reset(0);
+    this.tail.reset();
   }
 
   private async startRace(): Promise<void> {
@@ -573,6 +577,7 @@ export class Game {
     }
     this.wallCooldown = cars.map(() => 0);
     this.fx.reset(cars.length);
+    this.tail.reset();
     this.driftTotal = 0;
     this.driftLive = 0;
     this.resultsAt = -1;
@@ -964,8 +969,35 @@ export class Game {
     this.look.update(dt, this.camera, this.sunFocus); // [光]
     this.weather.update(this.phase === 'paused' ? 0 : dt, this.camera); // [气氛] 飘雪
     this.post.sunGlow = this.computeSunBloom();
+    this.updateTail(dt);
     this.cockpitRig?.renderMirrors(this.renderer, this.scene);
     this.post.render(this.scene, this.camera);
+  }
+
+  /** [特效 8] 尾灯加速效果：读 Fx 的加速程度和扬尘，写尾灯亮度、光雾、拖尾、粒子染红、后期热浪和车内红光。 */
+  private updateTail(dt: number): void {
+    const world = this.world;
+    const me = world?.cars[world.playerCarId];
+    const live = !!world && !!me && (this.phase === 'race' || this.phase === 'paused') && world.race.phase !== 'formation' && world.race.phase !== 'lights' && world.race.phase !== 'idle';
+    if (world && me) {
+      this.camera.updateMatrixWorld();
+      this.tail.update({
+        dt: this.phase === 'paused' ? 0 : dt,
+        car: me,
+        view: this.views[world.playerCarId],
+        boost: this.fx.boostLevel,
+        since: this.fx.sinceBoost,
+        dust: this.fx.dustNear,
+        cockpit: this.chase.getViewMode() === 'cockpit',
+        live,
+        camera: this.camera,
+        scene: this.scene,
+      });
+    } else this.tail.update({ dt, car: null as unknown as CarState, view: undefined, boost: 0, since: 99, dust: 0, cockpit: false, live: false, camera: this.camera, scene: this.scene });
+    const o = this.tail.out;
+    this.fx.setTailLight(o.lampA, o.lampB, o.back, o.light);
+    this.post.heat.copy(o.heat);
+    this.post.edgeTint.copy(o.edge);
   }
 
   /** [光] 逆光程度（Look.update 里已经算好太阳在屏幕上的位置）。 */
@@ -1214,6 +1246,9 @@ export class Game {
     visualTest(mode: string): string[];
     setVisualShot(name: string): void;
     renderEngine(id: string, rpm: number, throttle: number, boost: number): Promise<Float32Array>;
+    tail: TailBoost['stats'];
+    forceBoost(charge?: number): void;
+    emit(name: string, payload: unknown): void;
   } {
     const info = this.renderer.info.render;
     return {
@@ -1242,6 +1277,18 @@ export class Game {
         this.applyVisualShot(name);
       },
       renderEngine: (id: string, rpm: number, throttle: number, boost: number) => Sound.renderEngine(specOf(id), rpm, throttle, boost),
+      tail: this.tail.stats,
+      // [特效 8] 测试 / 截图：玩家车立刻放一次能（和开进加速带一样：物理推力、事件、震动、镜头冲击、尾灯）。
+      forceBoost: (charge = 3) => {
+        const w = this.world;
+        const pc = w && (this.physics as unknown as { cars?: { state: CarState; boostTimer: number; boostLevel: number }[] } | null)?.cars?.find((c) => c.state.id === w.playerCarId);
+        if (!w || !pc) return;
+        pc.boostLevel = Math.max(pc.boostLevel, 0.9 * (1 + 0.35 * Math.max(0, charge - 1)));
+        pc.boostTimer = Math.max(pc.boostTimer, 0.9 + 0.45 * charge);
+        events.emit('car:boost-zone', { carId: w.playerCarId, charge });
+      },
+      // [特效 8] 测试：发一个游戏事件（比如 car:landing），确认界面不再弹字。
+      emit: (name: string, payload: unknown) => (events.emit as (n: string, p: unknown) => void)(name, payload),
     };
   }
 }
