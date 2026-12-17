@@ -1,0 +1,163 @@
+[
+  {
+    "name": "dirt_road",
+    "size": 1024,
+    "files": {
+      "color": "dirt_road_color.webp",
+      "normal": "dirt_road_normal.webp",
+      "rough": "dirt_road_rough.webp"
+    },
+    "model": "Poly Haven sandy_gravel_02 + red_mud_stones + Stylized Python PBR Pipeline",
+    "license": "CC0-1.0",
+    "prompt": "Compacted reddish-ochre rally dirt (#9a6444-#b07650) with fine gravel and subtle dry cracks, no ruts",
+    "seed": 101
+  },
+  {
+    "name": "dirt_rut",
+    "size": 1024,
+    "files": {
+      "color": "dirt_rut_color.webp",
+      "normal": "dirt_rut_normal.webp"
+    },
+    "model": "Derived from dirt_road + Procedural Periodic Tire Rut Carver",
+    "license": "CC0-1.0",
+    "prompt": "Reddish-ochre rally dirt with twin parallel darker vertical tire ruts (width ~1/6 each)",
+    "seed": 102
+  },
+  {
+    "name": "grass_verge",
+    "size": 1024,
+    "files": {
+      "color": "grass_verge_color.webp",
+      "normal": "grass_verge_normal.webp"
+    },
+    "model": "Poly Haven leafy_grass + Stylized Python Palette Calibration",
+    "license": "CC0-1.0",
+    "prompt": "Olive yellow-green short roadside grass (#8a8540/#a5904a) mixed with dry golden tufts (#c9994a) and autumn leaves",
+    "seed": 103
+  },
+  {
+    "name": "forest_floor",
+    "size": 1024,
+    "files": {
+      "color": "forest_floor_color.webp",
+      "normal": "forest_floor_normal.webp"
+    },
+    "model": "gemini-nano-banana-3 + Laplacian Seamless Python Pipeline",
+    "license": "Generated AI Asset + Custom Post-Process",
+    "prompt": "Stylized top-down pine forest floor with pine needles, autumn leaves, twigs, dark-green moss patches and ochre soil",
+    "seed": 104
+  },
+  {
+    "name": "rock",
+    "size": 1024,
+    "files": {
+      "color": "rock_color.webp",
+      "normal": "rock_normal.webp",
+      "rough": "rock_rough.webp"
+    },
+    "model": "Poly Haven rock_face_03 + Stylized Python PBR Pipeline",
+    "license": "CC0-1.0",
+    "prompt": "Warm-grey faceted cliff rock (#8a8278) with clean sedimentary layers and crevices",
+    "seed": 105
+  },
+  {
+    "name": "snow_road",
+    "size": 1024,
+    "files": {
+      "color": "snow_road_color.webp",
+      "normal": "snow_road_normal.webp",
+      "rough": "snow_road_rough.webp"
+    },
+    "model": "Procedural Periodic Painterly Snow Generator (Fourier FBM)",
+    "license": "CC0-1.0",
+    "prompt": "Compacted winter rally snow road (#e9eef5 white) with subtle cool-blue compressed micro-recesses (#9db3d2)",
+    "seed": 106
+  },
+  {
+    "name": "snow_field",
+    "size": 1024,
+    "files": {
+      "color": "snow_field_color.webp",
+      "normal": "snow_field_normal.webp"
+    },
+    "model": "Procedural Periodic Painterly Wind-Rippled Snow Generator",
+    "license": "CC0-1.0",
+    "prompt": "Smooth soft off-road snow (#e9eef5) with gentle periodic wind-blown snow ripples (#b8cae2)",
+    "seed": 107
+  },
+  {
+    "name": "ice",
+    "size": 1024,
+    "files": {
+      "color": "ice_color.webp",
+      "normal": "ice_normal.webp",
+      "rough": "ice_rough.webp"
+    },
+    "model": "Procedural Periodic Translucent Ice Generator (Voronoi Cracks + FBM)",
+    "license": "CC0-1.0",
+    "prompt": "Translucent deep blue-grey frozen road ice (#6d88a8-#a4bdd8) with white fracture cracks, micro-bubbles and stud scratches",
+    "seed": 108
+  },
+  {
+    "name": "asphalt",
+    "size": 1024,
+    "files": {
+      "color": "asphalt_color.webp",
+      "normal": "asphalt_normal.webp",
+      "rough": "asphalt_rough.webp"
+    },
+    "model": "gemini-nano-banana-3 + Laplacian Seamless Python Pipeline",
+    "license": "Generated AI Asset + Custom Post-Process",
+    "prompt": "Weathered alpine road grey asphalt (#6d7178-#82868e), fine aggregate and subtle repair patches, no painted lines",
+    "seed": 109
+  },
+  {
+    "name": "bark_pine",
+    "size": 512,
+    "files": {
+      "color": "bark_pine_color.webp",
+      "normal": "bark_pine_normal.webp"
+    },
+    "model": "Poly Haven pine_bark + Stylized Python Calibration",
+    "license": "CC0-1.0",
+    "prompt": "Vertical pine tree trunk bark plates in warm dark brown-grey (#5c4637) with shallow vertical fissures",
+    "seed": 110
+  },
+  {
+    "name": "wood_planks",
+    "size": 512,
+    "files": {
+      "color": "wood_planks_color.webp",
+      "normal": "wood_planks_normal.webp"
+    },
+    "model": "gemini-nano-banana-3 + Periodic Vertical Plank Composer",
+    "license": "Generated AI Asset + Custom Post-Process",
+    "prompt": "Dark warm chestnut-brown vertical alpine chalet timber planks (#593e2c) with clean wood grain and recessed joints",
+    "seed": 111
+  },
+  {
+    "name": "carbon",
+    "size": 512,
+    "files": {
+      "color": "carbon_color.webp",
+      "normal": "carbon_normal.webp",
+      "rough": "carbon_rough.webp"
+    },
+    "model": "Procedural Periodic 2x2 Twill Carbon Fiber Synthesizer",
+    "license": "CC0-1.0",
+    "prompt": "Interior dark charcoal-black 2x2 twill carbon fiber weave with anisotropic sheen",
+    "seed": 112
+  },
+  {
+    "name": "mountain_far",
+    "size": "2048x512",
+    "files": {
+      "color": "mountain_far.png"
+    },
+    "model": "Procedural Fourier-Periodic Stylized Horizon Generator",
+    "license": "CC0-1.0",
+    "prompt": "2048x512 RGBA panoramic cool blue-grey alpine mountain ridges with pine treeline silhouette, transparent top",
+    "seed": 113
+  }
+]
