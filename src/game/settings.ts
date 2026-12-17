@@ -70,7 +70,7 @@ export const SCHEME_TIP: Record<TouchScheme, string> = {
 
 const KEY = 'thumb-gt.v6';
 
-export const defaultSettings = (): Settings => ({ mode: 'stage', endlessBestKm: {}, endlessBestDrift: {}, carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: 'grippy', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'chase', control: 'swipe', taught: [], taughtBoost: false });
+export const defaultSettings = (): Settings => ({ mode: 'stage', endlessBestKm: {}, endlessBestDrift: {}, carId: 'jifeng', trackId: 'rally-test', laps: 2, rivals: 3, level: 1, volume: 0.8, muted: false, quality: 1, best: {}, tuning: {}, seenHelp: false, feel: 'grippy', vibrate: true, loud: true, flash: true, chassis: true, thumbGuide: true, driftBest: {}, view: 'cockpit', control: 'tap', taught: [], taughtBoost: false });
 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();
@@ -146,29 +146,29 @@ export const TUNABLES: Tunable[] = [
   { id: 'arc.rollCentre', label: '侧向力作用高度（米，越高侧倾越小、越不容易抬轮；真车 0.16 到 0.22）', value: 0.21, min: 0, max: 0.4, step: 0.01 },
   { id: 'arc.circle', label: '驱动和刹车占用转弯抓地的比例（0 = 不占，驱动形式差异来自这里）', value: 0.6, min: 0, max: 1, step: 0.05 },
   { id: 'game.timeScale', label: '整体速度（1 = 真实时间）', value: 1, min: 1, max: 2.5, step: 0.05 },
-  { id: 'camera.dist', label: '镜头·距离（倍数）', value: 1, min: 0.6, max: 1.8, step: 0.02 },
-  { id: 'camera.height', label: '镜头·高度（倍数）', value: 1, min: 0.5, max: 3, step: 0.02 },
+  { id: 'camera.dist', label: '镜头·距离（倍数）', value: 0.84, min: 0.6, max: 1.8, step: 0.02 },
+  { id: 'camera.height', label: '镜头·高度（倍数）', value: 0.84, min: 0.5, max: 3, step: 0.02 },
   { id: 'camera.fov', label: '镜头·视角（倍数）', value: 1, min: 0.75, max: 1.3, step: 0.01 },
-  { id: 'camera.blur', label: '速度模糊的强度', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.blur', label: '速度模糊的强度', value: 1.7, min: 0, max: 2, step: 0.05 },
   // [丙] 镜头动作和画面反馈（1 = 设计值，0 = 关）
   { id: 'camera.slide', label: '镜头·跟行进方向（1）还是跟车头（0）', value: 1, min: 0, max: 1, step: 0.05 },
-  { id: 'camera.kick', label: '镜头·加速下沉后拉、刹车抬起前压', value: 1, min: 0, max: 2, step: 0.05 },
-  { id: 'camera.shift', label: '镜头·换挡顿一下', value: 1, min: 0, max: 2, step: 0.05 },
-  { id: 'camera.boost', label: '镜头·出弯助推冲刺和闪光', value: 1, min: 0, max: 2, step: 0.05 },
-  { id: 'camera.roll', label: '镜头·过弯侧倾', value: 1, min: 0, max: 2, step: 0.05 },
-  { id: 'camera.buzz', label: '镜头·高速路面震动', value: 1, min: 0, max: 2, step: 0.05 },
-  { id: 'camera.vert', label: '镜头·跟起伏的快慢（赫兹，小 = 更稳）', value: 2.4, min: 0.8, max: 6, step: 0.1 },
-  { id: 'camera.lines', label: '画面·速度线', value: 1, min: 0, max: 2, step: 0.05 },
-  { id: 'camera.near', label: '画面·路边近景掠过', value: 1, min: 0, max: 2, step: 0.05 },
-  { id: 'body.motion', label: '车身动作的夸张程度（1 = 真实幅度）', value: 2.2, min: 1, max: 4, step: 0.1 },
+  { id: 'camera.kick', label: '镜头·加速下沉后拉、刹车抬起前压', value: 2, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.shift', label: '镜头·换挡顿一下', value: 2, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.boost', label: '镜头·出弯助推冲刺和闪光', value: 0.3, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.roll', label: '镜头·过弯侧倾', value: 1.55, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.buzz', label: '镜头·高速路面震动', value: 2, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.vert', label: '镜头·跟起伏的快慢（赫兹，小 = 更稳）', value: 4.6, min: 0.8, max: 6, step: 0.1 },
+  { id: 'camera.lines', label: '画面·速度线', value: 1.65, min: 0, max: 2, step: 0.05 },
+  { id: 'camera.near', label: '画面·路边近景掠过', value: 2, min: 0, max: 2, step: 0.05 },
+  { id: 'body.motion', label: '车身动作的夸张程度（1 = 真实幅度）', value: 1, min: 1, max: 4, step: 0.1 },
   // [收尾] 第 7 轮美术项（vis/artTune.ts 写进各模块，运行中立刻生效）
-  { id: 'lens.dof', label: '画面·景深强度（远近处柔化，0 = 关）', value: 1, min: 0, max: 2, step: 0.05 },
-  { id: 'lens.dofRange', label: '画面·对焦清楚范围（米，追车时车前后这么远都清楚）', value: 3, min: 0.5, max: 8, step: 0.1 },
-  { id: 'lens.vol', label: '画面·体积光强度（穿过树缝的光柱和逆光尘雾）', value: 1, min: 0, max: 3, step: 0.05 },
+  { id: 'lens.dof', label: '画面·景深强度（远近处柔化，0 = 关）', value: 0.15, min: 0, max: 2, step: 0.05 },
+  { id: 'lens.dofRange', label: '画面·对焦清楚范围（米，追车时车前后这么远都清楚）', value: 4.7, min: 0.5, max: 8, step: 0.1 },
+  { id: 'lens.vol', label: '画面·体积光强度（穿过树缝的光柱和逆光尘雾）', value: 2.4, min: 0, max: 3, step: 0.05 },
   { id: 'lens.lut', label: '画面·调色查找表强度（0 = 不用拟合的调色）', value: 0.85, min: 0, max: 1, step: 0.05 },
   { id: 'lens.ao', label: '画面·环境光遮蔽强度（贴地、墙角的接触暗部）', value: 1, min: 0, max: 2, step: 0.05 },
-  { id: 'lens.grain', label: '画面·胶片颗粒', value: 0.014, min: 0, max: 0.05, step: 0.002 },
-  { id: 'lens.mblur', label: '画面·相机动态模糊（快门比例）', value: 0.5, min: 0, max: 1.5, step: 0.05 },
+  { id: 'lens.grain', label: '画面·胶片颗粒', value: 0.026, min: 0, max: 0.05, step: 0.002 },
+  { id: 'lens.mblur', label: '画面·相机动态模糊（快门比例）', value: 0.8, min: 0, max: 1.5, step: 0.05 },
   { id: 'sky.cloudAmount', label: '天空·云量（倍数）', value: 1, min: 0, max: 1.6, step: 0.05 },
   { id: 'sky.cloudSpeed', label: '天空·云速（倍数）', value: 1, min: 0, max: 4, step: 0.1 },
   { id: 'sky.cloudShadow', label: '天空·地面云影强度（倍数）', value: 1, min: 0, max: 2, step: 0.05 },
