@@ -60,11 +60,13 @@ export const buildKit = (theme: KitTheme): Kit => {
   const mound = G(snowMoundGeometry(13));
 
   const shadowsOn = q !== 'low';
-  const treeMat = vegMaterial({ wind: 0.45, windFreq: 0.9, translucency: 0.06, doubleSide: true });
-  const leafMat = vegMaterial({ wind: 0.55, windFreq: 1.1, translucency: 0.1 });
+  // [贴图] 树干贴 bark_pine，石头贴 rock，雪堆贴 snow_field（见 ground.ts）
+  const treeMat = vegMaterial({ wind: 0.45, windFreq: 0.9, translucency: 0.06, doubleSide: true, bark: true });
+  const leafMat = vegMaterial({ wind: 0.55, windFreq: 1.1, translucency: 0.1, bark: true });
   const grassMat = vegMaterial({ doubleSide: true, wind: 0.22, windFreq: 2.1, translucency: 0.12, forceLambert: q !== 'high' });
   const flatMat = vegMaterial({ doubleSide: true });
-  const rockMat = vegMaterial({ roughness: 0.95 });
+  const rockMat = vegMaterial({ roughness: 0.95, surfaceTex: 'rock' });
+  const moundMat = vegMaterial({ roughness: 0.95, surfaceTex: 'snow' });
 
   // 距离是高档的值，Scatter 里再按画质档乘 1 / 0.8 / 0.6
   const nearTree = 150;
@@ -79,7 +81,7 @@ export const buildKit = (theme: KitTheme): Kit => {
   kinds[K.litter] = { near: { geo: litter, mat: flatMat, range: 80, castShadow: false } };
   kinds[K.rock] = { near: { geo: rock, mat: rockMat, range: 170, castShadow: shadowsOn } };
   kinds[K.slab] = { near: { geo: slab, mat: rockMat, range: 900, castShadow: shadowsOn } };
-  kinds[K.mound] = { near: { geo: mound, mat: rockMat, range: 260, castShadow: false } };
+  kinds[K.mound] = { near: { geo: mound, mat: moundMat, range: 260, castShadow: false } };
 
   const colors: Kit['colors'] = snow
     ? {

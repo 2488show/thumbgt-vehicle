@@ -4,6 +4,7 @@
  */
 import * as THREE from 'three';
 import { visQuality } from '../quality';
+import { patchBarkShader, patchRockShader } from './ground';
 
 /** 全局时间和风力：TrackScene / LongHighwayScene 每帧调 tickSceneTime。 */
 export const sceneUniforms = {
@@ -30,6 +31,10 @@ export interface VegOptions {
   forceLambert?: boolean;
   /** 往法线方向补一点自发光，模拟叶片透光，让背光的树冠不死黑。 */
   translucency?: number;
+  /** [贴图] 岩石 / 雪堆的表面贴图（rock、snow_field）。 */
+  surfaceTex?: 'rock' | 'snow';
+  /** [贴图] 树干（aBark = 1 的顶点）贴 bark_pine。低档不贴。 */
+  bark?: boolean;
 }
 
 const VEG_VERT_PARS = /* glsl */ `
@@ -92,6 +97,9 @@ export const vegMaterial = (o: VegOptions = {}): THREE.Material => {
   const windK = o.wind ?? 0;
   const windF = o.windFreq ?? 1.2;
   const trans = o.translucency ?? 0;
+  const q = visQuality();
+  const bark = !!o.bark && q !== 'low';
+  const surf = o.surfaceTex;
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uTime = sceneUniforms.uTime;
     sh.uniforms.uWindAmp = sceneUniforms.uWindAmp;
@@ -108,8 +116,10 @@ export const vegMaterial = (o: VegOptions = {}): THREE.Material => {
         `#include <emissivemap_fragment>\n totalEmissiveRadiance += diffuseColor.rgb * ${trans.toFixed(3)};`,
       );
     }
+    if (surf) patchRockShader(sh, { surface: surf, roughness: o.roughness ?? 0.92 }, q);
+    if (bark) patchBarkShader(sh);
   };
-  mat.customProgramCacheKey = () => `veg:${windK}:${windF}:${trans}`;
+  mat.customProgramCacheKey = () => `veg:${windK}:${windF}:${trans}:${surf ?? ''}:${bark}:${q}`;
   cache.set(key, mat);
   return mat;
 };

@@ -49,6 +49,7 @@ export const pineGeometry = (o: PineOpts): THREE.BufferGeometry => {
   // 树干（五棱柱，远处三棱）
   {
     const k = o.far ? 3 : 5;
+    b.bark = o.far ? 0 : 1;
     for (let i = 0; i < k; i++) {
       const a0 = (i / k) * Math.PI * 2;
       const a1 = ((i + 1) / k) * Math.PI * 2;
@@ -59,6 +60,7 @@ export const pineGeometry = (o: PineOpts): THREE.BufferGeometry => {
       b.flatTri(p0, q1, p1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
       b.flatTri(p0, q0, q1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
     }
+    b.bark = 0;
   }
   const up = V(0, 1, 0);
   const span = H - baseY;
@@ -132,6 +134,7 @@ export const broadleafGeometry = (seed: number, height: number, far = false, sno
   const b = new GeoBuilder();
   const tr = height * 0.045;
   const trunkH = height * 0.55;
+  b.bark = far ? 0 : 1;
   for (let i = 0; i < (far ? 3 : 5); i++) {
     const k = far ? 3 : 5;
     const a0 = (i / k) * Math.PI * 2;
@@ -143,6 +146,7 @@ export const broadleafGeometry = (seed: number, height: number, far = false, sno
     b.flatTri(p0, q1, p1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
     b.flatTri(p0, q0, q1, TRUNK_DARK, 0, 0, TRUNK, TRUNK);
   }
+  b.bark = 0;
   const ico = new THREE.IcosahedronGeometry(1, 0);
   const pa = ico.getAttribute('position');
   const blobs = far ? 2 : 9;

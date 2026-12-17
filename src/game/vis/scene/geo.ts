@@ -67,6 +67,9 @@ export class GeoBuilder {
   private col: number[] = [];
   private tint: number[] = [];
   private wind: number[] = [];
+  private barkA: number[] = [];
+  /** 之后加的顶点是不是树干（aBark，树干材质贴 bark_pine）。 */
+  bark = 0;
 
   get triangles(): number {
     return this.pos.length / 9;
@@ -80,6 +83,7 @@ export class GeoBuilder {
     this.col.push(c[0], c[1], c[2]);
     this.tint.push(tint);
     this.wind.push(wind);
+    this.barkA.push(this.bark);
   }
 
   /** 平面三角形（法线取面法线）。a-b-c 逆时针为正面。 */
@@ -134,6 +138,7 @@ export class GeoBuilder {
     g.setAttribute('color', new THREE.Float32BufferAttribute(this.col, 3));
     g.setAttribute('aTint', new THREE.Float32BufferAttribute(this.tint, 1));
     g.setAttribute('aWind', new THREE.Float32BufferAttribute(this.wind, 1));
+    g.setAttribute('aBark', new THREE.Float32BufferAttribute(this.barkA, 1));
     g.computeBoundingSphere();
     g.computeBoundingBox();
     return g;

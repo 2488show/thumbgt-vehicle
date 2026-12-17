@@ -18,7 +18,8 @@ import { Scatter } from './vis/scene/scatter';
 import { K as VK, buildKit, pick } from './vis/scene/kit';
 import { fbm, smoothstep as sstep, vnoise } from './vis/scene/geo';
 import { getGroundDetailTex, tickSceneTime } from './vis/scene/material';
-import { hazeUniform, mountainLayers, mountainMaterial, mountainRingGeometry } from './vis/scene/mountains';
+import { groundAttrFromColors, groundMaterial, setGroundAttr } from './vis/scene/ground';
+import { hazeUniform, mountainBand, mountainLayers, mountainMaterial, mountainRingGeometry } from './vis/scene/mountains';
 import { iceLakeGeometry, iceMaterial, riverGeometry, riverMaterial, riverWidthAt } from './vis/scene/water';
 import { bridgeSpans, iceSpans, inSpans, riverSpec } from './vis/scene/landmarks';
 import { villageSpans } from './vis/props/landmarks';
@@ -784,8 +785,19 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   }
 
   const roadGeo = soup.build();
+  // [景·贴图] 路肩、坡面、石壁：按顶点色分类贴 grass_verge / forest_floor / rock / snow_field（ground.ts），
+  // 石壁按每个面自己的平面投影；路面上的搓板纹等其他颜色不贴。
+  if (isRally) {
+    const same = (c: RGB, r: number, g: number, b: number): boolean => Math.abs(c[0] - r) + Math.abs(c[1] - g) + Math.abs(c[2] - b) < 1e-4;
+    groundAttrFromColors(roadGeo, (r, g, b) => {
+      if (same(cRock, r, g, b) || same(cRockDark, r, g, b)) return [0, 1, 0, 1];
+      if (same(cEarth, r, g, b)) return [isSnow ? 0 : 0.85, 0, 0, 1];
+      if (same(cGrass, r, g, b) || same(cGrassDark, r, g, b)) return [0, 0, 0, 1];
+      return [0, 0, 0, 0];
+    });
+  }
   const roadMat = isRally
-    ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.94, metalness: 0.02 })
+    ? groundMaterial({ base: isSnow ? 'snow' : 'grass', forest: !isSnow, rockProj: 'face', roughness: 0.94 })
     : toonMat({ vertexColors: true });
   const road = new THREE.Mesh(roadGeo, roadMat);
   if (isRally) road.receiveShadow = true;
@@ -824,6 +836,8 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     const pos = new Float32Array(nv * 3);
     const col = new Float32Array(nv * 3);
     const uvs = new Float32Array(nv * 2);
+    // [景·贴图] 每个顶点的贴图分区：林下、岩石、（雪）、强度
+    const gattr = new Float32Array(nv * 4);
     // 调色（集群说明里的秋林 / 雪林配色）
     const P3 = (hex: number): RGB => lin(hex);
     const cOlive = P3(0x8a8540);
@@ -874,6 +888,8 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
           const rockT = sstep(0.62, 0.95, slope + 0.2 * fbm(x / 14, z / 14, 7));
           mixc(cRGB, cSnowRock, rockT);
           mixc(cRGB, cHaze, 0.55 * smooth(180, 700, dist));
+          gattr[k * 4 + 1] = rockT;
+          gattr[k * 4 + 3] = 1;
         } else {
           const n1 = fbm(x / 42, z / 42, 2) * 0.5 + 0.5;
           const n2 = fbm(x / 21, z / 21, 9);
@@ -898,6 +914,10 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
             }
           }
           mixc(cRGB, cHaze, 0.5 * smooth(200, 750, dist));
+          // 林下：离路 12 米以外、林子噪声为正的地方渐变成 forest_floor；坡上裸土也带一点（松针和土）
+          gattr[k * 4] = Math.min(1, sstep(-0.35, 0.15, noise2(x / 60, z / 60)) * sstep(12, 34, dist) + 0.5 * sstep(0.38, 0.7, slope + 0.15 * n2));
+          gattr[k * 4 + 1] = sstep(0.68, 1.0, slope);
+          gattr[k * 4 + 3] = 1;
         }
         col[k * 3] = cRGB[0];
         col[k * 3 + 1] = cRGB[1];
@@ -924,11 +944,12 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
     geo.setAttribute('color', new THREE.BufferAttribute(col, 3));
     geo.setAttribute('uv', new THREE.BufferAttribute(uvs, 2));
+    setGroundAttr(geo, gattr);
     geo.setIndex(new THREE.BufferAttribute(index, 1));
     geo.computeVertexNormals();
     geo.computeBoundingSphere();
     const mat = isRally
-      ? new THREE.MeshStandardMaterial({ vertexColors: true, roughness: isSnow ? 0.82 : 0.96, metalness: 0, map: isSnow ? null : getGroundDetailTex() })
+      ? groundMaterial({ base: isSnow ? 'snow' : 'grass', forest: !isSnow, rockProj: 'bi', roughness: isSnow ? 0.82 : 0.96, fallback: isSnow ? null : getGroundDetailTex() })
       : toonMat({ vertexColors: true });
     const mesh = new THREE.Mesh(geo, mat);
     if (isRally) mesh.receiveShadow = true;
@@ -1910,8 +1931,9 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     if (isRally) {
       // [景] 三层远山：有坡面的低多边形山脊，越远越淡越蓝，雪图和最远一层有雪顶。
       const mm = mountainMaterial();
-      for (const L of mountainLayers(isSnow ? 'snow' : 'autumn')) {
-        const g = mountainRingGeometry(L, sunDir, centre.x, centre.z);
+      // [景·贴图] 最远一层剪影带（mountain_far）合在第三层远山的网格里
+      for (const [li, L] of mountainLayers(isSnow ? 'snow' : 'autumn').entries()) {
+        const g = mountainRingGeometry(L, sunDir, centre.x, centre.z, li === 2 ? mountainBand(isSnow ? 'snow' : 'autumn') : undefined);
         const m = new THREE.Mesh(g, mm);
         m.frustumCulled = false;
         m.renderOrder = -9;

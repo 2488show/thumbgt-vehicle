@@ -18,7 +18,8 @@ import { Scatter } from './vis/scene/scatter';
 import { K as VK, buildKit, pick } from './vis/scene/kit';
 import { fbm, vnoise } from './vis/scene/geo';
 import { tickSceneTime } from './vis/scene/material';
-import { hazeUniform, mountainLayers, mountainMaterial, mountainRingGeometry } from './vis/scene/mountains';
+import { groundAttrFromColors, groundMaterial } from './vis/scene/ground';
+import { hazeUniform, mountainBand, mountainLayers, mountainMaterial, mountainRingGeometry } from './vis/scene/mountains';
 
 const STEP = 2.5;
 const CHUNK_LEN = 620;
@@ -329,7 +330,8 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     makeRoadMaterial('dirt', { width: roadW }),
     makeRoadMaterial('snow', { track, width: roadW }),
   ];
-  const terrainMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, metalness: 0.02 });
+  // [景·贴图] 地面：草底 + 林下 + 雪 + 岩石（按顶点色分类，见下面 classifyGround 和 ground.ts）
+  const terrainMat = groundMaterial({ base: 'mixed', forest: true, rockProj: 'face', roughness: 0.95 });
   const propVColMat = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.9, metalness: 0.02 });
   const tapeMat = new THREE.MeshStandardMaterial({ map: getRallyTapeTex(), side: THREE.DoubleSide, roughness: 0.48 });
   // [景] 树、草、石头用 vis/scene 的共用套件（秋林配色给森林 / 草甸 / 悬崖，雪林配色给雪区）
@@ -412,6 +414,16 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     [lin(0x86933e), lin(0x6f8034), lin(0x8b6a4a), lin(0x9a948a), lin(0x787268)], // 2 meadow
     [lin(0xe3e9f2), lin(0xccd8ea), lin(0xd3deec), lin(0x7d8796), lin(0x606b7c)], // 3 snow
   ];
+  // [景·贴图] 顶点色 → [林下, 岩石, 雪, 强度]
+  const groundClass: [RGB, [number, number, number, number]][] = [];
+  PALETTES.forEach((pal, bi) => {
+    const snowy = bi === 3 ? 1 : 0;
+    groundClass.push([pal[0], [0, 0, snowy, 1]], [pal[1], [0, 0, snowy, 1]], [pal[2], [snowy ? 0 : 0.85, 0, snowy, 1]], [pal[3], [0, 1, 0, 1]], [pal[4], [0, 1, 0, 1]]);
+  });
+  const classifyGround = (r: number, g: number, b: number): [number, number, number, number] => {
+    for (const [c, v] of groundClass) if (Math.abs(c[0] - r) + Math.abs(c[1] - g) + Math.abs(c[2] - b) < 1e-4) return v;
+    return [0, 0, 0, 0];
+  };
   const cRail = lin(PAL.rail);
   const cRailDark = lin(PAL.railDark);
   const cFence = lin(0x5e4532);
@@ -738,6 +750,7 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     buildTerrainRingSide(-1);
 
     const terrGeo = terrSoup.build();
+    groundAttrFromColors(terrGeo, classifyGround);
     const terrMesh = new THREE.Mesh(terrGeo, terrainMat);
     terrMesh.receiveShadow = true;
     terrMesh.matrixAutoUpdate = false;
@@ -941,8 +954,9 @@ export const buildLongHighwayScene = (track: TrackSpline, def: TrackDefinition):
     disposables.push(geo, mat);
   };
   // [景] 三层白云岩远山（有坡面、雪顶，越远越淡越蓝），跟着车走
-  for (const L of mountainLayers('dolomites')) {
-    const g = mountainRingGeometry(L, sunDir, 0, 0);
+  // [景·贴图] 最远一层剪影带（mountain_far）合在第三层远山的网格里
+  for (const [li, L] of mountainLayers('dolomites').entries()) {
+    const g = mountainRingGeometry(L, sunDir, 0, 0, li === 2 ? mountainBand('dolomites') : undefined);
     const m = new THREE.Mesh(g, mountainMaterial());
     m.frustumCulled = false;
     m.renderOrder = -9;
