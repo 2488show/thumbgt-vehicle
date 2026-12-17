@@ -6,43 +6,14 @@
  */
 import * as THREE from 'three';
 import type { CarState } from '../core/types';
-import type { StageRun } from '../race/StageDirector';
 
-const KEY = 'thumb-gt.stage.v1';
 /** 记录间隔（秒）。 */
 export const GHOST_DT = 0.1;
 /** 影子车最长记录时间（秒），防止停在路上忘了走一直记。 */
 const MAX_SECONDS = 600;
 
-export interface StageBest extends StageRun {
-  /** 每帧 7 个整数：x,y,z（厘米），qx,qy,qz,qw（万分之一）。 */
-  frames: number[];
-  /** 存下的日期（毫秒）。 */
-  at: number;
-}
-
-/** 最好成绩按手感分开记：拟真和次拟真的影子车不混在一起（次拟真沿用原来的键，老成绩还在）。 */
-const keyOf = (trackId: string, carId: string, feel = 'grippy'): string => `${KEY}:${trackId}:${carId}${feel === 'grippy' ? '' : `:${feel}`}`;
-
-export const loadBest = (trackId: string, carId: string, feel = 'grippy'): StageBest | null => {
-  try {
-    const raw = localStorage.getItem(keyOf(trackId, carId, feel));
-    if (!raw) return null;
-    const b = JSON.parse(raw) as StageBest;
-    return b && b.time > 0 && Array.isArray(b.frames) && Array.isArray(b.trace) ? b : null;
-  } catch {
-    return null;
-  }
-};
-
-export const saveBest = (trackId: string, carId: string, best: StageBest, feel = 'grippy'): boolean => {
-  try {
-    localStorage.setItem(keyOf(trackId, carId, feel), JSON.stringify(best));
-    return true;
-  } catch {
-    return false;
-  }
-};
+// 最好成绩的存取在 bestStore.ts（报告 9：车库界面要读，不必为它加载 three.js）。
+export { loadBest, saveBest, type StageBest } from './bestStore';
 
 /** 跑的时候记录。 */
 export class GhostRecorder {

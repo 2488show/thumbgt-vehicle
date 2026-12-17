@@ -5,7 +5,7 @@
  * (the same list is shipped as public/tuning.json) and a global `window.__OHMYGAME_TUNING__.set(id, value)`.
  */
 import { CONTROL_PRESETS } from '../core/controls';
-import { ARC, PILOT } from '../physics/CarSim';
+import { ARC, PILOT } from '../physics/feelParams';
 import { FEEL_PRESETS, type FeelPreset } from '../physics/feelPresets';
 import { COURSES } from '../core/courses';
 import type { TrackDefinition } from '../core/types';

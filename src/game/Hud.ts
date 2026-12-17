@@ -184,13 +184,8 @@ export const HUD_CSS = /* css */ `
 
 `;
 
-const fmt = (t: number): string => {
-  if (!(t > 0) || !Number.isFinite(t)) return '-:--.--';
-  const m = Math.floor(t / 60);
-  const s = t - m * 60;
-  return `${m}:${s < 10 ? '0' : ''}${s.toFixed(2)}`;
-};
-export const formatTime = fmt;
+import { formatTime as fmt } from './formatTime';
+export { formatTime } from './formatTime';
 
 const el = <K extends keyof HTMLElementTagNameMap>(tag: K, cls: string, parent: HTMLElement, html = ''): HTMLElementTagNameMap[K] => {
   const e = document.createElement(tag);
