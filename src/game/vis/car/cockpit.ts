@@ -18,8 +18,14 @@ import { loadTex, onTexReady } from '../tex';
 const V = (x: number, y: number, z: number): THREE.Vector3 => new THREE.Vector3(x, y, z);
 const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(a, x));
 
-/** 方向盘轮圈半径（手的握点按这个放）。 */
-export const WHEEL_R = 0.152;
+/** 方向盘轮圈中心线半径（手的握点按这个放）。 */
+export const WHEEL_R = 0.142;
+/** 轮圈管半径（手套的四指按它卷，穿模检查按它量）。 */
+export const WHEEL_T = 0.022;
+/** 喇叭盖半径：缩小了，透过方向盘上半圈能完整看到挡位数字（原来 0.05，盖住了数字下半截）。 */
+export const HUB_R = 0.034;
+/** 方向盘轮盘的前倾（绕车身 x 轴，上沿往仪表台方向倒）。 */
+export const WHEEL_TILT = 0.22;
 
 /* ───────────────────────── 车内机位：眼点和方向盘（⑤ 机位包） ───────────────────────── */
 
@@ -31,9 +37,11 @@ export const WHEEL_R = 0.152;
  * - `topWide`：横屏眼点的同一个角度。参考视频（横屏）里车顶内衬和后视镜在画面上沿，风挡上沿在水平线上约 20°，
  *   所以横屏眼点沿着同一条「风挡下沿视线」往后、往上退一点。
  * - `wheelDist`：眼睛到方向盘中心的前后距离（米）。参考里方向盘只占画面宽的四分之一，比我们原来远。
- * - `wheelDrop`：方向盘中心比眼睛低多少（米）：方向盘上沿在画面里正好压着仪表台上沿，不挡路面。
+ *   实际还受仪表台限制：方向盘中心不能比风挡下沿近过 `wheelDash` 米（要留转向柱和仪表罩的位置）。
+ * - `wheelBelow`：从竖屏眼点看，轮圈上沿比风挡下沿（仪表台上沿）再低多少度。第七轮：用户真机竖屏里方向盘太近太大、
+ *   上沿挡住路面，所以方向盘往前、往下挪，上沿压在仪表台上沿下面，下半圈出画（参考 v006.5 也是这样）。
  */
-export const SEAT = { cowl: 19, top: 42, topWide: 20, wheelDist: 0.55, wheelDrop: 0.3, eyeIn: 0.03 };
+export const SEAT = { cowl: 19, top: 40, topWide: 20, wheelDist: 0.55, wheelDash: 0.3, wheelBelow: 0.8, eyeIn: 0.03 };
 
 /** 车内机位的眼点：本身是竖屏眼点，`wide` 是横屏眼点（Camera.cockpit 横屏时用它）。 */
 export class CockpitEye extends THREE.Vector3 {
@@ -59,18 +67,28 @@ function eyeFor(F: BodyFrame, cowlDeg: number, topDeg: number, out: THREE.Vector
 
 /**
  * 车内机位的眼点和方向盘中心（车身坐标），全部从 BodyFrame 推出来：
- * 风挡下沿 = (cowlZ, hoodTop)，风挡上沿 = aTop（A 柱内侧顶点）。方向盘放在竖屏眼点前 `wheelDist`、下 `wheelDrop`，
+ * 风挡下沿 = (cowlZ, hoodTop)，风挡上沿 = aTop（A 柱内侧顶点）。方向盘放在竖屏眼点前 `wheelDist`、轮圈上沿压在风挡下沿以下 `wheelBelow` 度，
  * 但不能顶进仪表台。车身换了（A 车身包）这里自动跟着变。
  */
 export function cockpitSeat(F: BodyFrame): { eye: CockpitEye; wheel: THREE.Vector3 } {
   const eye = new CockpitEye();
   eyeFor(F, SEAT.cowl, SEAT.top, eye);
   eyeFor(F, SEAT.cowl, SEAT.topWide, eye.wide);
-  // 方向盘：前后不顶进仪表台（仪表台立面在 cowlZ − 0.27 附近，留出转向柱）。
-  const wz = Math.min(eye.z + SEAT.wheelDist, F.cowlZ - 0.35);
-  const wheel = new THREE.Vector3(F.wheel.x, eye.y - SEAT.wheelDrop, wz);
+  // 方向盘：前后不顶进仪表台（仪表台立面往前收到 cowlZ − 0.22，再留出转向柱和仪表罩）。
+  const wz = Math.min(eye.z + SEAT.wheelDist, F.cowlZ - SEAT.wheelDash);
+  // 高度：从竖屏眼点看，轮圈上沿（外缘）比风挡下沿再低 wheelBelow 度。
+  const cowlA = Math.atan2(eye.y - F.hoodTop, F.cowlZ - eye.z);
+  const topA = cowlA + (SEAT.wheelBelow * Math.PI) / 180;
+  const wy = eye.y - Math.tan(topA) * (wz + WHEEL_R * Math.sin(WHEEL_TILT) - eye.z) - WHEEL_R * Math.cos(WHEEL_TILT) - WHEEL_T;
+  const wheel = new THREE.Vector3(F.wheel.x, wy, wz);
   return { eye, wheel };
 }
+
+/**
+ * 仪表台立面（和上面的软包、膝盖板、出风口、开关面板）比第四轮往前收多少（米，负数 = 往前）。
+ * 第七轮：方向盘往前挪了 5 cm，仪表罩要放在方向盘上半圈里面，仪表台跟着往前收，袖子和手也离它更远。
+ */
+const DASH_IN = -0.1;
 
 /** 换挡灯：12 颗，7 绿 3 黄 2 红。 */
 const LED_N = 12;
@@ -88,9 +106,15 @@ for (let i = 0; i < LED_N; i++) {
 
 const CW = 512;
 const CH = 256;
+/** 画布像素 → 屏幕平面局部坐标（屏幕 0.25 × 0.125 m）。 */
+const px = (x: number, y: number): THREE.Vector3 => V((x / CW - 0.5) * 0.25, (0.5 - y / CH) * 0.125, 0);
 
 /** 仪表罩里的那块屏：中间大号挡位，左转速表、右车速表（带小数字），上沿一排发光换挡灯（单独的几何，按转速亮）。 */
 export class ClusterDisplay {
+  /** 挡位数字字形的四个角（group 局部坐标；屏宽 0.25、高 0.125，画布 512×256 里约 x 200–312、y 62–210）。 */
+  static readonly DIGIT = [px(200, 62), px(312, 62), px(312, 210), px(200, 210)];
+  /** 换挡灯条的四个角。 */
+  static readonly LEDS = [V(-0.105, 0.0625 + 0.006, 0), V(0.105, 0.0625 + 0.006, 0), V(0.105, 0.0625 + 0.018, 0), V(-0.105, 0.0625 + 0.018, 0)];
   readonly group = new THREE.Group();
   private readonly ctx: CanvasRenderingContext2D;
   private readonly tex: THREE.CanvasTexture;
@@ -259,6 +283,14 @@ export class CockpitMirrors {
     return mat;
   }
 
+  /** 换一面镜子的锚点（后视镜横竖屏两套摆位切换时用）；锚点变了就让它下一次立刻重画。 */
+  setAnchor(mat: THREE.MeshBasicMaterial, anchor: THREE.Object3D): void {
+    const v = this.views.find((w) => w.mat === mat);
+    if (!v || v.anchor === anchor) return;
+    v.anchor = anchor;
+    v.drawn = false;
+  }
+
   private lens: THREE.Mesh | null = null;
   private lensMat: THREE.Material | THREE.Material[] | null = null;
   private sideView: MirrorView | null = null;
@@ -409,7 +441,229 @@ function makeMirrorFallbackTex(): THREE.CanvasTexture {
   return tex;
 }
 
+/* ───────────────────────── 后视镜摆位 ───────────────────────── */
+
+/**
+ * 后视镜按「从眼点看过去的视角」摆（参考 v006.5 / v033 / v042：挂在右上角的一大条，不挡画面中间）：
+ * - `right` / `up`：镜子中心在眼睛正前方水平线的右边、上边多少度（车身坐标，不含镜头的俯仰）；
+ * - `width`：镜面宽度占多少度视角；`aspect`：高 / 宽。
+ * 横屏（wide）对着参考量：右 16°–41°、水平线上 8°–18°，约 25° 宽。
+ * 竖屏（tall）水平视场只有约 54°，镜子放在右上角、HUD 下面，右边略出画，和参考一样是一大条。
+ * 第七轮：原来只有一套摆位（按竖屏眼点算），横屏眼点更靠后，镜子看上去只有参考的三分之一。
+ */
+export const MIRROR = {
+  wide: { right: 30, up: 13.5, width: 31 },
+  tall: { right: 17, up: 34, width: 22 },
+  aspect: 0.3,
+};
+
+export class RearMirror {
+  /** 0 = 横屏，1 = 竖屏。 */
+  readonly groups: THREE.Group[] = [];
+  readonly anchors: THREE.Object3D[] = [];
+  /** 每套摆位的镜面中心和宽度（车身坐标，穿模检查和报告用）。 */
+  readonly poses: { center: THREE.Vector3; width: number }[] = [];
+  private portrait = -1;
+  private readonly glassMat: THREE.MeshBasicMaterial;
+
+  constructor(
+    F: BodyFrame,
+    parent: THREE.Group,
+    private readonly mirrors: CockpitMirrors,
+    track: <T extends { dispose(): void }>(x: T) => T,
+    housingMat: THREE.Material,
+  ) {
+    const eye = F.eye as CockpitEye;
+    const deg = Math.PI / 180;
+    this.glassMat = mirrors.add(null, 1 / MIRROR.aspect, 15, -0.05, 0, [320, 96]);
+    [
+      [eye.wide ?? eye, MIRROR.wide],
+      [eye, MIRROR.tall],
+    ].forEach(([E, P]) => {
+      const e = E as THREE.Vector3;
+      const p = P as { right: number; up: number; width: number };
+      // 镜面贴在风挡上沿 / 内衬前沿后面 3 cm 的那个竖直面上（离眼睛的前后距离 dz）。
+      const dz = Math.max(0.06, F.aTop.z - 0.03 - e.z);
+      const cx = e.x - dz * Math.tan(p.right * deg);
+      const dist = Math.hypot(dz, e.x - cx);
+      const cy = e.y + dist * Math.tan(p.up * deg);
+      const mw = 2 * dist * Math.tan((p.width / 2) * deg);
+      const mh = mw * MIRROR.aspect;
+      const g = new THREE.Group();
+      g.position.set(cx, cy, e.z + dz);
+      // 镜面正对眼睛（只转偏航，竖直方向保持直立，像真的后视镜）。
+      g.rotation.y = Math.atan2(cx - e.x, dz);
+      const hb = new Batch();
+      const housing = new THREE.ExtrudeGeometry(roundRect(mw * 1.08, mh * 1.22, mh * 0.5), { depth: mw * 0.1, bevelEnabled: true, bevelThickness: mw * 0.02, bevelSize: mw * 0.02, bevelSegments: 2, curveSegments: 6 });
+      hb.geo(housing, lin(0x111317), mat(V(0, 0, mw * 0.02 + 0.002)));
+      // 镜座：从镜壳上沿斜着连到内衬前沿。
+      const top = V(0, mh * 0.55, mw * 0.06);
+      const roofY = Math.min(F.aTop.y + 0.01, F.roofTop - 0.02);
+      const up = Math.max(0.01, roofY - cy - mh * 0.55);
+      tube(hb, top, V(0, mh * 0.55 + up, mw * 0.06 + 0.012), Math.max(0.002, mw * 0.045), lin(0x14171d), 8);
+      g.add(new THREE.Mesh(track(hb.build()), housingMat));
+      const glassGeo = track(normalizeUv(new THREE.ShapeGeometry(roundRect(mw, mh, mh * 0.42), 6)));
+      glassGeo.rotateY(Math.PI);
+      const glass = new THREE.Mesh(glassGeo, this.glassMat);
+      glass.position.z = -0.001;
+      g.add(glass);
+      const anchor = new THREE.Object3D();
+      anchor.position.z = -0.002;
+      g.add(anchor);
+      g.visible = false;
+      parent.add(g);
+      this.groups.push(g);
+      this.anchors.push(anchor);
+      this.poses.push({ center: g.position.clone(), width: mw });
+    });
+    this.setPortrait(false);
+  }
+
+  /** 现在用的那套摆位：镜面中心（车身坐标）和宽高。 */
+  get current(): { center: THREE.Vector3; width: number; height: number } {
+    const p = this.poses[Math.max(0, this.portrait)];
+    return { center: p.center.clone(), width: p.width, height: p.width * MIRROR.aspect };
+  }
+
+  /** 横竖屏切换（CockpitRig 按当前相机的宽高比调）。 */
+  setPortrait(on: boolean): void {
+    const k = on ? 1 : 0;
+    if (k === this.portrait) return;
+    this.portrait = k;
+    this.groups.forEach((g, i) => (g.visible = i === k));
+    this.mirrors.setAnchor(this.glassMat, this.anchors[k]);
+  }
+}
+
+/** 方向盘轮圈的麂皮贴图：深炭灰的绒面（细噪声 + 沿轮圈方向略拉长的绒毛），内侧一道缝线，12 点一段红色麂皮标记。 */
+function makeSuedeTex(): THREE.CanvasTexture {
+  const W = 512;
+  const H = 128;
+  const cv = document.createElement('canvas');
+  cv.width = W;
+  cv.height = H;
+  const g = cv.getContext('2d') as CanvasRenderingContext2D;
+  g.fillStyle = '#25282e';
+  g.fillRect(0, 0, W, H);
+  const img = g.getImageData(0, 0, W, H);
+  const d = img.data;
+  if (d && d.length === W * H * 4) {
+    let seed = 11;
+    const rnd = (): number => ((seed = (seed * 16807) % 2147483647) / 2147483647);
+    const n = new Float32Array(W * H);
+    for (let i = 0; i < n.length; i++) n[i] = rnd() - 0.5;
+    // 沿 u（轮圈方向）做一点模糊：绒毛顺着一个方向倒（左右循环，接缝看不出来）。
+    const m = new Float32Array(W * H);
+    for (let y = 0; y < H; y++)
+      for (let x = 0; x < W; x++) {
+        let a = 0;
+        for (let k = -2; k <= 2; k++) a += n[y * W + ((x + k + W) % W)];
+        m[y * W + x] = a / 5 + n[y * W + x] * 0.35;
+      }
+    for (let y = 0; y < H; y++) {
+      // v：0 = 外缘，0.25 = 朝仪表台，0.5 = 内缘，0.75 = 朝车手（TorusGeometry 的管截面角）。
+      const v = y / H;
+      // 缝线：内缘一道浅灰双线。
+      const stitch = Math.abs(v - 0.5) < 0.012 ? 1 : 0;
+      for (let x = 0; x < W; x++) {
+        const u = x / W;
+        const o = (y * W + x) * 4;
+        // 12 点（u = 0.25）红色麂皮，约 3.5 cm 宽。
+        const red = Math.abs(u - 0.25) < 0.019;
+        const base = red ? [178, 38, 32] : [37, 40, 46];
+        const k = 1 + m[y * W + x] * (red ? 0.22 : 0.32);
+        const st = stitch && !red && x % 6 < 4 ? 1 : 0;
+        d[o] = st ? 120 : base[0] * k;
+        d[o + 1] = st ? 124 : base[1] * k;
+        d[o + 2] = st ? 130 : base[2] * k;
+        d[o + 3] = 255;
+      }
+    }
+    g.putImageData(img, 0, 0);
+  }
+  const tex = new THREE.CanvasTexture(cv);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.wrapS = THREE.RepeatWrapping;
+  tex.anisotropy = carAniso();
+  return tex;
+}
+
 /* ───────────────────────── 内饰几何 ───────────────────────── */
+
+/**
+ * 穿模检查用的碰撞体（CockpitRig 局部坐标 = 车身坐标）：和对应的几何一起登记，tools/test/cockpit-clip 拿它量
+ * 手套、袖子到仪表台、防滚架等的距离。只是检查用的近似形状，不参与渲染。
+ */
+export type Collider =
+  | { name: string; kind: 'box'; m: THREE.Matrix4; inv: THREE.Matrix4; half: THREE.Vector3 }
+  | { name: string; kind: 'capsule'; a: THREE.Vector3; b: THREE.Vector3; r: number }
+  /** 圆柱：局部 z 是轴，半径 r，半高 h。 */
+  | { name: string; kind: 'cyl'; m: THREE.Matrix4; inv: THREE.Matrix4; r: number; h: number };
+
+class ColliderSet {
+  readonly list: Collider[] = [];
+  box(name: string, w: number, h: number, d: number, m: THREE.Matrix4): void {
+    this.list.push({ name, kind: 'box', m: m.clone(), inv: m.clone().invert(), half: new THREE.Vector3(w / 2, h / 2, d / 2) });
+  }
+  cap(name: string, a: THREE.Vector3, b: THREE.Vector3, r: number): void {
+    this.list.push({ name, kind: 'capsule', a: a.clone(), b: b.clone(), r });
+  }
+  cyl(name: string, r: number, h: number, m: THREE.Matrix4): void {
+    this.list.push({ name, kind: 'cyl', m: m.clone(), inv: m.clone().invert(), r, h: h / 2 });
+  }
+}
+
+/** 点到碰撞体表面的有符号距离（负数 = 在里面）。 */
+export function colliderDistance(c: Collider, p: THREE.Vector3): number {
+  if (c.kind === 'capsule') {
+    _cd.subVectors(c.b, c.a);
+    const t = clamp(_ce.subVectors(p, c.a).dot(_cd) / Math.max(1e-9, _cd.lengthSq()), 0, 1);
+    return _ce.copy(c.a).addScaledVector(_cd, t).distanceTo(p) - c.r;
+  }
+  _ce.copy(p).applyMatrix4(c.inv);
+  if (c.kind === 'cyl') {
+    const dx = Math.hypot(_ce.x, _ce.y) - c.r;
+    const dz = Math.abs(_ce.z) - c.h;
+    return Math.hypot(Math.max(dx, 0), Math.max(dz, 0)) + Math.min(Math.max(dx, dz), 0);
+  }
+  // 盒子的矩阵不带缩放（mat() 只给位置和旋转），局部距离就是米。
+  const qx = Math.abs(_ce.x) - c.half.x;
+  const qy = Math.abs(_ce.y) - c.half.y;
+  const qz = Math.abs(_ce.z) - c.half.z;
+  const out = Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0));
+  return out + Math.min(Math.max(qx, qy, qz), 0);
+}
+const _cd = new THREE.Vector3();
+const _ce = new THREE.Vector3();
+
+/**
+ * 仪表的位置：
+ * - `behind`：屏幕在方向盘中心前面多少米（仪表罩的檐比轮圈上沿还靠前）；
+ * - `at`：从眼睛看，屏幕中心落在喇叭盖上沿（0）到轮圈内缘上沿（1）之间的哪里，两个眼点（横屏、竖屏）取平均；
+ * - `scale`：整块仪表（屏、换挡灯、罩子）的缩放，按「轮圈上半圈里那个窗口」的大小定；
+ * - `face`：屏幕朝眼睛转过去的比例（1 = 正对竖屏眼点）。
+ */
+export const CLUSTER = { behind: 0.11, at: 0.52, scale: 0.62, face: 0.6 };
+
+function clusterPlacement(F: BodyFrame): { y: number; z: number; tilt: number } {
+  const W = F.wheel;
+  const eye = F.eye as CockpitEye;
+  const eyes = [eye, eye.wide ?? eye];
+  const z = W.z + CLUSTER.behind;
+  const ct = Math.cos(WHEEL_TILT);
+  const st = Math.sin(WHEEL_TILT);
+  let ys = 0;
+  for (const E of eyes) {
+    const el = (y: number, zz: number): number => Math.atan2(y - E.y, zz - E.z);
+    const hubTop = el(W.y + HUB_R * ct, W.z + HUB_R * st - 0.012);
+    const rimIn = el(W.y + (WHEEL_R - WHEEL_T) * ct, W.z + (WHEEL_R - WHEEL_T) * st);
+    const e = hubTop + CLUSTER.at * (rimIn - hubTop);
+    ys += E.y + Math.tan(e) * (z - E.z);
+  }
+  const y = ys / eyes.length;
+  const tilt = CLUSTER.face * Math.atan2(eye.y - y, z - eye.z);
+  return { y, z, tilt };
+}
 
 export interface InteriorCtx {
   group: THREE.Group;
@@ -423,6 +677,12 @@ export interface InteriorCtx {
 export interface InteriorParts {
   cluster: ClusterDisplay;
   mirrors: CockpitMirrors;
+  /** 穿模检查用的碰撞体（仪表台、仪表罩、防滚架、门板、中控……）。 */
+  colliders: Collider[];
+  /** 方向盘上的碰撞体（辐条、喇叭盖），在 wheelSpin 的局部坐标里（跟着方向盘转）；轮圈本身是圆环，检查时单独算。 */
+  wheelColliders: Collider[];
+  /** 后视镜：横屏、竖屏各一套摆位（按眼点和视角定），`setPortrait` 切换。 */
+  rearMirror: RearMirror;
 }
 
 /** 圆角矩形（中心在原点）。 */
@@ -471,6 +731,8 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
   const matte = new Batch();
   const satin = new Batch();
   const carbon = new Batch();
+  const col = new ColliderSet();
+  const matteMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.06 }));
   const cDash: RGB = lin(0x14171d);
   const cDashTop: RGB = lin(0x1b1e25);
   const cFoam: RGB = lin(0x1a1d23);
@@ -481,15 +743,21 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
   const cPad: RGB = lin(0x23272e);
 
   /* ── 1. 雨刮下的导流板、仪表台（上面哑光，立面碳纤维）、青绿装饰线、门板 ── */
-  matte.geo(new THREE.BoxGeometry(hw * 1.94, 0.03, 0.36), cDash, mat(V(0, hoodTop - 0.02, cowlZ - 0.06)));
-  matte.geo(new THREE.CapsuleGeometry(0.06, spec.width * 0.86, 3, 10), cDashTop, mat(V(0, dashTopY - 0.05, cowlZ - 0.15), eul(0, 0, Math.PI / 2), V(1, 1, 2.0)));
-  carbon.geo(new THREE.BoxGeometry(spec.width * 0.9, 0.2, 0.12), cWhite, mat(V(0, dashTopY - 0.16, cowlZ - 0.21)));
+  // 导流板只铺到 cowlZ − 0.10（第七轮：原来铺到 −0.24，仪表往前挪到方向盘上半圈里以后会从上面盖住挡位数字）。
+  matte.geo(new THREE.BoxGeometry(hw * 1.94, 0.03, 0.22), cDash, mat(V(0, hoodTop - 0.02, cowlZ + 0.01)));
+  matte.geo(new THREE.CapsuleGeometry(0.06, spec.width * 0.86, 3, 10), cDashTop, mat(V(0, dashTopY - 0.05, cowlZ - DASH_IN - 0.15), eul(0, 0, Math.PI / 2), V(1, 1, 2.0)));
+  carbon.geo(new THREE.BoxGeometry(spec.width * 0.9, 0.2, 0.12), cWhite, mat(V(0, dashTopY - 0.16, cowlZ - DASH_IN - 0.21)));
+  col.box('导流板', hw * 1.94, 0.03, 0.22, mat(V(0, hoodTop - 0.02, cowlZ + 0.01)));
+  col.box('仪表台上沿软包', spec.width * 0.86 + 0.12, 0.12, 0.24, mat(V(0, dashTopY - 0.05, cowlZ - DASH_IN - 0.15)));
+  col.box('仪表台立面', spec.width * 0.9, 0.2, 0.12, mat(V(0, dashTopY - 0.16, cowlZ - DASH_IN - 0.21)));
   // 仪表台立面上沿一条青绿细线，下沿一条暗红细线（参考帧里那条横穿的亮线）。
-  satin.geo(new THREE.BoxGeometry(spec.width * 0.88, 0.007, 0.01), cTeal, mat(V(0, dashTopY - 0.068, cowlZ - 0.272)));
-  satin.geo(new THREE.BoxGeometry(spec.width * 0.6, 0.004, 0.01), cCoral, mat(V(-hw * 0.25, dashTopY - 0.082, cowlZ - 0.272)));
+  satin.geo(new THREE.BoxGeometry(spec.width * 0.88, 0.007, 0.01), cTeal, mat(V(0, dashTopY - 0.068, cowlZ - DASH_IN - 0.272)));
+  satin.geo(new THREE.BoxGeometry(spec.width * 0.6, 0.004, 0.01), cCoral, mat(V(-hw * 0.25, dashTopY - 0.082, cowlZ - DASH_IN - 0.272)));
   // 门板：碳纤维板 + 软垫扶手条 + 红色拉带。
   for (const side of [1, -1]) {
     carbon.geo(new THREE.BoxGeometry(0.05, 0.32, 0.95), cWhite, mat(V(side * hw * 0.9, F.belt - 0.14, cowlZ - 0.45)));
+    col.box('门板', 0.05, 0.32, 0.95, mat(V(side * hw * 0.9, F.belt - 0.14, cowlZ - 0.45)));
+    col.cap('门板扶手', V(side * hw * 0.85, F.belt - 0.04, cowlZ - 0.1), V(side * hw * 0.85, F.belt - 0.04, cowlZ - 0.9), 0.03);
     matte.geo(new THREE.CylinderGeometry(0.03, 0.03, 0.8, 10), cPad, mat(V(side * hw * 0.85, F.belt - 0.04, cowlZ - 0.5), eul(Math.PI / 2, 0, 0)));
     satin.geo(new THREE.BoxGeometry(0.012, 0.03, 0.22), cCoral, mat(V(side * hw * 0.86, F.belt - 0.1, cowlZ - 0.42), eul(0.3, 0, 0)));
   }
@@ -501,40 +769,53 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
     const fwTop = dashTopY - 0.24;
     matte.geo(new THREE.BoxGeometry(spec.width * 0.9, fwTop - floorY, 0.03), cFloor, mat(V(0, (fwTop + floorY) / 2, cowlZ - 0.12)));
     // 仪表台下沿到防火墙的斜板（膝盖板）。
-    matte.geo(new THREE.BoxGeometry(spec.width * 0.9, 0.03, 0.2), cDash, mat(V(0, fwTop + 0.02, cowlZ - 0.2), eul(-0.5, 0, 0)));
+    matte.geo(new THREE.BoxGeometry(spec.width * 0.9, 0.03, 0.2), cDash, mat(V(0, fwTop + 0.02, cowlZ - DASH_IN - 0.2), eul(-0.5, 0, 0)));
+    col.box('防火墙', spec.width * 0.9, fwTop - floorY, 0.03, mat(V(0, (fwTop + floorY) / 2, cowlZ - 0.12)));
+    col.box('膝盖板', spec.width * 0.9, 0.03, 0.2, mat(V(0, fwTop + 0.02, cowlZ - DASH_IN - 0.2), eul(-0.5, 0, 0)));
     for (const side of [1, -1]) {
       matte.geo(new THREE.BoxGeometry(0.03, F.belt - 0.28 - floorY, cowlZ - zBack), cFloor, mat(V(side * hw * 0.93, (F.belt - 0.28 + floorY) / 2, (cowlZ + zBack) / 2)));
     }
   }
   // 圆形出风口。
   for (const vx of [wheelX + 0.3, -0.24, -hw * 0.68]) {
-    matte.geo(new THREE.CylinderGeometry(0.042, 0.042, 0.02, 16), lin(0x0c0e12), mat(V(vx, dashTopY - 0.12, cowlZ - 0.276), eul(Math.PI / 2, 0, 0)));
-    satin.geo(new THREE.TorusGeometry(0.042, 0.006, 6, 18), lin(0x3a404a), mat(V(vx, dashTopY - 0.12, cowlZ - 0.286)));
-    for (let k = -2; k <= 2; k++) matte.geo(new THREE.BoxGeometry(0.07, 0.006, 0.01), lin(0x2a2f39), mat(V(vx, dashTopY - 0.12 + k * 0.014, cowlZ - 0.288)));
+    matte.geo(new THREE.CylinderGeometry(0.042, 0.042, 0.02, 16), lin(0x0c0e12), mat(V(vx, dashTopY - 0.12, cowlZ - DASH_IN - 0.276), eul(Math.PI / 2, 0, 0)));
+    satin.geo(new THREE.TorusGeometry(0.042, 0.006, 6, 18), lin(0x3a404a), mat(V(vx, dashTopY - 0.12, cowlZ - DASH_IN - 0.286)));
+    for (let k = -2; k <= 2; k++) matte.geo(new THREE.BoxGeometry(0.07, 0.006, 0.01), lin(0x2a2f39), mat(V(vx, dashTopY - 0.12 + k * 0.014, cowlZ - DASH_IN - 0.288)));
   }
 
-  /* ── 2. 仪表罩（碳纤维半圆罩）和仪表 ── */
+  /* ── 2. 仪表罩和仪表 ──
+   * 第七轮：仪表放到方向盘上半圈里面（参考 v006.5 / v042：换挡灯贴着轮圈上沿下面，挡位数字在换挡灯和喇叭盖之间）。
+   * 位置按两个眼点算：从眼睛看过去，屏幕中心落在「轮圈内缘上沿」和「喇叭盖上沿」之间（CLUSTER.at），
+   * 这样无论横屏、竖屏，挡位数字都不会被喇叭盖挡住（穿模检查 tools/test/cockpit-clip 量这个）。
+   * 罩子改成深色哑光（原来是碳纤维，盒式投影在半圆罩上会乱纹，用户真机截图里轮圈上沿那一圈乱纹就是它）。 */
+  const clusterAt = clusterPlacement(F);
   {
-    const clusterY = wheelY + 0.05;
-    const clusterZ = cowlZ - 0.285;
-    const hood = new THREE.CylinderGeometry(0.105, 0.105, 0.17, 20, 1, true, Math.PI / 2, Math.PI);
+    const k = CLUSTER.scale;
+    const cz = clusterAt.z;
+    const cy = clusterAt.y;
+    // 罩子：半圆筒，檐只往车手这边伸 1.5 cm，竖向比原来高（从上往下看时檐不挡换挡灯）。
+    const hood = new THREE.CylinderGeometry(0.105, 0.105, 0.085, 20, 1, true, Math.PI / 2, Math.PI);
     hood.rotateX(Math.PI / 2);
-    carbon.geo(hood, cWhite, mat(V(wheelX, clusterY + 0.005, clusterZ - 0.045), undefined, V(1.45, 0.9, 1)));
+    matte.geo(hood, cDashTop, mat(V(wheelX, cy - 0.03 * k, cz + 0.0275), undefined, V(1.45 * k, 1.3 * k, 1)));
     // 罩子后面封一块，看不到仪表台里面。
-    matte.geo(new THREE.BoxGeometry(0.3, 0.2, 0.02), cDash, mat(V(wheelX, clusterY - 0.02, clusterZ + 0.03)));
+    matte.geo(new THREE.BoxGeometry(0.33 * k, 0.24 * k, 0.02), cDash, mat(V(wheelX, cy - 0.03 * k, cz + 0.03)));
     // 罩沿一圈软边。
     const lip = new THREE.TorusGeometry(0.105, 0.007, 6, 20, Math.PI);
-    satin.geo(lip, lin(0x101216), mat(V(wheelX, clusterY + 0.005, clusterZ - 0.13), undefined, V(1.45, 0.9, 1)));
+    satin.geo(lip, lin(0x101216), mat(V(wheelX, cy - 0.03 * k, cz - 0.015), undefined, V(1.45 * k, 1.3 * k, 1)));
+    // 仪表罩下面接到仪表台立面的一块（罩子比原来高，免得悬空）。
+    const faceZ = cowlZ - DASH_IN - 0.27;
+    if (faceZ > cz + 0.04) matte.geo(new THREE.BoxGeometry(0.3 * k, 0.05, faceZ - cz), cDash, mat(V(wheelX, cy - 0.07 * k, (faceZ + cz) / 2)));
+    col.box('仪表罩', 0.31 * k, 0.2 * k, 0.085, mat(V(wheelX, cy + 0.01 * k, cz + 0.0275)));
   }
   const cluster = new ClusterDisplay(track);
-  cluster.group.position.set(wheelX, wheelY + 0.012, cowlZ - 0.29);
-  cluster.group.scale.setScalar(0.86);
-  cluster.group.rotation.set(-0.14, Math.PI, 0);
+  cluster.group.position.set(wheelX, clusterAt.y, clusterAt.z);
+  cluster.group.scale.setScalar(CLUSTER.scale * 0.86);
+  cluster.group.rotation.set(clusterAt.tilt, Math.PI, 0);
   group.add(cluster.group);
 
   /* ── 3. 中控开关面板：碳纤维底板、大红钮、拨杆开关、圆形喇叭网、斜条纹 ── */
   {
-    const pz = cowlZ - 0.279;
+    const pz = cowlZ - DASH_IN - 0.279;
     const py = dashTopY - 0.17;
     const px = -0.08;
     carbon.geo(new THREE.BoxGeometry(0.34, 0.15, 0.012), cWhite, mat(V(px, py, pz)));
@@ -563,41 +844,45 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
   }
   // 中央通道和座椅之间的扶手箱。
   matte.geo(new THREE.BoxGeometry(0.22, 0.24, 0.9), cDash, mat(V(wheelX - 0.27, floorY + 0.12, wheelZ - 0.1)));
+  col.box('扶手箱', 0.22, 0.26, 0.9, mat(V(wheelX - 0.27, floorY + 0.13, wheelZ - 0.1)));
   carbon.geo(new THREE.BoxGeometry(0.2, 0.012, 0.5), cWhite, mat(V(wheelX - 0.27, floorY + 0.245, wheelZ - 0.05)));
 
-  /* ── 4. 三辐方向盘：麂皮轮圈、12 点红白标、阳极灰辐条、喇叭盖、拇指键 ── */
+  /* ── 4. 三辐方向盘：麂皮轮圈（程序生成的麂皮贴图，12 点红标）、阳极灰辐条、喇叭盖、拇指键 ──
+   * 轮圈单独一个网格（麂皮贴图按轮圈的 uv 一圈铺一张，不和别的零件共用 uv，所以干净），其余零件合成一个网格。 */
+  const wheelCol = new ColliderSet();
   {
     const wheelB = new Batch();
     const wR = WHEEL_R;
     // 转向柱（藏在盘后面）。
     wheelB.geo(new THREE.CylinderGeometry(0.03, 0.04, 0.18, 14), cDash, mat(V(0, 0, 0.09), eul(Math.PI / 2, 0, 0)));
-    const rim = new THREE.TorusGeometry(wR, 0.021, 12, 56);
-    const cRim = lin(0x15171b);
-    wheelB.geo(rim, (p) => {
-      if (p.y > wR * 0.9 && Math.abs(p.x) < 0.012) return cWhite;
-      if (p.y > wR * 0.9 && Math.abs(p.x) < 0.026) return cCoral;
-      return cRim;
-    });
-    // 辐条：左右两根、下面一根，阳极灰，外端加宽贴着轮圈。
+    const rim = new THREE.Mesh(track(new THREE.TorusGeometry(wR, WHEEL_T, 14, 72)), track(new THREE.MeshStandardMaterial({ map: track(makeSuedeTex()), roughness: 0.97, metalness: 0 })));
+    rim.name = 'cockpit-rim';
+    ctx.wheelSpin.add(rim);
+    // 辐条：左右两根、下面一根，阳极灰，外端加宽贴着轮圈（外端的加宽块压低了，握在 9:15 的小指不会碰到）。
     const cSpoke = lin(0x2f343d);
     for (const s of [1, -1]) {
-      const g = new THREE.BoxGeometry(wR * 0.86, 0.036, 0.012);
-      wheelB.geo(g, cSpoke, mat(V(s * wR * 0.5, -0.006, 0.014)));
-      wheelB.geo(new THREE.BoxGeometry(0.03, 0.06, 0.014), cSpoke, mat(V(s * wR * 0.86, -0.008, 0.012)));
+      const g = new THREE.BoxGeometry(wR * 0.86, 0.034, 0.012);
+      wheelB.geo(g, cSpoke, mat(V(s * wR * 0.5, -0.008, 0.014)));
+      wheelCol.box('辐条', wR * 0.86, 0.034, 0.012, mat(V(s * wR * 0.5, -0.008, 0.014)));
+      wheelB.geo(new THREE.BoxGeometry(0.03, 0.04, 0.014), cSpoke, mat(V(s * wR * 0.86, -0.016, 0.012)));
+      wheelCol.box('辐条端', 0.03, 0.04, 0.014, mat(V(s * wR * 0.86, -0.016, 0.012)));
     }
     wheelB.geo(new THREE.BoxGeometry(0.042, wR * 0.9, 0.012), cSpoke, mat(V(0, -wR * 0.48, 0.014)));
-    // 喇叭盖：黑色圆台 + 三色小标。
-    wheelB.geo(new THREE.CylinderGeometry(0.048, 0.052, 0.03, 24), lin(0x101215), mat(V(0, 0, 0.006), eul(Math.PI / 2, 0, 0)));
+    wheelCol.box('下辐条', 0.042, wR * 0.9, 0.012, mat(V(0, -wR * 0.48, 0.014)));
+    // 喇叭盖：黑色圆台 + 三色小标（缩小了，挡位数字从它上面露出来）。
+    const hk = HUB_R / 0.05;
+    wheelB.geo(new THREE.CylinderGeometry(HUB_R * 0.93, HUB_R, 0.03, 24), lin(0x101215), mat(V(0, 0, 0.006), eul(Math.PI / 2, 0, 0)));
+    wheelCol.cyl('喇叭盖', HUB_R, 0.03, mat(V(0, 0, 0.006)));
     for (const [hx, c] of [
       [0.01, cTeal],
       [0, cWhite],
       [-0.01, cCoral],
     ] as const) {
-      wheelB.geo(new THREE.BoxGeometry(0.006, 0.026, 0.004), c, mat(V(hx, 0, -0.01), eul(0, 0, 0.25)));
+      wheelB.geo(new THREE.BoxGeometry(0.006 * hk, 0.026 * hk, 0.004), c, mat(V(hx * hk, 0, -0.01), eul(0, 0, 0.25)));
     }
     // 拇指键：左红右青，下辐两个小白键。
-    wheelB.geo(new THREE.CylinderGeometry(0.011, 0.011, 0.01, 12), cCoral, mat(V(-0.072, 0.014, 0.004), eul(Math.PI / 2, 0, 0)));
-    wheelB.geo(new THREE.CylinderGeometry(0.011, 0.011, 0.01, 12), cTeal, mat(V(0.072, 0.014, 0.004), eul(Math.PI / 2, 0, 0)));
+    wheelB.geo(new THREE.CylinderGeometry(0.01, 0.01, 0.01, 12), cCoral, mat(V(-0.07, 0.008, 0.004), eul(Math.PI / 2, 0, 0)));
+    wheelB.geo(new THREE.CylinderGeometry(0.01, 0.01, 0.01, 12), cTeal, mat(V(0.07, 0.008, 0.004), eul(Math.PI / 2, 0, 0)));
     for (const s of [1, -1]) wheelB.geo(new THREE.CylinderGeometry(0.007, 0.007, 0.008, 10), cWhite, mat(V(s * 0.016, -wR * 0.55, 0.006), eul(Math.PI / 2, 0, 0)));
     const wheelMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.82, metalness: 0.12 }));
     ctx.wheelSpin.add(new THREE.Mesh(track(wheelB.build()), wheelMat));
@@ -606,8 +891,9 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
   /* ── 5. 序列式换挡杆和液压手刹 ── */
   {
     const baseY = floorY + 0.2;
-    const pivot = V(wheelX - 0.25, baseY + 0.02, wheelZ + 0.13);
-    const top = V(wheelX - 0.19, wheelY - 0.02, wheelZ - 0.02);
+    // 第七轮：杆头往右、往下、往后挪（原来杆头离轮圈右缘只有 2 cm，手握在杆上时手指插进轮圈，往前推降挡时顶进仪表台立面）。
+    const pivot = V(wheelX - 0.28, baseY + 0.02, wheelZ + 0.06);
+    const top = V(wheelX - 0.26, wheelY - 0.06, wheelZ - 0.08);
     ctx.lever.position.copy(pivot);
     group.add(ctx.lever);
     const lb = new Batch();
@@ -625,7 +911,7 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
     ctx.knob.position.copy(rel).add(V(0, 0.035, 0));
     ctx.lever.add(ctx.knob);
 
-    const hbPivot = V(wheelX - 0.27, baseY - 0.02, wheelZ - 0.13);
+    const hbPivot = V(wheelX - 0.29, baseY - 0.02, wheelZ - 0.22);
     ctx.hbLever.position.copy(hbPivot);
     group.add(ctx.hbLever);
     const hb = new Batch();
@@ -662,11 +948,13 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
       const a = V(side * aFoot.x, aFoot.y, aFoot.z);
       const b = V(side * aTop.x * 0.97, aTop.y - 0.03, aTop.z);
       tube(matte, a, b, 0.024, cFoam, 12);
+      col.cap('A 柱', a, b, 0.024);
       // 防滚架前腿：A 柱里面一根白管，下半段包软垫。
       const c0 = V(side * (aFoot.x - 0.06), dashTopY - 0.04, aFoot.z - 0.1);
       const c1 = V(side * (aTop.x * 0.9), roofTop - 0.07, aTop.z - 0.06);
       tube(satin, c0, c1, 0.021, cCage, 12);
       padded(c0, c1, 0.12, 0.62, 0.031);
+      col.cap('防滚架前腿', c0, c1, 0.031);
       // 门杆（X 形，低处，从侧窗下沿能看到一截）。
       const zH = F.seatZ - 0.36;
       tube(satin, V(side * hw * 0.8, floorY + 0.25, zH), V(side * hw * 0.78, F.belt - 0.05, cowlZ - 0.07), 0.019, cCage, 10);
@@ -678,6 +966,7 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
     const hl = V(aTop.x * 0.9, roofTop - 0.07, aTop.z - 0.06);
     const hr = V(-aTop.x * 0.9, roofTop - 0.07, aTop.z - 0.06);
     tube(satin, hl, hr, 0.021, cCage, 12);
+    col.cap('防滚架前横梁', hl, hr, 0.021);
     // 车顶内衬：深色横带（参考帧最上沿那条黑边）。
     matte.geo(new THREE.BoxGeometry(hw * 1.6, 0.06, 0.18), cFoam, mat(V(0, roofTop - 0.03, F.roofFZ - 0.05)));
     // ⑤ 机位：内衬前沿往下包到风挡上沿（A 柱顶下 1 cm）。参考横屏画面最上面那条黑边就是它，后视镜挂在它下面；
@@ -692,40 +981,9 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
     matte.geo(new THREE.BoxGeometry(0.46, 0.01, 0.016), cDash, mat(V(-0.24, hoodTop - 0.002, cowlZ - 0.0), eul(0, -0.04, 0.03)));
   }
 
-  /* ── 7. 镜子：宽后视镜（车顶中间）、左侧视镜镜面（盖在车外的红壳上） ── */
+  /* ── 7. 镜子：宽后视镜（右上角，横屏 / 竖屏各一套摆位）、左侧视镜镜面（盖在车外的红壳上） ── */
   const mirrors = new CockpitMirrors(track);
-  {
-    // ⑤ 机位：参考 v006.5 / v033 里后视镜挂在车顶内衬前沿下面、画面右上角（视线右 25°、上 15° 左右），只占画面宽的四分之一。
-    // 我们的风挡很斜，风挡上沿离眼睛只有 20 多厘米，所以镜子按「从眼点看过去的方向」摆：挂在内衬前沿（A 柱顶下 1 cm）
-    // 正下方，横向往驾驶员一侧挪到竖屏眼点右 45°（横屏眼点靠后，看过去约右 28°），宽度按距离取约 27° 视角。
-    // 竖屏视场窄（水平约 51°），镜子只在右上角、HUD 下面露一小角，不挡路。
-    const glassSlope = (F.aTop.y - hoodTop) / (F.aTop.z - cowlZ); // 风挡每往前 1 m 升多少（负数 = 降）
-    // 按视角摆（不按固定尺寸）：镜子贴在风挡上沿内侧，中心在眼睛右前方约 28°、上方约 13°，
-    // 宽度约占 22° 视角，和参考视频 v006.5 一样在右上角，不挡画面中间。新车身风挡上沿离眼睛很近也成立。
-    const mz = F.aTop.z - 0.01;
-    const glassY = F.aTop.y;
-    const dzE = Math.max(0.08, mz - F.eye.z);
-    const deg = Math.PI / 180;
-    const mw = 2 * dzE * Math.tan(11 * deg);
-    const mh = mw * 0.3;
-    const mx = F.eye.x - dzE * Math.tan(28 * deg);
-    const my = Math.min(F.eye.y + dzE * Math.tan(13 * deg), glassY - mh * 0.5 - 0.004, roofTop - 0.03 - mh * 0.5);
-    void glassSlope; void hoodTop; void cowlZ;
-    // 镜座：一根短杆连到内衬。
-    tube(matte, V(mx, my + mh * 1.6, mz + 0.004), V(mx, my + mh * 0.3, mz + 0.002), Math.max(0.0025, mw * 0.05), cDash, 8);
-    const housing = new THREE.ExtrudeGeometry(roundRect(mw * 1.08, mh * 1.2, mh * 0.5), { depth: mw * 0.12, bevelEnabled: true, bevelThickness: mw * 0.02, bevelSize: mw * 0.02, bevelSegments: 2, curveSegments: 6 });
-    matte.geo(housing, lin(0x111317), mat(V(mx, my, mz - mw * 0.03)));
-    const anchor = new THREE.Object3D();
-    anchor.position.set(mx, my, mz - mw * 0.06);
-    group.add(anchor);
-    const glassGeo = track(normalizeUv(new THREE.ShapeGeometry(roundRect(mw, mh, mh * 0.42), 6)));
-    glassGeo.rotateY(Math.PI);
-    // 后视镜：宽 4:1，向后略向下看。
-    const rearMat = mirrors.add(anchor, mw / mh, 15, -0.05, 0, [320, 82]);
-    const rear = new THREE.Mesh(glassGeo, rearMat);
-    rear.position.copy(anchor.position);
-    group.add(rear);
-  }
+  const rearMirror = new RearMirror(F, group, mirrors, track, matteMat);
   {
     // 侧视镜：向后、略向外（左）看。镜面网格在车身上（CarMesh 的 SIDE_MIRROR_LENS），这里只建渲染目标和材质。
     const [ax, ay] = F.mirrorHalf;
@@ -733,7 +991,6 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
   }
 
   /* ── 合批出网格 ── */
-  const matteMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.86, metalness: 0.06 }));
   const satinMat = track(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.42, metalness: 0.18 }));
   const carbonGeo = carbon.build();
   const carbonMat = track(makeCarbonMat(carbonGeo));
@@ -741,7 +998,7 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
   group.add(new THREE.Mesh(track(satin.build()), satinMat));
   group.add(new THREE.Mesh(track(carbonGeo), carbonMat));
 
-  return { cluster, mirrors };
+  return { cluster, mirrors, colliders: col.list, wheelColliders: wheelCol.list, rearMirror };
 }
 
 /**
