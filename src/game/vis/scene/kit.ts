@@ -56,7 +56,7 @@ export const buildKit = (theme: KitTheme): Kit => {
   const segs = lo ? 1 : 2;
   const pineA = G(pineGeometry({ seed: 11, height: 11.5, radius: 2.9, tiers: tiersA, branches: br, segs, snow }));
   const pineB = G(pineGeometry({ seed: 23, height: 8.5, radius: 2.6, tiers: tiersB, branches: br - 1, segs, snow }));
-  const pineFar = G(pineGeometry({ seed: 31, height: 11, radius: 2.8, tiers: 3, far: true, snow }));
+  const pineFar = G(pineGeometry({ seed: 31, height: 11, radius: 2.8, tiers: lo ? 3 : 4, branches: 5, far: true, snow }));
   const larch = snow
     ? G(pineGeometry({ seed: 47, height: 10, radius: 2.3, tiers: lo ? 4 : 6, branches: br - 1, segs, sparse: true, snow }))
     : G(pineGeometry({ seed: 47, height: 10.5, radius: 1.9, tiers: lo ? 5 : 8, branches: br - 2, segs, sparse: true }));
@@ -117,19 +117,19 @@ export const buildKit = (theme: KitTheme): Kit => {
         larch: C(0x34524a, 0x2c4a44),
         broad: C(0x8a8f96, 0x7c8088),
         bush: C(0x6e6a5a, 0x7a705c),
-        grass: C(0xb49a5a, 0xa58e58, 0xc2a868),
-        dryGrass: C(0xc9a35a, 0xb8924e),
+        grass: C(0xa08f62, 0x96875c, 0xaa9868),
+        dryGrass: C(0xa8905c, 0x9a8454),
         litter: C(0xb0a080),
         rock: C(0x7f8794, 0x8c94a0, 0x737b88),
         fern: C(0x8a7f5a, 0x7d7656),
       }
     : {
         pine: C(0x4a6c5e, 0x456757, 0x3e5f52, 0x527463, 0x48695b, 0x3a5a4d),
-        larch: C(0xd27a2c, 0xe2a843, 0xcf8a32, 0xdc9a3a, 0xc86a2a),
+        larch: C(0xc87a34, 0xd49e4a, 0xc48638, 0xcc9442, 0xbc6c30),
         broad: C(0xd98a32, 0xc8642a, 0xb8502a, 0xd0a040, 0xe09a38, 0xd27a2c),
         bush: C(0x8a8540, 0xa5904a, 0xb8762e, 0x7f7a3a, 0xc08a3a, 0x96803e),
-        grass: C(0x7a7c42, 0x8c8248, 0x7e8444, 0x6c7039, 0x94884a),
-        dryGrass: C(0xa48a52, 0x96844c, 0xae9458, 0x8c7e48, 0x9e8046),
+        grass: C(0x6f7a46, 0x7f8250, 0x748448, 0x62703e, 0x86864e),
+        dryGrass: C(0x9c8a56, 0x8e8450, 0xa6925c, 0x868048, 0x968050),
         litter: C(0xd27a2c, 0xe2a843, 0xb0582a, 0xc89040),
         rock: C(0x8a8278, 0x968c80, 0x7c756c, 0x8f8577),
         fern: C(0x7f8a3e, 0x96903f, 0xb0863a, 0x8c7a36),

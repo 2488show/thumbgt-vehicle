@@ -126,6 +126,24 @@ export const pineGeometry = (o: PineOpts): THREE.BufferGeometry => {
   const nrm = (p: THREE.Vector3): THREE.Vector3 => V(p.x / R0, (p.y - cy) / ry + 0.35, p.z / R0);
   const wind = (p: THREE.Vector3): number => 0.04 + 0.5 * Math.max(0, p.y / H) ** 2 + 0.12 * Math.hypot(p.x, p.z) / R0;
   const span = H - baseY;
+  // 树心：一根从下层枝到树梢的暗色细长锥（层与层的缝里看进去是暗的树心，而不是透过去的天）
+  if (!o.far) {
+    const k = 6;
+    const cr = R0 * (o.sparse ? 0.3 : 0.42);
+    const y0 = baseY;
+    const apex = V(0, baseY + span * 0.92, 0);
+    for (let i = 0; i < k; i++) {
+      const a0 = (i / k) * Math.PI * 2;
+      const a1 = ((i + 1) / k) * Math.PI * 2;
+      const p0 = V(Math.cos(a0) * cr, y0, Math.sin(a0) * cr);
+      const p1 = V(Math.cos(a1) * cr, y0, Math.sin(a1) * cr);
+      const fn = new THREE.Vector3().subVectors(p1, apex).cross(new THREE.Vector3().subVectors(p0, apex));
+      const outward = fn.x * (p0.x + p1.x) + fn.z * (p0.z + p1.z) > 0;
+      const [qa, qb] = outward ? [p1, p0] : [p0, p1];
+      b.snow = 0;
+      b.tri(apex, qa, qb, nrm(apex), nrm(qa), nrm(qb), gray(0.4), gray(0.26), gray(0.26), 1, wind(apex), wind(qa), wind(qb));
+    }
+  }
   for (let t = 0; t < T; t++) {
     const f = T === 1 ? 0 : t / (T - 1);
     const y = baseY + span * 0.86 * Math.pow(f, 0.9);
@@ -133,12 +151,12 @@ export const pineGeometry = (o: PineOpts): THREE.BufferGeometry => {
     const droop = rr * (0.32 + r() * 0.16);
     const twist = r() * Math.PI * 2;
     const lv = 0.7 + 0.3 * f;
-    // 实心小锥（暗）：撑住体积，远处卡片变稀时也不透
-    {
+    // 实心小锥（暗）：撑住体积，远处卡片变稀时也不透（近处只在下面几层，上层靠树心）
+    if (o.far || f < 0.5) {
       const k = o.far ? 5 : 6;
       // 近处的实心锥小而暗（只当“树冠里面的阴影”），远处的大一些（卡片 mip 以后变稀时撑住轮廓）
-      const cr = rr * (o.far ? 0.62 : 0.48);
-      const apex = V(0, y + rr * (o.far ? 0.5 : 0.32), 0);
+      const cr = rr * (o.far ? 0.78 : 0.48);
+      const apex = V(0, y + rr * (o.far ? 0.95 : 0.32), 0);
       b.card = 0;
       for (let i = 0; i < k; i++) {
         const a0 = twist + (i / k) * Math.PI * 2;
@@ -163,8 +181,10 @@ export const pineGeometry = (o: PineOpts): THREE.BufferGeometry => {
       // 横向：水平、绕枝条轴随机滚一点，侧面看过去卡片不是一条线
       const roll = (r() - 0.5) * 0.9;
       const side = V(-Math.sin(a), 0, Math.cos(a)).multiplyScalar(Math.cos(roll)).add(V(0, Math.sin(roll), 0));
-      const base = V(Math.cos(a) * R0 * 0.06, y + rr * 0.08, Math.sin(a) * R0 * 0.06);
-      const len = rr * (1.0 + r() * 0.25);
+      // 奇数号枝条落在本层和下一层之间（错层）：层与层之间不再露一道缝
+      const half = k % 2 === 1 && t > 0 ? (span * 0.86) / Math.max(1, T - 1) * 0.5 : 0;
+      const base = V(Math.cos(a) * R0 * 0.06, y + rr * 0.08 - half, Math.sin(a) * R0 * 0.06);
+      const len = rr * (1.0 + r() * 0.25) * (half > 0 ? 1.12 : 1);
       const width = rr * (o.sparse ? 0.85 : 1.25) * (0.85 + r() * 0.3);
       const ao = (p: THREE.Vector3, tt: number): number => {
         const radial = Math.min(1, Math.hypot(p.x, p.z) / Math.max(0.3, rr));

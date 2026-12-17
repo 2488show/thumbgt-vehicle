@@ -264,7 +264,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
   const rockH = (i: number, seed: number): number => Math.max(1.4, 3.4 + 2.6 * (noise2((i * ds) / 37, seed) * 0.5 + 0.5) + 1.3 * noise2((i * ds) / 9, seed + 4.2));
   const sideBias = (t: Side): number => (t === 'field' ? 0 : t === 'cliff' ? 9 : t === 'rail' ? -7 : t === 'open' ? -5 : 1.5);
   // [植被] 崖面更高（参考 v040 两侧是十来米的暗褐色大崖）；林边土坡一段段抬高成一人多高的土坡断面（秋林）。
-  const CLIFF_K = flat ? 1 : 1.55;
+  const CLIFF_K = flat ? 1 : 1.9;
   const bankH = (i: number, sign: 1 | -1): number => {
     if (isSnow) return 0.85;
     if (flat) return 0.55;
@@ -698,7 +698,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
     let rockRun: CutCol[] = [];
     let bankRun: CutCol[] = [];
     const flushRock = (): void => {
-      cuts.addRun(rockRun, isSnow ? 'snowrock' : 'rock', 4, 1.6, seed);
+      cuts.addRun(rockRun, isSnow ? 'snowrock' : 'rock', 5, 2.4, seed);
       rockRun = [];
     };
     const flushBank = (): void => {
@@ -1174,7 +1174,7 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
           const y = groundAt(x, z) - 0.03;
           const dry = isSnow || fbm(x / 24, z / 24, 3) + (R() - 0.5) * 0.3 > 0.05;
           const tall = out > B - 0.6 && R() < (isSnow ? 0.6 : 0.35);
-          const sc = (tall ? 0.75 : 0.7) + R() * 0.75;
+          const sc = ((tall ? 0.75 : 0.7) + R() * 0.75) * (isSnow ? 0.65 : 1);
           scatter.add(tall ? VK.tallGrass : VK.grass, x, y, z, R() * TAU, sc, sc * (0.6 + R() * 0.8), sc, pick(dry ? C.dryGrass : C.grass, R(), 0.14, R()));
         }
         // [植被] 蕨、小树苗、倒木（秋林林边）
@@ -1243,10 +1243,11 @@ export const buildTrackScene = (track: TrackSpline, def: TrackDefinition): Track
           }
         }
         // 岩石露头：崖边连成一面切面石墙；林边偶尔一簇
-        const outcrop = cl > 0.25 ? 0.7 : tag === 'trees' && vnoise(S[i] / 32, sign * 3.1, 9) > 0.35 ? 0.35 : 0;
+        // [植被] 崖段的崖面已经是一整面大切面网格（cliff.ts），这里只在崖顶零星放几块，不再排成一排石墙
+        const outcrop = cl > 0.25 ? 0.12 : tag === 'trees' && vnoise(S[i] / 32, sign * 3.1, 9) > 0.35 ? 0.35 : 0;
         if (outcrop > 0 && R() < outcrop) {
           const cliffy = cl > 0.25;
-          const out = B + (cliffy ? 0.4 + R() * 3 : 2 + R() * 7);
+          const out = B + (cliffy ? rockH(i, sign > 0 ? 3.7 : 12.9) * cl * CLIFF_K * 0.28 + 1 + R() * 4 : 2 + R() * 7);
           const [x, z] = sidePoint(i, sign, out, R());
           if (clearOfRoad(x, z, cliffy ? 0.1 : 1)) {
             const w = cliffy ? 1.6 + R() * 1.8 : 0.9 + R() * 1.3;

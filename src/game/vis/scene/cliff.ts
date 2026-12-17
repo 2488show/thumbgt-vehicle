@@ -24,10 +24,10 @@ export interface CutCol {
 export type CutKind = 'rock' | 'earth' | 'snowrock';
 
 const PAL: Record<CutKind, { up: RGB; wallA: RGB; wallB: RGB; down: RGB }> = {
-  // 暗褐色崖面：竖直面 #6e5444 / #7d604c，朝上的面带浮土 #9a7d62，朝下 #4e3c32
-  rock: { up: linRGB(0x9a7d62), wallA: linRGB(0x6e5444), wallB: linRGB(0x80634e), down: linRGB(0x4e3c32) },
+  // 暗褐色崖面：竖直面 #5c4a40 / #6d5749，朝上的面带浮土 #857262，朝下 #403229（低角度暖阳下读出来是参考里的暗褐）
+  rock: { up: linRGB(0x857262), wallA: linRGB(0x5c4a40), wallB: linRGB(0x6d5749), down: linRGB(0x403229) },
   // 土坡断面：红褐土 + 深色根须带
-  earth: { up: linRGB(0x8a7044), wallA: linRGB(0x8a5a3c), wallB: linRGB(0x74482f), down: linRGB(0x5a3a28) },
+  earth: { up: linRGB(0x7e6a44), wallA: linRGB(0x7a5038), wallB: linRGB(0x66432e), down: linRGB(0x4a3224) },
   // 雪林：蓝灰岩，朝上的面是雪
   snowrock: { up: linRGB(0xe4ecf6), wallA: linRGB(0x5f6a7a), wallB: linRGB(0x707b8b), down: linRGB(0x464f5c) },
 };
