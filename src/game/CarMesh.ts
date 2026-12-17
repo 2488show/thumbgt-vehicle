@@ -139,11 +139,11 @@ const STYLES: Record<BodyStyle, Style> = {
 
 /**
  * 主角车（疾风 20T）：参考视频里的现代拉力掀背车（WRC / Rally1 那种）。关键点按车身坐标（米）定的，换算成 t：
- * 车头 z 2.225（前悬 0.96，前脸高而钝）→ 机盖 → A 柱根 z 0.86 → 车顶前沿 z 0.16（风挡倾角约 57°）→ 车顶后沿 z −1.2（正好在后轴上）→
+ * 车头 z 2.165（前悬 0.9，前脸高而钝，机盖前缘 0.82 m）→ 机盖 → A 柱根 z 0.86 → 车顶前沿 z 0.16（风挡倾角约 57°）→ 车顶后沿 z −1.2（正好在后轴上）→
  * 掀背玻璃下沿 z −1.62（掀背陡）→ 车尾 z −1.765（后悬 0.5）。高度是 (y − lift) / H。
  */
 const RALLY1: Style = (() => {
-  const ovh: [number, number] = [0.96, 0.5];
+  const ovh: [number, number] = [0.9, 0.5];
   const zF = 1.265 + ovh[0];
   const Lr = ovh[0] + 2.53 + ovh[1];
   const t = (z: number): number => +((zF - z) / Lr).toFixed(4);
@@ -151,9 +151,9 @@ const RALLY1: Style = (() => {
   return {
     front: 0.6,
     keys: [
-      [0, h(0.775), 0.97, 4.0],
-      [t(2.15), h(0.815), 0.985, 4.0],
-      [t(1.9), h(0.85), 1, 4.2],
+      [0, h(0.82), 0.97, 3.6],
+      [t(2.08), h(0.85), 0.985, 3.8],
+      [t(1.85), h(0.87), 1, 4.0],
       [t(1.4), h(0.878), 1, 4.4],
       [t(0.86), h(0.897), 1, 4.2],
       [t(0.35), h(1.27), 1, 3.4],
@@ -168,7 +168,7 @@ const RALLY1: Style = (() => {
     sideStart: 0.3, sideEnd: t(-1.24), bPillar: 0.34, doors: 4,
     spoiler: 'roof', scoop: 'roof', lamps: 'led', pods: 4, louvres: false, sideIntake: false, bumperBlack: false, twoTone: false,
     rim: 0xf2f4f6, spokes: 8, approach: 0.085, depart: 0.11, quarterNum: true,
-    ovh, roundF: [0.09, 0.8], roundR: [0.06, 0.86], rakeF: 0.1, rakeR: 0.06,
+    ovh, roundF: [0.1, 0.78], roundR: [0.06, 0.86], rakeF: 0.1, rakeR: 0.06,
     beltRise: 0.05, beltKink: [t(-0.85), t(-1.22), 0.09], flareK: 1.25, crease: 0.011, archGap: 0.1, edgeR: 0.11, rally1: true,
   };
 })();
@@ -1123,7 +1123,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
   trim.raw(seams);
 
   /* ── livery decals (one atlas) ── */
-  const atlas = getLiveryAtlas(carNum, toCssHex(tealCol), toCssHex(coralCol), toCssHex(DARK_COLOR), '#f8fafc', quality === 'high' ? 2 : 1, carAniso());
+  const atlas = getLiveryAtlas(carNum, toCssHex(tealCol), toCssHex(coralCol), toCssHex(DARK_COLOR), '#f8fafc', quality === 'high' ? 2 : 1, carAniso(), rally ? 'rally1' : 'classic');
   const dec = new Tris();
   const white: RGB = [1, 1, 1];
   const uvMap = (name: LiveryRect, flipU = false) => {
@@ -1132,12 +1132,13 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
   };
   {
     // Doors (between the arches).
-    const d0 = tOfZ(WB / 2 - archR - 0.02);
-    const d1 = tOfZ(-WB / 2 + archR + 0.02);
+    // 主角车：侧面拉花从前轴一直贴到车尾前（z 1.265 → −1.5，和 getLiveryAtlas 的 rally1 布局对应），斜条能从前翼子板画到后翼子板。
+    const d0 = rally ? tOfZ(WB / 2) : tOfZ(WB / 2 - archR - 0.02);
+    const d1 = rally ? tOfZ(-1.5) : tOfZ(-WB / 2 + archR + 0.02);
     // （现代车侧面有肩线，贴花竖向要多分几格才贴得住曲面。）
     const dv = rally ? 12 : 4;
-    patch(1, d0, d1, rally ? 0.11 : 0.1, 0.97, rally ? 20 : 14, dv, 0.004, dec, white, uvMap('sideL'));
-    patch(-1, d0, d1, rally ? 0.11 : 0.1, 0.97, rally ? 20 : 14, dv, 0.004, dec, white, uvMap('sideR', true));
+    patch(1, d0, d1, rally ? 0.11 : 0.1, 0.97, rally ? 36 : 14, dv, 0.004, dec, white, uvMap('sideL'));
+    patch(-1, d0, d1, rally ? 0.11 : 0.1, 0.97, rally ? 36 : 14, dv, 0.004, dec, white, uvMap('sideR', true));
     // Roof number (front of the roof = top of the picture; +x = left of the picture).
     const r0 = st.roofF + 3 * fw;
     const r1 = st.roofR - 3 * fw;
@@ -1268,6 +1269,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     fpoly(s, front, [[a[0] - nx, a[1] - ny], [b[0] - nx, b[1] - ny], [b[0] + nx, b[1] + ny], [a[0] + nx, a[1] + ny]], off, col);
   };
   const cGrille = lin(0x0a0b0e);
+  const vOf0 = (sc: Section, y: number): number => clamp((y - sc.bot) / (sc.belt - sc.bot), 0, 1);
   const cGrilleBar = lin(0x262a32);
 
   // Front.
@@ -1290,7 +1292,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     }
     // 格栅：梯形，下宽上窄。
     const yG0 = yB + 0.035;
-    const yG1 = yB + h0 * 0.62;
+    const yG1 = yB + h0 * 0.58;
     const xg0 = xcAt(yG0 + 0.03) * 0.93;
     const xg1 = xcAt(yG1) * 0.88;
     fpoly(tr, true, [[-xg0, yG0], [xg0, yG0], [xg1, yG1], [-xg1, yG1]], 0.004, cGrille);
@@ -1313,29 +1315,70 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
       // 红色斜条：上端靠里、下端靠外。
       fstrip(tr, true, [sd * xAt(yG1, 0.34), yG1 - 0.012], [sd * xAt(yG0, 0.47), yG0 + 0.045], 0.024, 0.012, cCoral);
     }
-    // LED 灯眼：深色灯壳（细长、外端上挑），上沿一条白色日行灯条，内端往下一个小钩，外端一点琥珀色。
+    // LED 灯眼（参考 v021 v066）：深色灯壳细长、外端上挑，上沿一条粗的白色日行灯条，内端往下一个小钩，外端一点琥珀色；
+    // 灯壳和灯条在前脸外沿不停，顺着车身表面包到翼子板侧面（往后约 0.33 m，继续往上挑）。灯是 HDR 亮度，泛光能抓到。
     {
-      const yL = yG1 + 0.006;
+      const yL = yG1 + 0.004;
+      const lift = 0.05;
+      const hgt = 0.075;
       for (const sd of [1, -1]) {
         // 灯眼内端贴着最外侧射灯的外沿。
-        const xi = Math.max(xAt(yG1, 0.5), PODS_HALF + 0.015);
-        const xo = xcAt(yL + 0.06) * 0.975;
-        const lift = 0.045;
-        const hgt = 0.06;
+        const xi = Math.max(xAt(yG1, 0.5), PODS_HALF + 0.01);
+        const xo = xcAt(yL + lift + hgt * 0.5) * 0.995;
         fpoly(tr, true, [[sd * xi, yL], [sd * xo, yL + lift], [sd * xo, yL + lift + hgt * 0.62], [sd * xi, yL + hgt]], 0.006, cGrille);
-        // 白色日行灯条（沿灯壳上沿）。
-        fstrip(lf, true, [sd * (xi + 0.012), yL + hgt - 0.011], [sd * (xo - 0.008), yL + lift + hgt * 0.62 - 0.009], 0.016, 0.009, lin(0xffffff));
+        // 白色日行灯条（沿灯壳上沿，粗）。
+        const dTop = yL + lift + hgt * 0.62 - 0.014;
+        fstrip(lf, true, [sd * (xi + 0.012), yL + hgt - 0.015], [sd * xo, dTop], 0.032, 0.009, lin(0xffffff));
         // 内端的小钩。
-        fstrip(lf, true, [sd * (xi + 0.014), yL + hgt - 0.011], [sd * (xi + 0.034), yL + 0.006], 0.014, 0.009, lin(0xffffff));
-        // 投射透镜（灯壳中段的两颗）。
-        for (const f of [0.42, 0.62]) {
+        fstrip(lf, true, [sd * (xi + 0.014), yL + hgt - 0.015], [sd * (xi + 0.04), yL + 0.008], 0.018, 0.009, lin(0xffffff));
+        // 投射透镜。
+        for (const f of [0.4, 0.62]) {
           const x = xi + (xo - xi) * f;
-          const y = yL + lift * f + 0.018;
-          fpoly(ch, true, [[sd * (x - 0.018), y - 0.012], [sd * (x + 0.018), y - 0.012], [sd * (x + 0.018), y + 0.012], [sd * (x - 0.018), y + 0.012]], 0.008, lin(0x9aa4b2));
+          const y = yL + lift * f + 0.022;
+          fpoly(ch, true, [[sd * (x - 0.02), y - 0.014], [sd * (x + 0.02), y - 0.014], [sd * (x + 0.02), y + 0.014], [sd * (x - 0.02), y + 0.014]], 0.008, lin(0x9aa4b2));
         }
-        // 外端琥珀色。
-        fpoly(lf, true, [[sd * (xo - 0.05), yL + lift - 0.004], [sd * (xo - 0.004), yL + lift + 0.002], [sd * (xo - 0.004), yL + lift + 0.016], [sd * (xo - 0.05), yL + lift + 0.01]], 0.009, lin(0xf59d2a));
-        glowFront.geo(new THREE.PlaneGeometry((xo - xi) * 1.5, 0.11), 0xffffff, mat(fpt(true, (sd * (xi + xo)) / 2, yL + 0.045, 0.035)));
+        glowFront.geo(new THREE.PlaneGeometry((xo - xi) * 1.6, 0.14), 0xffffff, mat(fpt(true, (sd * (xi + xo)) / 2, yL + 0.05, 0.035)));
+        // 包到侧面：在车身表面上沿 t 往后铺一条灯壳带和一条白灯条（高度接着前脸外端，继续往上挑）。
+        const wrapT = 0.085;
+        const N_W = 8;
+        const housing: THREE.Vector3[][] = [];
+        const led: THREE.Vector3[][] = [];
+        const amber: THREE.Vector3[][] = [];
+        for (let k = 0; k <= N_W; k++) {
+          const t = (wrapT * k) / N_W;
+          const sc = sh.section(t);
+          const vOf = (y: number): number => clamp((y - sc.bot) / (sc.belt - sc.bot), 0, 1);
+          const up = 0.035 * (k / N_W);
+          const yLo = yL + lift + up;
+          const yHi = yL + lift + hgt * 0.62 + up;
+          const at = (y: number, off: number): THREE.Vector3 => {
+            const v = vOf(y);
+            return S(t, v, sd).addScaledVector(N(t, v, sd), off);
+          };
+          // 往后越来越细（尖的灯眼尾巴）。
+          const taper = 1 - 0.55 * (k / N_W);
+          const ym = (yLo + yHi) / 2;
+          housing.push([at(ym - ((yHi - yLo) / 2) * taper, 0.005), at(ym + ((yHi - yLo) / 2) * taper, 0.005)]);
+          const yd = yHi - 0.016 * taper;
+          led.push([at(yd - 0.016 * taper, 0.008), at(yd + 0.016 * taper, 0.008)]);
+          if (k <= 2) amber.push([at(yLo + 0.004, 0.008), at(yLo + 0.016, 0.008)]);
+        }
+        const ribbon = (soup: Soup, rows: THREE.Vector3[][], col: RGB): void => {
+          for (let k = 0; k < rows.length - 1; k++) {
+            const [a0, a1] = rows[k];
+            const [b0, b1] = rows[k + 1];
+            // 从车外看逆时针：左侧（sd = 1）t 往后是 −z。两面都画，免得绕序算错。
+            soup.quad(a0, b0, b1, a1, col);
+            soup.quad(a0, a1, b1, b0, col);
+          }
+        };
+        ribbon(tr, housing, cGrille);
+        ribbon(lf, led, lin(0xffffff));
+        ribbon(lf, amber, lin(0xf59d2a));
+        const side = S(wrapT * 0.5, vOf0(sh.section(wrapT * 0.5), yL + lift + 0.04), sd);
+        const gq = new THREE.PlaneGeometry(0.4, 0.12);
+        gq.rotateY(sd * HALF_PI);
+        glowFront.geo(gq, 0xffffff, mat(side.add(V(sd * 0.03, 0, 0))));
       }
     }
     // 牵引钩。
@@ -1346,7 +1389,8 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     {
       const podR = PODS_R;
       const gap = podR * 2.12;
-      const yP = yTop - 0.04;
+      // 射灯中心略高于灯眼中线（参考 v021）。
+      const yP = yG1 + 0.085;
       const zP = sh.faceZ(true, yP) + 0.075;
       box(tr, V(0, yP - podR * 0.62, zP - 0.035), gap * st.pods * 0.5, 0.014, 0.035, cDark);
       for (let k = 0; k < st.pods; k++) {
@@ -1464,24 +1508,40 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
       const xv = xcAt(yD1 + 0.08);
       fpoly(tr, false, [[sd * xv * 0.8, yD1 + 0.01], [sd * xv * 0.96, yD1 + 0.01], [sd * xv * 0.96, yD1 + 0.17], [sd * xv * 0.84, yD1 + 0.15]], 0.005, cGrille);
     }
-    // 尾灯（参考 v012）：两角各一只大的回旋镖形红灯，中间一根细红灯条连起来，底下一条深色饰条。
-    const yT0 = yTop - h0 * 0.23;
-    const yT1 = yT0 + 0.085;
+    // 尾灯（参考 v012）：两角各一只粗大的回旋镖形红灯（外端往下勾），中间一根红灯条连起来，底下一条深色饰条。
+    const yT0 = yTop - h0 * 0.25;
+    const yT1 = yT0 + 0.12;
     const xt = xcAt(yT1) * 0.985;
-    fpoly(tr, false, [[-xt * 0.6, yT0 + 0.03], [xt * 0.6, yT0 + 0.03], [xt * 0.6, yT0 + 0.058], [-xt * 0.6, yT0 + 0.058]], 0.004, cDark);
-    fpoly(lr, false, [[-xt * 0.6, yT0 + 0.038], [xt * 0.6, yT0 + 0.038], [xt * 0.6, yT0 + 0.05], [-xt * 0.6, yT0 + 0.05]], 0.007, lin(0xff3020));
+    const yBar = yT0 + 0.06;
+    fpoly(tr, false, [[-xt * 0.6, yBar - 0.02], [xt * 0.6, yBar - 0.02], [xt * 0.6, yBar + 0.02], [-xt * 0.6, yBar + 0.02]], 0.004, cDark);
+    fpoly(lr, false, [[-xt * 0.6, yBar - 0.011], [xt * 0.6, yBar - 0.011], [xt * 0.6, yBar + 0.011], [-xt * 0.6, yBar + 0.011]], 0.007, lin(0xff3020));
     for (const sd of [1, -1]) {
-      // 灯壳（深色）和外圈深红、内圈亮红、一小块倒车灯白。
-      fpoly(tr, false, [[sd * xt * 0.52, yT0 + 0.022], [sd * xt * 1.0, yT0 - 0.012], [sd * xt * 1.0, yT1 + 0.012], [sd * xt * 0.52, yT1 - 0.008]], 0.005, cDark);
-      fpoly(lr, false, [[sd * xt * 0.54, yT0 + 0.03], [sd * xt * 0.985, yT0 - 0.002], [sd * xt * 0.985, yT1 + 0.002], [sd * xt * 0.54, yT1 - 0.016]], 0.007, lin(0xb3160f));
-      fstrip(lr, false, [sd * xt * 0.57, yT1 - 0.028], [sd * xt * 0.97, yT1 - 0.014], 0.018, 0.009, lin(0xff3a24));
-      fstrip(lr, false, [sd * xt * 0.57, yT0 + 0.04], [sd * xt * 0.97, yT0 + 0.012], 0.012, 0.009, lin(0xff3a24));
-      fpoly(lr, false, [[sd * xt * 0.86, yT0 + 0.03], [sd * xt * 0.93, yT0 + 0.026], [sd * xt * 0.93, yT0 + 0.05], [sd * xt * 0.86, yT0 + 0.052]], 0.01, lin(0xffe6da));
-      const gq = new THREE.PlaneGeometry(xt * 0.6, 0.22);
+      // 灯壳（深色）：内端窄、外端高，外端下面再勾下去一截。
+      const P = (pts: [number, number][]): [number, number][] => pts.map(([x, y]) => [sd * x * xt, y]);
+      fpoly(tr, false, P([[0.5, yBar - 0.028], [1.0, yT0 - 0.02], [1.0, yT1 + 0.012], [0.5, yBar + 0.03]]), 0.005, cDark);
+      fpoly(lr, false, P([[0.52, yBar - 0.02], [0.985, yT0 - 0.008], [0.985, yT1], [0.52, yBar + 0.022]]), 0.007, lin(0xb3160f));
+      // 亮红的回旋镖灯条：上沿一笔、外端竖着一笔。
+      fstrip(lr, false, [sd * xt * 0.54, yBar + 0.01], [sd * xt * 0.95, yT1 - 0.016], 0.026, 0.009, lin(0xff3a24));
+      fstrip(lr, false, [sd * xt * 0.95, yT1 - 0.016], [sd * xt * 0.95, yT0 + 0.006], 0.024, 0.009, lin(0xff3a24));
+      fpoly(lr, false, P([[0.62, yBar - 0.016], [0.72, yBar - 0.02], [0.72, yBar - 0.004], [0.62, yBar]]), 0.01, lin(0xffe6da));
+      const gq = new THREE.PlaneGeometry(xt * 0.62, 0.26);
       gq.rotateY(Math.PI);
-      glowRear.geo(gq, 0xffffff, mat(fpt(false, sd * xt * 0.78, (yT0 + yT1) / 2, 0.025)));
+      glowRear.geo(gq, 0xffffff, mat(fpt(false, sd * xt * 0.76, (yT0 + yT1) / 2, 0.025)));
     }
-    glowRear.geo(new THREE.PlaneGeometry(xt * 1.2, 0.08).rotateY(Math.PI), 0xffffff, mat(fpt(false, 0, yT0 + 0.044, 0.025)));
+    glowRear.geo(new THREE.PlaneGeometry(xt * 1.2, 0.09).rotateY(Math.PI), 0xffffff, mat(fpt(false, 0, yBar, 0.025)));
+    // 车标：抽象几何形（不是任何真实品牌），两道嵌套的山形折线，亮金属色，在灯条下面正中。
+    {
+      const yc = yBar - 0.05;
+      const cLogo = lin(0xdfe5ec);
+      for (const [w, hgt, th] of [
+        [0.075, 0.034, 0.011],
+        [0.045, 0.02, 0.009],
+      ] as const) {
+        const top: [number, number] = [0, yc + hgt / 2];
+        fstrip(ch, false, [-w, yc - hgt / 2], top, th, 0.012, cLogo);
+        fstrip(ch, false, top, [w, yc - hgt / 2], th, 0.012, cLogo);
+      }
+    }
     // 尾门上的竖条纹（借用机盖条纹那一块贴图）：从车牌下面一直到车尾上沿。
     {
       const [u0, v0, u1, v1] = liveryUv('hood');
@@ -1501,7 +1561,7 @@ export const buildCarMesh = (spec: CarSpec, primary: number, secondary: number, 
     // 车牌（尾灯下面，带深色框）。
     {
       const [u0, v0, u1, v1] = liveryUv('plate');
-      const py1 = yT0 - 0.035;
+      const py1 = yBar - 0.095;
       const py0 = py1 - 0.1;
       const pw = 0.24;
       fpoly(tr, false, [[-pw - 0.02, py0 - 0.015], [pw + 0.02, py0 - 0.015], [pw + 0.02, py1 + 0.015], [-pw - 0.02, py1 + 0.015]], 0.006, cDark);
