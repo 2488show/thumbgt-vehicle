@@ -1,0 +1,6 @@
+docs/参考/v000.5.jpg .tmp/shots/k-01-front.jpg 秋林车头
+docs/参考/v024.0.jpg .tmp/shots/k-02-rear34.jpg 秋林车尾
+docs/参考/v015.0.jpg .tmp/shots/k-03-high.jpg 秋林高位
+docs/参考/v006.5.jpg .tmp/shots/k-04-cock.jpg 秋林车内
+docs/参考/v072.0.jpg .tmp/shots/k-05-sfront.jpg 雪林车头
+docs/参考/v078.0.jpg .tmp/shots/k-06-svil.jpg 木屋村车内
