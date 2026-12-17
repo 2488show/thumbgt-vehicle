@@ -699,21 +699,25 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
     // 正下方，横向往驾驶员一侧挪到竖屏眼点右 45°（横屏眼点靠后，看过去约右 28°），宽度按距离取约 27° 视角。
     // 竖屏视场窄（水平约 51°），镜子只在右上角、HUD 下面露一小角，不挡路。
     const glassSlope = (F.aTop.y - hoodTop) / (F.aTop.z - cowlZ); // 风挡每往前 1 m 升多少（负数 = 降）
-    const mz = Math.max(F.aTop.z - 0.01, F.eye.z + 0.1);
-    const glassY = F.aTop.y + glassSlope * (mz - F.aTop.z);
-    const dzE = mz - F.eye.z;
-    const mw = clamp(dzE * 0.5, 0.11, 0.27);
+    // 按视角摆（不按固定尺寸）：镜子贴在风挡上沿内侧，中心在眼睛右前方约 28°、上方约 13°，
+    // 宽度约占 22° 视角，和参考视频 v006.5 一样在右上角，不挡画面中间。新车身风挡上沿离眼睛很近也成立。
+    const mz = F.aTop.z - 0.01;
+    const glassY = F.aTop.y;
+    const dzE = Math.max(0.08, mz - F.eye.z);
+    const deg = Math.PI / 180;
+    const mw = 2 * dzE * Math.tan(11 * deg);
     const mh = mw * 0.3;
-    const mx = Math.max(0, F.eye.x - dzE * Math.tan((45 * Math.PI) / 180));
-    const my = Math.min(F.aTop.y - 0.01 - mh * 0.5 - 0.014, glassY - mh * 0.5 - 0.014, roofTop - 0.12);
+    const mx = F.eye.x - dzE * Math.tan(28 * deg);
+    const my = Math.min(F.eye.y + dzE * Math.tan(13 * deg), glassY - mh * 0.5 - 0.004, roofTop - 0.03 - mh * 0.5);
+    void glassSlope; void hoodTop; void cowlZ;
     // 镜座：一根短杆连到内衬。
-    tube(matte, V(mx, F.aTop.y - 0.005, mz + 0.008), V(mx, my + mh * 0.3, mz + 0.004), 0.007, cDash, 8);
-    const housing = new THREE.ExtrudeGeometry(roundRect(mw + 0.02, mh + 0.018, 0.04), { depth: 0.03, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 2, curveSegments: 6 });
-    matte.geo(housing, lin(0x111317), mat(V(mx, my, mz - 0.006)));
+    tube(matte, V(mx, my + mh * 1.6, mz + 0.004), V(mx, my + mh * 0.3, mz + 0.002), Math.max(0.0025, mw * 0.05), cDash, 8);
+    const housing = new THREE.ExtrudeGeometry(roundRect(mw * 1.08, mh * 1.2, mh * 0.5), { depth: mw * 0.12, bevelEnabled: true, bevelThickness: mw * 0.02, bevelSize: mw * 0.02, bevelSegments: 2, curveSegments: 6 });
+    matte.geo(housing, lin(0x111317), mat(V(mx, my, mz - mw * 0.03)));
     const anchor = new THREE.Object3D();
-    anchor.position.set(mx, my, mz - 0.013);
+    anchor.position.set(mx, my, mz - mw * 0.06);
     group.add(anchor);
-    const glassGeo = track(normalizeUv(new THREE.ShapeGeometry(roundRect(mw, mh, 0.034), 6)));
+    const glassGeo = track(normalizeUv(new THREE.ShapeGeometry(roundRect(mw, mh, mh * 0.42), 6)));
     glassGeo.rotateY(Math.PI);
     // 后视镜：宽 4:1，向后略向下看。
     const rearMat = mirrors.add(anchor, mw / mh, 15, -0.05, 0, [320, 82]);
