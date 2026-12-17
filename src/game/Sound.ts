@@ -18,12 +18,23 @@
  * The chassis group is the body and the suspension, read from each wheel's travel frame to frame: landings (by axle,
  * so a nose-first landing is two hits), the bump stop, top-out, damper strokes (a continuous low glug that follows
  * the suspension speed, knocks on fast or deep strokes), bush creaks and the skid plate.
+ *
+ * [报告 8] Recorded assets (src/game/audio/assets.ts, public/assets/audio/) take over event by event: every one-shot
+ * first asks the bank for a sample and only synthesises when there is none; the surface loops (roll_* / skid_*),
+ * the boost rush and the air wind crossfade by parameter and mute the synthetic layer they replace. The co-driver
+ * (audio/Codriver.ts) reads the pacenotes through a radio filter on its own bus. Event table: docs/报告8-音频接口.md.
  */
 import { specOf, type CarSpec, type EngineSpec } from '../core/cars';
 import { CONTROL_PRESETS } from '../core/controls';
 import type { CarState, SurfaceType, World } from '../core/types';
 import { ARC } from '../physics/CarSim';
 import { events } from '../core/events';
+import { AudioBank, LoopSet } from './audio/assets';
+export { AudioBank } from './audio/assets';
+import { CODRIVER, CodriverVoice } from './audio/Codriver';
+import type { Pacenote } from '../race/Pacenotes';
+import type { TrackSpline } from '../core/track/TrackSpline';
+import { AUDIO_TUNE } from './settings';
 
 const H = 384;
 /** Level of the player's own engine before the master bus (the offline check puts full load near −15 dB RMS). */
@@ -598,6 +609,14 @@ export class Sound {
   private airFor = 0;
   /** [界声] Unsubscribe from the event bus (boost strip, landing) for the race in progress. */
   private offs: (() => void)[] = [];
+  /** [报告 8] Recorded assets (empty until public/assets/audio/manifest.json lists some), their loops, the co-driver. */
+  bank = new AudioBank();
+  private loops: LoopSet | null = null;
+  private codriver: CodriverVoice | null = null;
+  private pace: { notes: Pacenote[]; track: TrackSpline } | null = null;
+  /** Boost strip release: the rush loop's envelope (1 at the release, falling). */
+  private rushEnv = 0;
+  private rushLen = 1;
 
   /** Must be called from a user gesture at least once. */
   resume(): void {
@@ -611,8 +630,17 @@ export class Sound {
       }
       this.attach(this.live);
       document.addEventListener('visibilitychange', () => {
-        if (document.hidden) this.releasePhone();
+        if (document.hidden) {
+          this.releasePhone();
+          this.codriver?.reset();
+        }
       });
+      // [报告 8] iOS lets speech synthesis talk only after a first utterance from a tap: an empty one here.
+      try {
+        if ('speechSynthesis' in window) window.speechSynthesis.speak(new SpeechSynthesisUtterance(''));
+      } catch {
+        /* no speech: the pacenotes stay text only */
+      }
     }
     // 'interrupted' is what iPhones report after a call or a switch of app.
     if (this.live.state !== 'running') void this.live.resume().catch(() => undefined);
@@ -649,6 +677,50 @@ export class Sound {
     this.noise = noiseBuffer(ctx, 2.5);
     this.crunch = crunchBuffer(ctx, 1.7);
     this.snowBuf = snowBuffer(ctx, 1.3);
+    // [报告 8] The co-driver goes straight to the master (past the compressor: the engine must not pump the voice).
+    this.codriver = new CodriverVoice(ctx, this.bank, this.master);
+    if (this.pace) this.codriver.setNotes(this.pace.notes, this.pace.track);
+    if (ctx === this.live) {
+      this.bank.onReady = () => {
+        if (this.racing && !this.loops) this.buildLoops();
+      };
+      void this.bank.load(ctx);
+    }
+  }
+
+  /** [报告 8] The stage's pacenotes, for the co-driver (Game, at the start of each race). */
+  setPacenotes(notes: Pacenote[], track: TrackSpline): void {
+    this.pace = { notes, track };
+    this.codriver?.setNotes(notes, track);
+  }
+
+  /** [报告 8] Play a recorded one-shot if the bank has one; false = synthesise instead. */
+  private sample(id: string, level: number, group: SoundGroup | AudioNode = 'fx', rate = 1, at = 0): boolean {
+    const ctx = this.ctx;
+    if (!ctx || !this.bus || !this.bank.has(id)) return false;
+    const src = this.bank.play(ctx, id, typeof group === 'string' ? this.out(group) : group, level, rate, at);
+    if (!src) return false;
+    this.mark('sample:' + id, at, Math.round(level * 100) / 100);
+    this.shots.add(src);
+    src.addEventListener('ended', () => this.shots.delete(src));
+    return true;
+  }
+
+  /** [报告 8] The surface / boost / air loops, for whichever of them the bank has. */
+  private buildLoops(): void {
+    const ctx = this.ctx;
+    if (!ctx || !this.bus || !this.bank.size) return;
+    const tyre = this.out('tyre');
+    this.loops = new LoopSet(
+      ctx,
+      this.bank,
+      ['roll_asphalt', 'roll_dirt', 'roll_snow', 'roll_ice', 'skid_asphalt', 'skid_dirt', 'skid_snow', 'skid_ice', 'gravel_underbody', 'boost_rush', 'air_wind'],
+      tyre,
+      (src, g) => {
+        this.layerSources.push(src);
+        this.layerNodes.push(g);
+      },
+    );
   }
 
   private out(g: SoundGroup): GainNode {
@@ -800,6 +872,7 @@ export class Sound {
     if (p) {
       // Nothing scheduled may go off behind the pause menu, and the engine must not come back ducked.
       this.stopShots();
+      this.codriver?.reset();
       this.shiftAge = 9;
       this.player?.unduck();
       this.stopSilent();
@@ -1067,6 +1140,9 @@ export class Sound {
     this.sus.ready = false;
     this.sus.tokens = 6;
     for (const s of this.layerSources) s.start();
+    this.buildLoops();
+    this.rushEnv = 0;
+    this.codriver?.reset();
     this.lastGear = gear;
     this.lastThrottle = 0;
     this.lastBoost = 0;
@@ -1107,6 +1183,8 @@ export class Sound {
     this.snow = null;
     this.push = null;
     this.damper = null;
+    this.loops = null;
+    this.codriver?.reset();
     this.shiftAge = 9;
   }
 
@@ -1136,9 +1214,17 @@ export class Sound {
         this.preview = null;
       }
     }
+    this.bus?.gain.setTargetAtTime(0.9 * AUDIO_TUNE.fxVol, t, 0.05);
+    CODRIVER.volume = AUDIO_TUNE.codriverVol;
+    CODRIVER.lead = AUDIO_TUNE.codriverLead;
     if (!world || !this.player) return;
     const me = world.cars[world.playerCarId];
     this.drive(frameOf(me), dt);
+    if (this.codriver && !this.paused) {
+      const e = world.race.entryByCar[me.id];
+      const ph = world.race.phase;
+      this.codriver.update(me.track.s, me.speedAbs, !!e && e.status === 'racing' && ph !== 'formation' && ph !== 'lights', dt);
+    }
 
     // The others: by distance, left or right of the ear, and shifted by how fast they are closing. Only the few
     // near ones have a voice at all; the rest cost nothing.
@@ -1253,10 +1339,33 @@ export class Sound {
     const over = smooth(hi, hi + 0.18, a);
     const lock = w[0].locked || w[1].locked || w[2].locked || w[3].locked ? 1 : 0;
     const scrubF = Math.max(0, Math.min(1.6, Math.max(w[0].slip, w[1].slip) - 0.92)) * (paved(w[0].surface) ? 1 : 0);
+    // [报告 8] Recorded surface loops: rolling by the share of wheels on each surface and the speed, sliding by the
+    // slide; where a surface has its loop, the synthetic layer for it is muted (k* = 0).
+    const L = this.loops;
+    let kPaved = 1;
+    let kSkid = 1;
+    let kLoose = 1;
+    let kSnow = 1;
+    if (L) {
+      let pavedAll = 0;
+      for (let i = 0; i < 4; i++) if (w[i].contact && paved(w[i].surface)) pavedAll += 0.25;
+      const share = { asphalt: pavedAll, dirt: looseAll, snow: snowy - icy, ice: icy };
+      const rate = 0.6 + f.speed / 40;
+      const slideK = Math.max(sliding, 0.7 * lock, 0.5 * work * smooth(0.05, 0.35, a));
+      for (const k of ['asphalt', 'dirt', 'snow', 'ice'] as const) {
+        L.set('roll_' + k, share[k] * moving * (0.35 + 0.65 * Math.min(1, f.speed / 30)), t, 0.08, rate);
+        L.set('skid_' + k, share[k] * moving * slideK * (1 - 0.3 * over), t, 0.05);
+      }
+      L.set('gravel_underbody', looseAll * moving * Math.min(1, 0.3 + f.speed / 35 + 0.6 * a), t, 0.08, rate);
+      if (L.has('roll_asphalt')) kPaved = 0;
+      if (L.has('skid_asphalt')) kSkid = 0;
+      if (L.has('roll_dirt') || L.has('skid_dirt')) kLoose = 0;
+      if (L.has('roll_snow') || L.has('skid_snow')) kSnow = 0;
+    }
     if (this.hiss) {
       // Gripping: a soft hiss that grows as the tyres work, and gives way to the screech.
       const g = 0.05 * moving * Math.max(0.6 * work, smooth(0.05, 0.35, a)) * (1 - 0.7 * sliding) * (contact > 0 ? 1 - looseAll - snowy : 0);
-      this.hiss.g.gain.setTargetAtTime(g, t, 0.06);
+      this.hiss.g.gain.setTargetAtTime(g * kPaved, t, 0.06);
       this.hiss.f.frequency.setTargetAtTime(2200 + 1400 * work + f.speed * 8, t, 0.1);
     }
     if (this.squealF && this.squealR && this.squealR2) {
@@ -1265,7 +1374,7 @@ export class Sound {
       this.squealF.f.frequency.setTargetAtTime(560 + 160 * Math.min(1, front) + f.speed * 2.4, t, 0.08);
       // The sweet zone: full screech. Past it the note climbs and thins (less tone, more noise).
       const full = Math.max(sliding, 0.7 * lock);
-      const rear = full * pavedRear * moving;
+      const rear = full * pavedRear * moving * kSkid;
       this.squealR.g.gain.setTargetAtTime(1.1 * rear * (1 - 0.35 * over), t, 0.05);
       this.squealR.f.frequency.setTargetAtTime((880 + 200 * Math.min(1, a) + f.speed * 3.2) * (1 + 0.16 * over), t, 0.08);
       this.squealR.f.Q.setTargetAtTime(18 - 9 * over, t, 0.08);
@@ -1274,7 +1383,7 @@ export class Sound {
     }
     if (this.harsh) {
       // Over the top: a chattering, tearing scrub.
-      this.harsh.g.gain.setTargetAtTime(0.45 * over * pavedRear * moving, t, 0.04);
+      this.harsh.g.gain.setTargetAtTime(0.45 * over * pavedRear * moving * kSkid, t, 0.04);
       this.harsh.f.frequency.setTargetAtTime(1700 + f.speed * 12, t, 0.1);
       this.harsh.lfo.frequency.setTargetAtTime(26 + f.speed * 0.4, t, 0.1);
     }
@@ -1282,15 +1391,15 @@ export class Sound {
       // Loose ground: crunch at a rate that follows the speed, louder when the car is sideways on it.
       const bite = 0.35 + 0.65 * Math.max(work, Math.min(1, a / Math.max(0.2, lo)));
       this.gravel.src.playbackRate.setTargetAtTime(0.55 + f.speed / 26, t, 0.1);
-      this.gravel.g.gain.setTargetAtTime(Math.min(0.7, 0.55 * looseAll * moving * bite), t, 0.05);
+      this.gravel.g.gain.setTargetAtTime(Math.min(0.7, 0.55 * looseAll * moving * bite) * kLoose, t, 0.05);
       this.gravel.f.frequency.setTargetAtTime(1300 + f.speed * 14, t, 0.1);
-      this.gravel.body.gain.setTargetAtTime(Math.min(0.14, 0.12 * looseAll * moving), t, 0.06);
+      this.gravel.body.gain.setTargetAtTime(Math.min(0.14, 0.12 * looseAll * moving) * (L?.has('gravel_underbody') ? 0 : 1), t, 0.06);
     }
     if (this.snow) {
       // Snow: packing crunch with the speed (none on ice), and a hush across it when the car slides.
       const pack = snowy - icy;
       this.snow.src.playbackRate.setTargetAtTime(0.5 + f.speed / 30, t, 0.1);
-      this.snow.g.gain.setTargetAtTime(Math.min(0.3, 0.22 * pack * moving * (0.5 + 0.5 * Math.max(work, sliding))), t, 0.06);
+      this.snow.g.gain.setTargetAtTime(Math.min(0.3, 0.22 * pack * moving * (0.5 + 0.5 * Math.max(work, sliding))) * kSnow, t, 0.06);
       const sl = Math.max(sliding, 0.6 * work) * moving;
       this.snow.slideG.gain.setTargetAtTime(Math.min(0.2, (0.15 * pack + 0.1 * icy) * sl), t, 0.05);
       this.snow.slideF.frequency.setTargetAtTime((icy > pack ? 2600 : 520) + f.speed * 6 + 300 * a, t, 0.1);
@@ -1327,15 +1436,21 @@ export class Sound {
       this.windFilter.Q.setTargetAtTime(0.5 + 1.6 * air, t, 0.08);
       this.buffetDepth.gain.setTargetAtTime(0.45 * tow, t, 0.1);
     }
+    // [报告 8] Recorded air wind (over the jump) and the boost rush: loops that follow the air time / the push.
+    if (L) {
+      L.set('air_wind', this.airK * Math.min(1, 0.3 + f.speed / 40), t, 0.1, 0.8 + f.speed / 80);
+      this.rushEnv = Math.max(0, this.rushEnv - dt / this.rushLen);
+      L.set('boost_rush', Math.max(f.exitBoost, this.rushEnv ** 0.7), t, 0.06, 0.85 + 0.3 * Math.max(f.exitBoost, this.rushEnv) + f.speed / 200);
+    }
     // The exit push: a whoomp as it fires, then a rising rush for as long as it lasts.
     const pushOn = f.exitBoost;
     if (pushOn > 0.05 && this.lastPush <= 0.05) this.pushStart(pushOn);
     this.lastPush = pushOn;
     if (this.push) {
-      this.push.g.gain.setTargetAtTime(0.16 * pushOn, t, 0.05);
+      this.push.g.gain.setTargetAtTime(0.16 * pushOn * (L?.has('boost_rush') ? 0 : 1), t, 0.05);
       this.push.f.frequency.setTargetAtTime(700 + 1900 * pushOn + f.speed * 6, t, 0.08);
       this.push.whine.frequency.setTargetAtTime(900 + 900 * pushOn + f.speed * 5, t, 0.08);
-      this.push.wg.gain.setTargetAtTime(0.022 * pushOn, t, 0.06);
+      this.push.wg.gain.setTargetAtTime(0.022 * pushOn * (L?.has('boost_rush') ? 0 : 1), t, 0.06);
     }
     this.chassis(f, dt);
   }
@@ -1512,6 +1627,8 @@ export class Sound {
     // so a narrow panel ring needs ×10 what a wide thud does to be heard at all.)
     const J = Sound.j;
     this.mark('land', at, Math.round(L * 100) / 100);
+    // [报告 8] Recorded: three weights by the sink speed, louder and a touch lower the harder it comes down.
+    if (this.sample(L < 0.35 ? 'land_light' : L < 0.7 ? 'land_medium' : 'land_heavy', 0.55 + 0.6 * L, dest, 1.04 - 0.08 * L, at)) return;
     const k = L ** 0.8;
     // The body dropping onto its springs: a fast downward sweep under everything, and the floor's dull thud.
     this.tone(78 * J(), 30, 0.3 * k, 0.15 + 0.13 * L, 'sine', at, dest);
@@ -1546,6 +1663,7 @@ export class Sound {
     const J = Sound.j;
     const dest = this.chPan[i % 2 === 0 ? 0 : 2];
     this.mark(landing ? 'stop-land' : 'stop', 0);
+    if (this.sample('susp_bottom', 0.5 + 0.6 * k, dest)) return;
     this.tone(150 * J(), 58, 0.26 * k, 0.09, 'sine', 0, dest);
     this.burst(320 * J(), 0.9, 1.5 * k, 0.001, 0.055, 'lowpass', 0, 0, dest);
     this.burst(760 * J(0.2), 7, 1.8 * k, 0.001, 0.07, 'bandpass', 0, 0.002, dest);
@@ -1589,6 +1707,7 @@ export class Sound {
   private skidPlate(k: number): void {
     const dest = this.chPan[1];
     this.mark('plate', 0);
+    if (this.sample('skidplate_hit', 0.5 + 0.6 * k, dest)) return;
     this.tone(70, 36, 0.3 * k, 0.14, 'sine', 0, dest);
     this.burst(650, 0.9, 1.5 * k, 0.001, 0.06, 'lowpass', 0, 0, dest);
     this.burst(1400, 2, 0.6 * k, 0.004, 0.16, 'bandpass', 900, 0.01, dest);
@@ -1657,11 +1776,12 @@ export class Sound {
    * second, exactly as the game would. `groups` lists the mixer groups to keep (all when omitted). Returns the mono
    * mix and the one-shot events with their times.
    */
-  static async renderScript(spec: CarSpec, frames: SoundFrame[], fps: number, groups?: SoundGroup[]): Promise<{ samples: Float32Array; events: SoundEvent[] }> {
+  static async renderScript(spec: CarSpec, frames: SoundFrame[], fps: number, groups?: SoundGroup[], bank?: AudioBank): Promise<{ samples: Float32Array; events: SoundEvent[] }> {
     const sr = 44100;
     const seconds = frames.length / fps + 0.5;
     const off = new OfflineAudioContext(1, Math.floor(sr * seconds), sr);
     const snd = new Sound();
+    if (bank) snd.bank = bank;
     snd.volume = 1;
     snd.attach(off);
     if (groups) for (const g of GROUPS) snd.setGroup(g, groups.includes(g) ? 1 : 0);
@@ -1756,6 +1876,8 @@ export class Sound {
   shifter(down: boolean, home = 0.1, at = 0): void {
     const g = (down ? 1.5 : 1.25) * this.shiftLevel;
     const h = at + home;
+    // [报告 8] Recorded lever: the asset holds the whole movement (out, gate, home); its "home" sits at ~0.1 s.
+    if (this.sample(down ? 'shift_down' : 'shift_up', this.shiftLevel, 'shift', 1, Math.max(0, h - 0.1))) return;
     // Out of gear: a sharp metallic click.
     this.mark('out', at);
     this.burst(3200, 4, 0.55 * g, 0.0008, 0.02, 'bandpass', 0, at, 'shift');
@@ -1779,6 +1901,7 @@ export class Sound {
 
   /** One stone hitting the floor: a tick and a short ring of the panel. */
   stone(level: number, at = 0): void {
+    if (this.sample('stone_hit', level * 6, 'tyre', 1, at)) return;
     this.burst(2400 + Math.random() * 3200, 5, level, 0.0008, 0.018 + Math.random() * 0.02, 'bandpass', 0, at, 'tyre');
     const ring = 850 + Math.random() * 900;
     this.tone(ring, ring * 0.96, level * 0.22, 0.05 + Math.random() * 0.05, 'triangle', at, 'tyre');
@@ -1808,6 +1931,7 @@ export class Sound {
   private pushStart(level: number): void {
     const k = 0.6 + 0.4 * clamp(level, 0, 1);
     this.mark('push', 0);
+    if (this.sample('boost_thump', 0.4 + 0.3 * k)) return;
     this.tone(95, 42, 0.42 * k, 0.22);
     this.burst(380, 1.2, 0.3 * k, 0.03, 0.32, 'bandpass', 2600);
   }
@@ -1821,6 +1945,19 @@ export class Sound {
     const n = clamp(cells, 0.3, 3);
     const k = 0.55 + 0.15 * n;
     this.mark('release', 0, Math.round(n * 100) / 100);
+    // [报告 8] Recorded: one low shove (the rush loop carries the air afterwards, for longer with more cells).
+    this.rushEnv = 1;
+    this.rushLen = 0.7 + 0.35 * n;
+    if (this.loops?.has('boost_rush') && this.sample('boost_thump', 0.6 + 0.15 * n, 'fx', 1.05 - 0.05 * n)) {
+      if (n >= 2.95) this.onPop?.(true);
+      return;
+    }
+    if (this.sample('boost_thump', 0.6 + 0.15 * n, 'fx', 1.05 - 0.05 * n)) {
+      // No rush loop: keep the synthetic air sweep over the recorded shove.
+      const len = 0.45 + 0.2 * n;
+      this.burst(420, 1.1, 0.5 * k, 0.05, len, 'bandpass', 2400 + 700 * n, 0.02);
+      return;
+    }
     // The shove: a sub drop and the body's thud.
     this.tone(88, 30, 0.75 * k, 0.34 + 0.08 * n);
     this.tone(176, 60, 0.22 * k, 0.16, 'sine', 0.002);
@@ -1851,6 +1988,7 @@ export class Sound {
   landed(quality: 'perfect' | 'ok' | 'rough', airtime = 0.6): void {
     this.mark(`landed-${quality}`, 0);
     if (quality !== 'perfect') return;
+    if (this.sample('land_perfect', 1, 'fx', 1, 0.05)) return;
     const at = 0.05;
     const k = 0.8 + 0.2 * clamp(airtime / 1.2, 0, 1);
     this.tone(1046, 1046, 0.075 * k, 0.11, 'triangle', at);
@@ -1862,6 +2000,8 @@ export class Sound {
 
   crash(strength: number, wall: boolean): void {
     const s = Math.min(1, strength);
+    // [报告 8] Recorded: a glancing touch of the barrier scrapes, a real hit bangs; car-on-car has its own.
+    if (wall && s < 0.35 ? this.sample('wall_scrape', 0.5 + s, 'fx', 0.95 + 0.2 * Math.random()) : this.sample(wall ? 'wall_hit' : 'car_hit', 0.4 + 0.6 * s, 'fx', 1.05 - 0.1 * s)) return;
     this.tone(wall ? 95 : 80, 38, 0.6 * s + 0.15, 0.22);
     this.burst(wall ? 1700 : 1100, 0.6, 0.5 * s + 0.1, 0.002, 0.22, 'lowpass');
     if (wall) this.burst(4200, 3, 0.12 * s, 0.01, 0.3, 'bandpass');
@@ -1869,11 +2009,17 @@ export class Sound {
 
   beep(go: boolean): void {
     this.resume();
+    if (this.sample(go ? 'count_go' : 'count_beep', 1)) return;
     this.tone(go ? 880 : 440, go ? 880 : 440, 0.22, go ? 0.55 : 0.14, 'square');
   }
 
   click(): void {
     this.tone(660, 990, 0.08, 0.05, 'triangle');
+  }
+
+  /** [报告 8] Over the finish line. */
+  finish(): void {
+    if (!this.sample('finish', 1)) this.chime();
   }
 
   chime(): void {

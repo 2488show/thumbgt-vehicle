@@ -186,10 +186,16 @@ export const TUNABLES: Tunable[] = [
   { id: 'fx.tailHaze', label: '加速·尾灯光雾强度（雾和扬尘里更明显）', value: 1, min: 0, max: 2.5, step: 0.05 },
   { id: 'fx.tailTrail', label: '加速·尾焰拖影长度（倍数，0 = 关）', value: 1, min: 0, max: 2.5, step: 0.05 },
   { id: 'fx.heat', label: '加速·尾灯后方热浪强度（0 = 关）', value: 1, min: 0, max: 3, step: 0.1 },
+  { id: 'audio.codriverVol', label: '声音·领航员音量', value: 1, min: 0, max: 2, step: 0.05 },
+  { id: 'audio.codriverLead', label: '声音·领航员提前量（秒）', value: 2.6, min: 1.5, max: 4.5, step: 0.1 },
+  { id: 'audio.fxVol', label: '声音·音效总音量（不含领航员）', value: 1, min: 0, max: 1.5, step: 0.05 },
 ];
 
 /** [收尾] 美术调参的落点：Game 在装调参面板之前挂上 vis/artTune.ts（本文件不引用画面代码，物理测试也读它）。 */
 export const ART_TUNE: { apply: ((id: string, v: number) => boolean) | null } = { apply: null };
+
+/** [报告 8] 声音调参：Sound.ts 每帧读。 */
+export const AUDIO_TUNE = { codriverVol: 1, codriverLead: 2.6, fxVol: 1 };
 
 /** [界] The tap pads' ramp (Controls.ts): seconds from straight to the middle of the sweet zone, then on to its top. */
 export const TAP = { rise: 0.45, creep: 1 };
@@ -270,6 +276,15 @@ export const applyTunable = (id: string, value: number, targets: TuningTargets |
       break;
     case 'body.motion':
       LOOK.bodyMotion = v;
+      break;
+    case 'audio.codriverVol':
+      AUDIO_TUNE.codriverVol = v;
+      break;
+    case 'audio.codriverLead':
+      AUDIO_TUNE.codriverLead = v;
+      break;
+    case 'audio.fxVol':
+      AUDIO_TUNE.fxVol = v;
       break;
     default:
       // [丙] the camera sliders added with Camera.ts
