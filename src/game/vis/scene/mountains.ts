@@ -5,6 +5,7 @@
  */
 import * as THREE from 'three';
 import { type RGB, linRGB, mixRGB, vnoise } from './geo';
+import { loadTex, onTexReady } from '../tex';
 
 export const hazeUniform = { value: new THREE.Color(0xd8cbb4) };
 
@@ -30,24 +31,68 @@ export interface RingOpts {
   segs?: number;
 }
 
+/**
+ * [贴图] 最远一层的剪影带（mountain_far.png，2048×512，左右无缝、上方透明）：一圈竖着的圆柱带，
+ * 放在第三层远山后面，只从山口和山谷里露出来；颜色走同一套空气透视（混雾色），跟雾一起变。
+ * 它和某一层远山合在同一个网格里画（aBand = 1 的顶点采样贴图），不增加绘制次数。
+ */
+export interface BandOpts {
+  radius: number;
+  /** 带子底边、顶边的高度（米）。 */
+  y0: number;
+  y1: number;
+  /** 一圈重复几次。 */
+  repeats: number;
+  /** 混雾比例。 */
+  haze: number;
+}
+
 const HAZE_VERT = /* glsl */ `
 attribute float aHaze;
+attribute float aBand;
+attribute vec2 aBandUv;
 varying float vHaze;
+varying float vBand;
+varying vec2 vBandUv;
 `;
 const HAZE_FRAG = /* glsl */ `
 uniform vec3 uHaze;
+uniform sampler2D tBand;
+uniform float uBandOn;
 varying float vHaze;
+varying float vBand;
+varying vec2 vBandUv;
 `;
+const bandOn = { value: 0 };
 
 let mat: THREE.MeshBasicMaterial | null = null;
 export const mountainMaterial = (): THREE.MeshBasicMaterial => {
   if (mat) return mat;
   mat = new THREE.MeshBasicMaterial({ vertexColors: true, fog: false, depthWrite: true, side: THREE.DoubleSide });
+  const band = loadTex('mountain_far');
+  onTexReady('mountain_far', 'color', () => {
+    bandOn.value = 1;
+  });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uHaze = hazeUniform;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\n${HAZE_VERT}`).replace('#include <begin_vertex>', '#include <begin_vertex>\n vHaze = aHaze;');
+    sh.uniforms.tBand = { value: band };
+    sh.uniforms.uBandOn = bandOn;
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>\n${HAZE_VERT}`)
+      .replace('#include <begin_vertex>', '#include <begin_vertex>\n vHaze = aHaze; vBand = aBand; vBandUv = aBandUv;');
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${HAZE_FRAG}`)
+      .replace(
+        '#include <map_fragment>',
+        `#include <map_fragment>
+  {
+    vec4 bt = texture2D( tBand, vBandUv );
+    if ( vBand > 0.5 ) {
+      if ( uBandOn < 0.5 || bt.a < 0.5 ) discard;
+      diffuseColor.rgb = bt.rgb;
+    }
+  }`,
+      )
       .replace('#include <color_fragment>', '#include <color_fragment>\n diffuseColor.rgb = mix(diffuseColor.rgb, uHaze, vHaze);');
   };
   mat.customProgramCacheKey = () => 'scene-mountain';
@@ -55,7 +100,7 @@ export const mountainMaterial = (): THREE.MeshBasicMaterial => {
 };
 
 /** 一圈山。centre 是圆心（xz），sunDir 用来算明暗。返回非索引几何（硬切面）。 */
-export const mountainRingGeometry = (o: RingOpts, sunDir: THREE.Vector3, cx = 0, cz = 0): THREE.BufferGeometry => {
+export const mountainRingGeometry = (o: RingOpts, sunDir: THREE.Vector3, cx = 0, cz = 0, band?: BandOpts): THREE.BufferGeometry => {
   const seg = o.segs ?? 180;
   const sharp = o.sharp ?? 0.5;
   const pos: number[] = [];
@@ -118,12 +163,52 @@ export const mountainRingGeometry = (o: RingOpts, sunDir: THREE.Vector3, cx = 0,
       face(A[j], B[j], B[j + 1]);
     }
   }
+  const uv: number[] = new Array((pos.length / 3) * 2).fill(0);
+  const isBand: number[] = new Array(pos.length / 3).fill(0);
+  if (band) {
+    // 圆柱带：从圆心往外看是正面（材质双面，方向无所谓）；u 一圈走 repeats 次，正好接上
+    const bs = 192;
+    for (let k = 0; k < bs; k++) {
+      const a0 = (k / bs) * Math.PI * 2;
+      const a1 = ((k + 1) / bs) * Math.PI * 2;
+      const u0 = (k / bs) * band.repeats;
+      const u1 = ((k + 1) / bs) * band.repeats;
+      const x0 = cx + Math.cos(a0) * band.radius;
+      const z0 = cz + Math.sin(a0) * band.radius;
+      const x1 = cx + Math.cos(a1) * band.radius;
+      const z1 = cz + Math.sin(a1) * band.radius;
+      const quad: [number, number, number, number, number][] = [
+        [x0, band.y0, z0, u0, 0],
+        [x1, band.y0, z1, u1, 0],
+        [x1, band.y1, z1, u1, 1],
+        [x0, band.y0, z0, u0, 0],
+        [x1, band.y1, z1, u1, 1],
+        [x0, band.y1, z0, u0, 1],
+      ];
+      for (const [x, y, z, u, v] of quad) {
+        pos.push(x, y, z);
+        col.push(1, 1, 1);
+        haze.push(band.haze);
+        uv.push(u, v);
+        isBand.push(1);
+      }
+    }
+  }
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3));
   g.setAttribute('aHaze', new THREE.Float32BufferAttribute(haze, 1));
+  g.setAttribute('aBandUv', new THREE.Float32BufferAttribute(uv, 2));
+  g.setAttribute('aBand', new THREE.Float32BufferAttribute(isBand, 1));
   g.computeBoundingSphere();
   return g;
+};
+
+/** 最远一层剪影带的位置：第三层远山后面一点，高到能从它的山口里露出来。 */
+export const mountainBand = (theme: 'autumn' | 'snow' | 'dolomites', scale = 1): BandOpts => {
+  const last = mountainLayers(theme, scale)[2];
+  const r = last.radius + last.depth + 450;
+  return { radius: r, y0: last.base - 40, y1: last.base + r * 0.27, repeats: 5, haze: theme === 'snow' ? 0.68 : 0.74 };
 };
 
 /** 一张图的几层远山（秋林 / 雪林 / 塞拉隆达）。 */
