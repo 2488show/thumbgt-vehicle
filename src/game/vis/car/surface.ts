@@ -151,7 +151,7 @@ export const makeCarSurface = (fr: SurfaceFrame): CarSurface => {
           m = max(m, 0.07 * (1.0 - topK * 0.7));
         `
           : kind === 'wheel'
-            ? 'vec3 p = vCfxP * 1.7; float m = 0.85;'
+            ? 'vec3 p = vCfxP * 1.7; float m = 0.5;'
             : 'vec3 p = vCfxP; float m = 0.25 * (1.0 - smoothstep(0.85, 1.25, p.y));';
       sh.fragmentShader = sh.fragmentShader
         .replace(
