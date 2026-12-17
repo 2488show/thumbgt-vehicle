@@ -3,7 +3,9 @@ import { chromium } from '/opt/npm-tools/node_modules/playwright/index.mjs';
 import { spawn } from 'node:child_process';
 const [dist, out, Ws, Hs, ...steps] = process.argv.slice(2);
 const W = Number(Ws || 1280), H = Number(Hs || 720);
-const port = 5300 + Math.floor(Math.random() * 300);
+// 端口由系统分一个空闲的（以前在 5300–5599 随机，几个工作目录同时截图会连到别人的服务器）。
+import { createServer } from 'node:net';
+const port = await new Promise((ok) => { const t = createServer(); t.listen(0, '127.0.0.1', () => { const p = t.address().port; t.close(() => ok(p)); }); });
 const srv = spawn('node', [''+new URL('./serve.mjs', import.meta.url).pathname+'', dist, String(port)], { stdio: 'ignore' });
 await new Promise(r => setTimeout(r, 400));
 const browser = await chromium.launch({ executablePath: '/usr/bin/google-chrome', headless: true,
