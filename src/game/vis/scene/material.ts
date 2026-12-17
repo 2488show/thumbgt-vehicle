@@ -57,9 +57,8 @@ export interface VegOptions {
 export const VEG_TUNE = {
   /** veg.backlight：背光透射强度。 */
   backlight: 0.55,
-  /** veg.windAmp：风力（乘在所有植被的摆幅上）。 */
-  windAmp: 1,
 };
+// veg.windAmp：风力 = sceneUniforms.uWindAmp（运行时直接改 value 生效）；veg.backlight 运行时改 vegUniforms.uBacklight.value。
 
 const VEG_VERT_PARS = /* glsl */ `
 attribute float aTint;
