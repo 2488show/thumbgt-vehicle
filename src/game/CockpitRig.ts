@@ -15,8 +15,8 @@
 import * as THREE from 'three';
 import type { CarSpec } from '../core/cars';
 import type { CarState } from '../core/types';
-import { Batch, bodyFrame, eul, mat, type RGB } from './CarMesh';
-import { buildCockpitInterior, ClusterDisplay, CockpitMirrors, WHEEL_R } from './vis/car/cockpit';
+import { Batch, bodyFrame, eul, mat, type BodyFrame, type RGB } from './CarMesh';
+import { buildCockpitInterior, ClusterDisplay, CockpitEye, CockpitMirrors, cockpitSeat, WHEEL_R } from './vis/car/cockpit';
 import { lin } from './toon';
 import { CockpitArms } from './vis/crew/arms';
 import { visQuality } from './vis/quality';
@@ -61,7 +61,8 @@ class Spring {
 
 export class CockpitRig {
   readonly group = new THREE.Group();
-  readonly eyeLocal = new THREE.Vector3();
+  /** 车内机位眼点（竖屏）；`eyeLocal.wide` 是横屏眼点。 */
+  readonly eyeLocal = new CockpitEye();
 
   private readonly wheelSpin = new THREE.Group();
   private readonly gripL = new THREE.Object3D();
@@ -99,7 +100,9 @@ export class CockpitRig {
   private readonly topGear: number;
 
   constructor(spec: CarSpec) {
-    const F = bodyFrame(spec);
+    // 车内机位（⑤）：眼点和方向盘从 BodyFrame 的风挡位置推出来（vis/car/cockpit.ts 的 cockpitSeat），
+    // 换成这两个字段后，仪表台、方向盘、肩点（手臂按 F.eye / F.wheel 摆）都跟着走。
+    const F: BodyFrame = { ...bodyFrame(spec), ...cockpitSeat(bodyFrame(spec)) };
     this.topGear = spec.gearbox.ratios.length;
     const hw = spec.width * 0.5;
     const cowlZ = F.cowlZ;
@@ -110,6 +113,7 @@ export class CockpitRig {
     const wheelY = F.wheel.y;
     const wheelZ = F.wheel.z;
     this.eyeLocal.copy(F.eye);
+    this.eyeLocal.wide.copy((F.eye as CockpitEye).wide);
 
     const track = <T extends { dispose(): void }>(x: T): T => {
       this.disposables.push(x);
