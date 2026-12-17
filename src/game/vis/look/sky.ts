@@ -269,7 +269,7 @@ void main() {
     float bx2 = tn( vec2( az * 48.0 + drift * 3.0, hp * 10.0 + 0.2 ) ).b;
     float e = hp + ( bx - 0.55 ) * ( 0.02 + mass * 0.08 ) + ( bx2 - 0.5 ) * 0.01;
     float f = top - e;
-    float mH = smoothstep( 0.0, 0.012, f ) * smoothstep( b0 - 0.035, b0 + 0.015, hp ) * smoothstep( 0.02, 0.15, mass + 0.05 );
+    float mH = smoothstep( 0.0, 0.02, f ) * smoothstep( b0 - 0.035, b0 + 0.015, hp ) * smoothstep( 0.02, 0.15, mass + 0.05 );
     if ( mH > 0.0 ) {
       float vz = clamp( ( hp - b0 ) / max( top - b0, 1e-3 ), 0.0, 1.0 );
       float sunAz = atan( uSunDir.z, uSunDir.x ) * 0.15915494;
@@ -279,10 +279,10 @@ void main() {
       float slope = smoothstep( 0.3, 0.88, big2 ) - mass;
       float side = clamp( 0.55 - slope * 5.0 + ( bx - 0.5 ) * 0.9, 0.0, 1.0 );
       float lit = smoothstep( 0.0, 0.85, vz ) * mix( 0.6, 1.15, side );
-      vec3 cc = mix( uCloudShade, uCloudCol, clamp( lit, 0.0, 1.0 ) );
+      vec3 cc = mix( uCloudShade, mix( uCloudCol, vec3( 1.0 ), 0.25 ), 0.2 + 0.8 * clamp( lit, 0.0, 1.0 ) );
       // 边缘：薄的地方透光发亮（逆光时更强）
       float edge = 1.0 - smoothstep( 0.0, 0.025, f );
-      cc += uSunCol * edge * ( 0.18 + 1.2 * pow( a, 5.0 ) ) * 0.5;
+      cc += mix( uSunCol, vec3( 1.0 ), 0.4 ) * edge * ( 0.12 + 1.2 * pow( a, 5.0 ) ) * 0.45;
       // 远处的空气：越低越淡
       cc = mix( cc, hazeC, 0.12 + 0.4 * ( 1.0 - smoothstep( 0.03, 0.14, hp ) ) );
       c = mix( c, cc, mH );
@@ -299,7 +299,7 @@ void main() {
     float lod = clamp( log2( 0.6 / hh ), 0.0, 4.0 );
     float den = cloudDensity( uv, lod );
     float th = uCsThresh;
-    float m = smoothstep( th, th + 0.05 + 0.1 * ( 1.0 - hh ), den );
+    float m = smoothstep( th - 0.02, th + 0.12 + 0.1 * ( 1.0 - hh ), den );
     if ( m > 0.0 ) {
       float thick = smoothstep( th, th + 0.3, den );
 #if SKY_Q >= 1
@@ -309,12 +309,12 @@ void main() {
 #else
       float lit = 0.72 - 0.42 * thick;
 #endif
-      vec3 cc = mix( uCloudShade, uCloudCol, lit );
+      vec3 cc = mix( uCloudShade, mix( uCloudCol, vec3( 1.0 ), 0.25 ), 0.3 + 0.7 * lit );
       // 近太阳的薄边银亮
-      cc += uSunCol * ( 1.0 - thick ) * pow( a, 5.0 ) * 0.9 + uHalo * pow( a, 2.0 ) * 0.1;
+      cc += mix( uSunCol, vec3( 1.0 ), 0.5 ) * ( 1.0 - thick ) * pow( a, 5.0 ) * 0.9 + uHalo * pow( a, 2.0 ) * 0.08;
       float far = 1.0 - smoothstep( 0.03, 0.35, h );
       cc = mix( cc, hazeC, far * 0.55 );
-      m *= smoothstep( 0.09, 0.26, h ); // 太低的地方拉成条纹，交给地平线积云
+      m *= smoothstep( 0.11, 0.3, h ); // 太低的地方拉成条纹，交给地平线积云
       c = mix( c, cc, m );
       occ = max( occ, m * ( 0.4 + 0.6 * thick ) );
     }
