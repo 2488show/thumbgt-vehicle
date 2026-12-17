@@ -239,6 +239,8 @@ export class CockpitMirrors {
   private frame = 0;
   private readonly fallback: THREE.CanvasTexture;
   private readonly offQuality: () => void;
+  private shadowsReady = false;
+  private buildShadows = false;
   /** 上一次镜子渲染的绘制次数和三角形数（性能记录用）。 */
   readonly stats = { calls: 0, triangles: 0 };
 
@@ -318,6 +320,16 @@ export class CockpitMirrors {
   render(renderer: THREE.WebGLRenderer, scene: THREE.Scene, hide: THREE.Object3D): void {
     if (this.q === 'low' || this.views.length === 0) return;
     this.frame++;
+    // 开局第一帧主画面还没画过，灯的阴影贴图还没建：这一次让镜子自己建（否则阴影采样器绑到空贴图，WebGL 报格式不符）。
+    if (!this.shadowsReady) {
+      let missing = false;
+      scene.traverse((o) => {
+        const l = o as THREE.DirectionalLight;
+        if (l.isLight && l.castShadow && l.shadow && !l.shadow.map) missing = true;
+      });
+      this.buildShadows = missing;
+      this.shadowsReady = !missing;
+    }
     let calls = 0;
     let tris = 0;
     const every = this.q === 'high' ? 1 : 3;
@@ -353,7 +365,8 @@ export class CockpitMirrors {
     if (this.lens) this.lens.visible = false;
     hide.visible = false;
     // 阴影贴图用这一帧主画面的，不为镜子再画一遍。
-    renderer.shadowMap.autoUpdate = false;
+    renderer.shadowMap.autoUpdate = this.buildShadows;
+    this.buildShadows = false;
     renderer.setRenderTarget(v.rt);
     renderer.clear();
     renderer.render(scene, v.cam);
@@ -680,21 +693,20 @@ export function buildCockpitInterior(spec: CarSpec, F: BodyFrame, ctx: InteriorC
   /* ── 7. 镜子：宽后视镜（车顶中间）、左侧视镜镜面（盖在车外的红壳上） ── */
   const mirrors = new CockpitMirrors(track);
   {
-    // ⑤ 机位：挂在风挡上沿后面（风挡线 = cowl 点到 aTop 的连线）。参考 v006.5 / v033 里后视镜在画面右上角、
-    // 在视线右 20–25°、上 12° 左右，只占画面宽的四分之一。我们的风挡很斜，风挡上沿离眼睛只有 20 多厘米，
-    // 所以镜子按「从眼点看过去的方向」摆：放在风挡上沿后面，横向往驾驶员一侧挪到竖屏眼点右 32°（横屏眼点靠后，看过去约右 22°），宽度按距离取约 27° 视角。
-    // 竖屏视场窄，镜子只在右上角露一角。
+    // ⑤ 机位：参考 v006.5 / v033 里后视镜挂在车顶内衬前沿下面、画面右上角（视线右 25°、上 15° 左右），只占画面宽的四分之一。
+    // 我们的风挡很斜，风挡上沿离眼睛只有 20 多厘米，所以镜子按「从眼点看过去的方向」摆：挂在内衬前沿（A 柱顶下 1 cm）
+    // 正下方，横向往驾驶员一侧挪到竖屏眼点右 45°（横屏眼点靠后，看过去约右 28°），宽度按距离取约 27° 视角。
+    // 竖屏视场窄（水平约 51°），镜子只在右上角、HUD 下面露一小角，不挡路。
     const glassSlope = (F.aTop.y - hoodTop) / (F.aTop.z - cowlZ); // 风挡每往前 1 m 升多少（负数 = 降）
-    const mz = Math.max(F.aTop.z + 0.03, F.eye.z + 0.16);
+    const mz = Math.max(F.aTop.z - 0.01, F.eye.z + 0.1);
     const glassY = F.aTop.y + glassSlope * (mz - F.aTop.z);
     const dzE = mz - F.eye.z;
-    const mw = clamp(dzE * 0.5, 0.1, 0.27);
+    const mw = clamp(dzE * 0.5, 0.11, 0.27);
     const mh = mw * 0.3;
-    const mx = Math.max(0, F.eye.x - dzE * Math.tan((32 * Math.PI) / 180));
-    const my = Math.min(glassY - mh * 0.5 - 0.022, roofTop - 0.12);
-    // 镜座：贴在风挡上的小底座 + 一根短杆。
-    matte.geo(new THREE.BoxGeometry(0.026, 0.006, 0.036), cDash, mat(V(mx, glassY - 0.004, mz + 0.012), eul(Math.atan(-glassSlope), 0, 0)));
-    tube(matte, V(mx, glassY - 0.004, mz + 0.012), V(mx, my + mh * 0.3, mz + 0.004), 0.007, cDash, 8);
+    const mx = Math.max(0, F.eye.x - dzE * Math.tan((45 * Math.PI) / 180));
+    const my = Math.min(F.aTop.y - 0.01 - mh * 0.5 - 0.014, glassY - mh * 0.5 - 0.014, roofTop - 0.12);
+    // 镜座：一根短杆连到内衬。
+    tube(matte, V(mx, F.aTop.y - 0.005, mz + 0.008), V(mx, my + mh * 0.3, mz + 0.004), 0.007, cDash, 8);
     const housing = new THREE.ExtrudeGeometry(roundRect(mw + 0.02, mh + 0.018, 0.04), { depth: 0.03, bevelEnabled: true, bevelThickness: 0.006, bevelSize: 0.005, bevelSegments: 2, curveSegments: 6 });
     matte.geo(housing, lin(0x111317), mat(V(mx, my, mz - 0.006)));
     const anchor = new THREE.Object3D();

@@ -24,13 +24,13 @@ const DEG = Math.PI / 180;
  * 车内机位的基准构图（⑤ 机位包，对着参考帧 v006.5 / v033 / v036 / v042 调的）。
  * - fov：竖直视场角（度）；fovSpeed：车速到顶时再加多少度。
  *   竖屏 92°（水平约 51°）：略抬头平视，方向盘和仪表落在画面下三分之一，风挡框住路面和远景；
- *   横屏 54°（水平约 95°，参考视频的视角）：车顶内衬和后视镜在上沿，方向盘只占画面宽的四分之一。
+ *   横屏 60°（水平约 102°，参考视频的视角）：车顶内衬和后视镜在上沿，左边侧视镜整只露出来，方向盘只占画面宽的四分之一。
  * - pitch：基准低头角（度，负 = 往下看）；yaw：往车中线（右）偏多少度，后视镜落在右上角。
  * - dyn：看弯、加减速俯仰、提速时视场角这些动态的幅度倍数（视场越窄，同样的转动在画面里越大，所以横屏缩一点）。
  */
 export const COCKPIT_VIEW = {
   portrait: { fov: 92, fovSpeed: 3.5, pitch: 2.5, yaw: 2, dyn: 1 },
-  landscape: { fov: 54, fovSpeed: 2.5, pitch: -4.5, yaw: 1.5, dyn: 0.7 },
+  landscape: { fov: 60, fovSpeed: 2.5, pitch: -6, yaw: 1.5, dyn: 0.7 },
 };
 
 /** Tunable amounts (1 = as designed). Written by the `camera.*` sliders through `Camera.set`. */
