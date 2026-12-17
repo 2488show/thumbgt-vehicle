@@ -636,25 +636,61 @@ export class Menu {
     }
   }
 
+  /** 高级设置（全部滑杆、导出）默认藏起来：连点「设置」标题 5 下才出现。玩家只需要动几样简单的。 */
+  private devSettings = false;
+  private devTaps = 0;
+
   showSettings(inRace: boolean): void {
     const d = this.dialog();
-    el('h2', '', d, '设置');
+    const title = el('h2', '', d, '设置');
+    title.addEventListener('click', () => {
+      if (++this.devTaps >= 5) {
+        this.devTaps = 0;
+        this.devSettings = !this.devSettings;
+        this.showSettings(inRace);
+      }
+    });
     this.audioLines(d);
     const lo = el('div', 'opts', d);
     this.toggle(lo, '静音键打开时也出声', 'loud');
-    el('div', 'small', d, '开：苹果手机拨到静音也有声音，但会暂停你在听的音乐。关：和别的音乐一起放，静音键打开时没有声音。');
-    el('div', 'sec', d, '反馈');
-    const fb = el('div', 'opts', d);
-    this.toggle(fb, canVibrate() ? '震动' : '震动（苹果：试验）', 'vibrate');
-    this.toggle(fb, '边缘闪光', 'flash');
-    this.toggle(fb, '底盘小仪表', 'chassis');
-    this.toggle(fb, '拇指轨迹', 'thumbGuide');
-    el('div', 'small', d, canVibrate() ? '换挡（升挡轻、降挡重）、擦墙、完美漂移、助推会震一下。' : '苹果网页没有震动接口，这里用的是变通办法，未必有感觉；“边缘闪光”是不靠震动的替代：屏幕边缘短闪一下，降挡和擦墙时转速表抖一下。');
-    this.buttons(d, [['试一下震动和闪光', () => buzz('test')]]);
+    this.toggle(lo, canVibrate() ? '震动' : '震动（苹果：试验）', 'vibrate');
     el('div', 'sec', d, '操作');
     const co = el('div', 'opts', d);
     this.schemeRow(co, '手机上');
-    el('div', 'small', d, '滑动：按住屏幕任意处左右拉，拉多少甩多少。点按：按住左下 ◀ / 右下 ▶，按得越久甩得越多（先转向，约半秒进甜区）。都是松手回正；电脑上用 ← →。');
+    el('div', 'small', d, '滑动：按住屏幕左右拉，拉多少甩多少。点按：按住左下 ◀ / 右下 ▶。');
+    // 以下是高级设置：玩家看不到，开发调试用（连点标题 5 下打开）。
+    const adv = el('div', '', d);
+    if (!this.devSettings) {
+      adv.style.display = 'none';
+    }
+    const dAdv = adv;
+    el('div', 'sec', dAdv, '高级（开发）');
+    const exp = el('div', 'opts', dAdv);
+    void exp;
+    this.buttons(dAdv, [
+      [
+        '复制我的全部设置',
+        () => {
+          const text = JSON.stringify(this.s);
+          const done = (): void => this.toast('已复制，把它发给开发者即可');
+          const fallback = (): void => {
+            const ta = el('textarea', '', dAdv);
+            ta.value = text;
+            ta.readOnly = true;
+            ta.style.cssText = 'width:100%;height:120px;font-size:11px';
+            ta.select();
+            this.toast('复制失败：请手动全选下面的文字复制');
+          };
+          if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+          else fallback();
+        },
+      ],
+    ]);
+    const fb = el('div', 'opts', dAdv);
+    this.toggle(fb, '边缘闪光', 'flash');
+    this.toggle(fb, '底盘小仪表', 'chassis');
+    this.toggle(fb, '拇指轨迹', 'thumbGuide');
+    this.buttons(dAdv, [['试一下震动和闪光', () => buzz('test')]]);
     el('div', 'sec', d, '手感');
     const fo = el('div', 'opts', d);
     const note = el('div', 'feelnote', d);
@@ -695,8 +731,8 @@ export class Menu {
       syncRows();
     });
     sync();
-    el('div', 'small', d, '下面是手感参数，按组展开，拖动立刻生效（比赛中也可以在暂停里调）。只有改过的才会记在这台设备上。');
-    d.appendChild(tune);
+    el('div', 'small', dAdv, '下面是手感参数，按组展开，拖动立刻生效（比赛中也可以在暂停里调）。只有改过的才会记在这台设备上。');
+    dAdv.appendChild(tune);
     const byGroup = new Map<(typeof groups)[number], Tunable[]>();
     for (const t of TUNABLES) {
       const g = groups.find((x) => x.test(t.id)) as (typeof groups)[number];
@@ -732,6 +768,7 @@ export class Menu {
     }
     syncRows();
     this.buttons(d, [
+      ...((this.devSettings ? [
       [
         '恢复默认',
         () => {
@@ -741,6 +778,7 @@ export class Menu {
           this.toast(this.s.feel ? '滑杆已恢复为所选手感方案的数值' : '滑杆已恢复默认值');
         },
       ],
+      ] : []) as Parameters<Menu['buttons']>[1]),
       [
         '好了',
         () => {
