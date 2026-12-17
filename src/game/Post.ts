@@ -155,6 +155,7 @@ export class Post {
   private volFlip = false;
   private volHistory = false;
   private compositeKey = '';
+  private lastTime = 0;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
     // (Tests can force the fallback: window.__POST_NO_MSAA = true before the game starts.)
@@ -783,6 +784,10 @@ export class Post {
     const cam = camera as THREE.PerspectiveCamera;
     const persp = cam.isPerspectiveCamera === true;
     this.frame++;
+    // 两帧之间的真实时间：动态模糊按「固定快门」算（帧率低时每帧位移大，按 1/60 s 折算回来，不会越卡越糊）。
+    const now = performance.now();
+    const frameDt = this.lastTime > 0 ? Math.min(0.5, Math.max(0.001, (now - this.lastTime) / 1000)) : 1 / 60;
+    this.lastTime = now;
 
     // ── 场景（不透明物体画完时顺带拷深度）──
     const depthFx = this.hdr && persp;
@@ -965,7 +970,7 @@ export class Post {
     }
     (u.uReproj.value as THREE.Matrix4).copy(_m);
     // 快门：比赛中高速时边缘轻微；切镜头那一帧不糊。对焦距离 × 1.15 以内（车、车内）不糊。
-    (u.uMb.value as THREE.Vector2).set(cut ? 0 : LENS.mblur, Math.max(2.2, this.focusDist * 1.15 + 1.5) * (1 - this.cockpitK) + 1.6 * this.cockpitK);
+    (u.uMb.value as THREE.Vector2).set(cut ? 0 : LENS.mblur * Math.min(2, 1 / 60 / frameDt), Math.max(2.2, this.focusDist * 1.15 + 1.5) * (1 - this.cockpitK) + 1.6 * this.cockpitK);
     this.pass(this.mat, null);
     this.status.path = 'post';
     this.status.w = this.target.width;
