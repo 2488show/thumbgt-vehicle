@@ -892,12 +892,15 @@ export class Fx {
       const rx = fz;
       const rz = -fx;
       const wy = car.angularVelocity ? car.angularVelocity.y : 0;
-      const vrx = car.velocity.x + wy * (-1.3 * fz);
-      const vrz = car.velocity.z - wy * (-1.3 * fx);
+      const rb = -specOf(car.specId).wheelbase * 0.5;
+      const vrx = car.velocity.x + wy * (rb * fz);
+      const vrz = car.velocity.z - wy * (rb * fx);
       const latR = vrx * rx + vrz * rz;
       let rearSlide = 0;
       let rearN = 0;
       let rearGy = 0;
+      let rearX = 0;
+      let rearZ = 0;
       let rearGround: Ground = 'none';
       let rearSlip = false;
       const scale = this.quality * (car.isPlayer ? 1 : 0.5);
@@ -937,6 +940,8 @@ export class Fx {
           rearSlide += slide;
           rearN++;
           rearGy += gy;
+          rearX += w.worldPos.x;
+          rearZ += w.worldPos.z;
           if (rearGround === 'none' || ground !== 'tarmac') rearGround = ground;
           if (slipping) rearSlip = true;
         }
@@ -1029,8 +1034,11 @@ export class Fx {
       const speedK = Math.min(1.3, (v - 3) / 25);
       const amt = ground === 'ice' ? 0.45 : grass ? 0.35 : tarmac ? 0.8 : 1;
       const k3 = (car.id & 63) * 3;
-      const cbx = car.position.x - fx * 1.5;
-      const cbz = car.position.z - fz * 1.5;
+      // 发射点从后轮的实际位置算（不写死车尾，车身包改车长也不用动）：后轴中点再往后 0.4 m。
+      const rax = rearX / rearN;
+      const raz = rearZ / rearN;
+      const cbx = rax - fx * 0.4;
+      const cbz = raz - fz * 0.4;
       const sgn = Math.sign(latR) || 1;
       const tintOf = (): number =>
         tarmac ? DUST.smoke : snowy ? (ground === 'ice' ? DUST.ice : Math.random() < 0.35 ? DUST.snowShade : DUST.snow) : grass ? DUST.grass : Math.random() < 0.4 ? DUST.dirtDark : DUST.dirt;
@@ -1068,8 +1076,8 @@ export class Fx {
         this.carAcc[k3 + 1] += 12 * slideK * Math.min(1, speedK + 0.2) * dt * sc;
         while (this.carAcc[k3 + 1] >= 1) {
           this.carAcc[k3 + 1] -= 1;
-          const ox = car.position.x - fx * 1.3 + rx * sgn * 0.9;
-          const oz = car.position.z - fz * 1.3 + rz * sgn * 0.9;
+          const ox = rax + rx * sgn * 0.9;
+          const oz = raz + rz * sgn * 0.9;
           const push = 2.5 + Math.abs(latR) * 0.45 + Math.random() * 1.5;
           const sz = (snowy ? 8 : 6.5) * (0.8 + Math.random() * 0.45) * (0.7 + 0.5 * slideK);
           this.emit(
