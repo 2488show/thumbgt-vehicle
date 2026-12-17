@@ -265,11 +265,11 @@ void main() {
     float b0 = 0.05 + 0.03 * tn( vec2( az * 7.0 + drift, 0.61 ) ).a; // 云底
     float top = b0 + uCum * ( 0.02 + 0.24 * mass );
     // 鼓包和翻涌：越高的云山鼓包越大
-    float bx = tn( vec2( az * 20.0 + drift * 2.0, hp * 4.0 + 0.5 ) ).b;
-    float bx2 = tn( vec2( az * 48.0 + drift * 3.0, hp * 10.0 + 0.2 ) ).b;
-    float e = hp + ( bx - 0.55 ) * ( 0.02 + mass * 0.08 ) + ( bx2 - 0.5 ) * 0.01;
+    float bx = tn( vec2( az * 11.0 + drift * 2.0, hp * 2.5 + 0.5 ) ).b;
+    float bx2 = tn( vec2( az * 27.0 + drift * 3.0, hp * 6.0 + 0.2 ) ).b;
+    float e = hp + ( bx - 0.55 ) * ( 0.015 + mass * 0.07 ) + ( bx2 - 0.5 ) * 0.008;
     float f = top - e;
-    float mH = smoothstep( 0.0, 0.02, f ) * smoothstep( b0 - 0.035, b0 + 0.015, hp ) * smoothstep( 0.02, 0.15, mass + 0.05 );
+    float mH = smoothstep( 0.0, 0.025, f ) * smoothstep( b0 - 0.035, b0 + 0.015, hp ) * smoothstep( 0.02, 0.15, mass + 0.05 );
     if ( mH > 0.0 ) {
       float vz = clamp( ( hp - b0 ) / max( top - b0, 1e-3 ), 0.0, 1.0 );
       float sunAz = atan( uSunDir.z, uSunDir.x ) * 0.15915494;
@@ -296,7 +296,7 @@ void main() {
     float hh = max( h, 0.03 );
     vec2 P = cameraPosition.xz + d.xz / hh * ${CLOUD_HEIGHT_M.toFixed(1)};
     vec2 uv = P * ${(1 / CLOUD_TILE_M).toFixed(8)} + uCsWind;
-    float lod = clamp( log2( 0.6 / hh ), 0.0, 4.0 );
+    float lod = clamp( log2( 0.75 / hh ) * 1.4, 0.0, 6.0 ); // 越靠地平线取越模糊的一级，免得远处碎成斑点
     float den = cloudDensity( uv, lod );
     float th = uCsThresh;
     float m = smoothstep( th - 0.02, th + 0.12 + 0.1 * ( 1.0 - hh ), den );
@@ -314,7 +314,7 @@ void main() {
       cc += mix( uSunCol, vec3( 1.0 ), 0.5 ) * ( 1.0 - thick ) * pow( a, 5.0 ) * 0.9 + uHalo * pow( a, 2.0 ) * 0.08;
       float far = 1.0 - smoothstep( 0.03, 0.35, h );
       cc = mix( cc, hazeC, far * 0.55 );
-      m *= smoothstep( 0.11, 0.3, h ); // 太低的地方拉成条纹，交给地平线积云
+      m *= smoothstep( 0.13, 0.32, h ); // 太低的地方拉成条纹，交给地平线积云
       c = mix( c, cc, m );
       occ = max( occ, m * ( 0.4 + 0.6 * thick ) );
     }
