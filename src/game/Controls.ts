@@ -41,11 +41,11 @@ const clamp = (x: number, a: number, b: number): number => Math.min(b, Math.max(
 
 /** Pads: drawn in this layer (under the HUD, which lets touches through), so their touches are ours. */
 export const PAD_CSS = /* css */ `
-.pads{position:absolute;inset:0;pointer-events:none;display:none}
+.pads{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;display:none}
 .pads.on{display:block}
-.pad{position:absolute;bottom:calc(12px + env(safe-area-inset-bottom));width:96px;height:96px;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
-.pad.l{left:calc(4px + env(safe-area-inset-left))}
-.pad.r{right:calc(4px + env(safe-area-inset-right))}
+.pad{position:absolute;bottom:calc(12px + var(--safe-area-inset-bottom));width:96px;height:96px;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+.pad.l{left:calc(4px + var(--safe-area-inset-left))}
+.pad.r{right:calc(4px + var(--safe-area-inset-right))}
 .pad svg{position:absolute;left:50%;top:50%;width:100px;height:100px;margin:-50px 0 0 -50px;overflow:visible;transition:transform .07s ease-out}
 .pad .body{fill:rgba(244,236,216,.5);stroke:#1a1420;stroke-width:3.5}
 .pad .shade{fill:rgba(26,20,32,.42)}
@@ -62,7 +62,7 @@ export const PAD_CSS = /* css */ `
 .pad.down .body{fill:rgba(255,198,90,.88)}
 .pad.down .shade{opacity:0}
 .pad.down .lines{opacity:.9}
-@media (orientation:landscape){.pad{bottom:calc(10px + env(safe-area-inset-bottom));width:112px;height:112px}.pad.l{left:calc(14px + env(safe-area-inset-left))}.pad.r{right:calc(14px + env(safe-area-inset-right))}.pad svg{width:108px;height:108px;margin:-54px 0 0 -54px}}
+@media (orientation:landscape){.pad{bottom:calc(10px + var(--safe-area-inset-bottom));width:112px;height:112px}.pad.l{left:calc(14px + var(--safe-area-inset-left))}.pad.r{right:calc(14px + var(--safe-area-inset-right))}.pad svg{width:108px;height:108px;margin:-54px 0 0 -54px}}
 `;
 
 /** The amount gauge over the top of a pad: an arc from 200° to 340° (SVG angles, y down) around (50,50). */

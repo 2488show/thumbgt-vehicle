@@ -1,5 +1,6 @@
 /** 最佳成绩（含影子车轨迹）的本机存取。原在 Ghost.ts，报告 9 挪出来；Ghost.ts 照旧导出。 */
 import type { StageRun } from '../race/StageDirector';
+import { store } from '../platform';
 
 const KEY = 'thumb-gt.stage.v1';
 
@@ -15,7 +16,7 @@ const keyOf = (trackId: string, carId: string, feel = 'grippy'): string => `${KE
 
 export const loadBest = (trackId: string, carId: string, feel = 'grippy'): StageBest | null => {
   try {
-    const raw = localStorage.getItem(keyOf(trackId, carId, feel));
+    const raw = store.get(keyOf(trackId, carId, feel));
     if (!raw) return null;
     const b = JSON.parse(raw) as StageBest;
     return b && b.time > 0 && Array.isArray(b.frames) && Array.isArray(b.trace) ? b : null;
@@ -25,11 +26,6 @@ export const loadBest = (trackId: string, carId: string, feel = 'grippy'): Stage
 };
 
 export const saveBest = (trackId: string, carId: string, best: StageBest, feel = 'grippy'): boolean => {
-  try {
-    localStorage.setItem(keyOf(trackId, carId, feel), JSON.stringify(best));
-    return true;
-  } catch {
-    return false;
-  }
+  return store.set(keyOf(trackId, carId, feel), JSON.stringify(best));
 };
 

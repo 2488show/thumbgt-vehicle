@@ -7,6 +7,7 @@
  * not from a touch), is NOT verified: 待真机确认. That is why every event also has a visual stand-in (`HAPTIC.onFlash`:
  * a short flash at the screen edge and a jolt of the gauge), which the settings can switch on or off separately.
  */
+import { MINI, miniBuzz } from '../platform';
 let label: HTMLLabelElement | null = null;
 
 const iosTick = (): void => {
@@ -23,11 +24,17 @@ const iosTick = (): void => {
 };
 
 /** True where the page has a real vibration interface (Android Chrome and friends). */
-export const canVibrate = (): boolean => typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
+export const canVibrate = (): boolean => !MINI && typeof navigator !== 'undefined' && typeof navigator.vibrate === 'function';
 
 /** Raw buzz: a pattern in ms (on, off, on…). On an iPhone each "on" becomes one tap, 70 ms apart. */
 export const haptic = (pattern: number | number[] = 12): void => {
   try {
+    if (MINI) {
+      // 小工具容器：只有三档短震。按每一下的时长分档，多下的间隔 70 ms。
+      const on = Array.isArray(pattern) ? pattern.filter((_, i) => i % 2 === 0) : [pattern];
+      on.forEach((ms, i) => setTimeout(() => miniBuzz(ms <= 16 ? 'light' : ms <= 30 ? 'medium' : 'heavy'), i * 70));
+      return;
+    }
     if (canVibrate()) {
       navigator.vibrate(pattern);
       return;

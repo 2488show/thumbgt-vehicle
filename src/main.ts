@@ -6,8 +6,10 @@
  * three.js、场景、物理、声音在 game.ts 这个异步包里，下载完再分几帧建赛道、预编译着色器，期间顶上一条细进度条。
  * 启动途中点了「出发」：显示「装车中…」，建好直接开这一局。
  */
+import './polyfills';
 import { MENU_CSS, Menu, type MenuCallbacks } from './game/Menu';
 import { applyTunable, loadSettings, saveSettings } from './game/settings';
+import { MINI, fitWindow, initStore, keepScreenOn } from './platform';
 
 const style = document.createElement('style');
 style.textContent = MENU_CSS + LOADBAR_CSS();
@@ -34,73 +36,81 @@ const progress = (label: string, frac: number): void => {
   }
 };
 
-const settings = loadSettings();
-// Game 到之前，车库界面的回调先在这里接住：换车 / 选项照样存档，「出发」记下来。
-let target: MenuCallbacks | null = null;
-let pendingStart = false;
-const cb: MenuCallbacks = {
-  onCar: (id) => target?.onCar(id),
-  onRev: () => target?.onRev(),
-  onStart: () => {
-    if (target) target.onStart();
-    else {
-      pendingStart = true;
-      menu.showLoading(true);
+// 小工具版：先把容器缓存里的存档读进内存、按宿主按钮调好顶部安全区，再画车库。网页版这两步什么也不做。
+const start = (): void => {
+  const settings = loadSettings();
+  // Game 到之前，车库界面的回调先在这里接住：换车 / 选项照样存档，「出发」记下来。
+  let target: MenuCallbacks | null = null;
+  let pendingStart = false;
+  const cb: MenuCallbacks = {
+    onCar: (id) => target?.onCar(id),
+    onRev: () => target?.onRev(),
+    onStart: () => {
+      if (target) target.onStart();
+      else {
+        pendingStart = true;
+        menu.showLoading(true);
+      }
+    },
+    onChange: () => (target ? target.onChange() : saveSettings(settings)),
+    onResume: () => target?.onResume(),
+    onRestart: () => target?.onRestart(),
+    onQuit: () => target?.onQuit(),
+    onEndEndless: () => target?.onEndEndless(),
+    onTune: (id, v) => {
+      if (target) return target.onTune(id, v);
+      applyTunable(id, v, null);
+      settings.tuning[id] = v;
+      saveSettings(settings);
+    },
+    onUi: () => target?.onUi(),
+  };
+  const menu = new Menu(ui, settings, cb);
+  menu.showGarage();
+  ui.appendChild(bar);
+  progress('载入', 0.04);
+  document.getElementById('boot')?.remove();
+
+  const fail = (err: unknown): void => {
+    const b = document.createElement('div');
+    b.id = 'boot';
+    b.textContent = `启动失败：这台设备的浏览器可能不支持 WebGL。(${err instanceof Error ? err.message : String(err)})`;
+    document.getElementById('app')?.appendChild(b);
+  };
+
+  const boot = async (): Promise<void> => {
+    const mod = await import('./game/boot/gameEntry');
+    style.textContent += mod.HUD_CSS;
+    progress('铺赛道', 0.08);
+    let game: InstanceType<typeof mod.Game>;
+    try {
+      game = new mod.Game(canvas, touch, ui, {
+        settings,
+        attachMenu: (c) => {
+          target = c;
+          if (pendingStart) {
+            pendingStart = false;
+            setTimeout(() => c.onStart(), 0);
+          }
+          return menu;
+        },
+        progress,
+      });
+    } catch (err) {
+      fail(err);
+      throw err;
     }
-  },
-  onChange: () => (target ? target.onChange() : saveSettings(settings)),
-  onResume: () => target?.onResume(),
-  onRestart: () => target?.onRestart(),
-  onQuit: () => target?.onQuit(),
-  onEndEndless: () => target?.onEndEndless(),
-  onTune: (id, v) => {
-    if (target) return target.onTune(id, v);
-    applyTunable(id, v, null);
-    settings.tuning[id] = v;
-    saveSettings(settings);
-  },
-  onUi: () => target?.onUi(),
+    await game.ready;
+    // Handle for automated playtests; the game itself never reads it.
+    (window as unknown as { __game: typeof game }).__game = game;
+  };
+  void boot().catch((err) => {
+    console.error(err);
+    if (!document.getElementById('boot')) fail(err);
+  });
 };
-const menu = new Menu(ui, settings, cb);
-menu.showGarage();
-ui.appendChild(bar);
-progress('载入', 0.04);
-document.getElementById('boot')?.remove();
-
-const fail = (err: unknown): void => {
-  const b = document.createElement('div');
-  b.id = 'boot';
-  b.textContent = `启动失败：这台设备的浏览器可能不支持 WebGL。(${err instanceof Error ? err.message : String(err)})`;
-  document.getElementById('app')?.appendChild(b);
-};
-
-const boot = async (): Promise<void> => {
-  const mod = await import('./game/boot/gameEntry');
-  style.textContent += mod.HUD_CSS;
-  progress('铺赛道', 0.08);
-  let game: InstanceType<typeof mod.Game>;
-  try {
-    game = new mod.Game(canvas, touch, ui, {
-      settings,
-      attachMenu: (c) => {
-        target = c;
-        if (pendingStart) {
-          pendingStart = false;
-          setTimeout(() => c.onStart(), 0);
-        }
-        return menu;
-      },
-      progress,
-    });
-  } catch (err) {
-    fail(err);
-    throw err;
-  }
-  await game.ready;
-  // Handle for automated playtests; the game itself never reads it.
-  (window as unknown as { __game: typeof game }).__game = game;
-};
-void boot().catch((err) => {
-  console.error(err);
-  if (!document.getElementById('boot')) fail(err);
-});
+void Promise.all([initStore(), fitWindow()]).then(start, start);
+if (MINI) {
+  keepScreenOn(true);
+  document.addEventListener('visibilitychange', () => keepScreenOn(document.visibilityState === 'visible'));
+}

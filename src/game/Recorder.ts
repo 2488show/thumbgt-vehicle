@@ -264,7 +264,7 @@ export class Recorder {
     this.hide();
     const box = document.createElement('div');
     box.style.cssText =
-      'position:fixed;left:calc(env(safe-area-inset-left, 0px) + 10px);top:calc(env(safe-area-inset-top, 0px) + 10px);z-index:2147483000;display:flex;gap:6px;align-items:center;font:600 13px/1 system-ui,sans-serif;';
+      'position:fixed;left:calc(var(--safe-area-inset-left) + 10px);top:calc(var(--safe-area-inset-top) + 10px);z-index:2147483000;display:flex;gap:6px;align-items:center;font:600 13px/1 system-ui,sans-serif;';
     const btn = document.createElement('button');
     btn.type = 'button';
     btn.textContent = `导出录制 · ${Math.max(1, Math.round(last.blob.size / 1024))} KB`;

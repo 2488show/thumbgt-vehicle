@@ -11,7 +11,8 @@
     "typecheck": "tsc --noEmit",
     "roadtests": "vite build --ssr src/physics/roadtests.ts --outDir .tmp/rt && node .tmp/rt/roadtests.js",
     "race": "vite build --ssr src/sim/race.ts --outDir .tmp/race && node .tmp/race/race.js",
-    "regress": "bash scripts/regress.sh"
+    "regress": "bash scripts/regress.sh",
+    "build:mini": "vite build --mode minitool && python3 tools/minitool/pack.py"
   },
   "dependencies": {
     "three": "^0.185.1"

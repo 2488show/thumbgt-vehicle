@@ -9,6 +9,7 @@
  *   测试时也接受 wav / m4a / ogg（manifest 里写什么就加载什么）。
  * - 每个素材名在 AUDIO_DEFS 里有一项：音量、随机音量 / 音高范围、是否循环。没有登记的素材名也能播（用默认值）。
  */
+import { MINI } from '../../platform';
 
 export interface AudioDef {
   /** 基准音量（线性）。 */
@@ -75,6 +76,25 @@ export const stemOf = (file: string): string | null => {
   return m ? m[1] : null;
 };
 
+/** 小工具版：插一个经典脚本，读它挂在 window 上的 { 文件名: base64 }。 */
+const loadPacked = (src: string): Promise<Record<string, string> | null> =>
+  new Promise((done) => {
+    const w = window as unknown as { __THUMBGT_AUDIO__?: Record<string, string> };
+    if (w.__THUMBGT_AUDIO__) return done(w.__THUMBGT_AUDIO__);
+    const el = document.createElement('script');
+    el.src = src;
+    el.onload = () => done(w.__THUMBGT_AUDIO__ ?? null);
+    el.onerror = () => done(null);
+    document.head.appendChild(el);
+  });
+
+const fromBase64 = (b64: string): ArrayBuffer => {
+  const bin = atob(b64);
+  const out = new Uint8Array(bin.length);
+  for (let i = 0; i < bin.length; i++) out[i] = bin.charCodeAt(i);
+  return out.buffer;
+};
+
 export class AudioBank {
   private bufs = new Map<string, AudioBuffer[]>();
   private last = new Map<string, number>();
@@ -104,13 +124,21 @@ export class AudioBank {
     if (this.loading) return this.loading;
     this.loading = (async () => {
       let files: string[] = [];
-      try {
-        const r = await fetch(this.base + 'manifest.json', { cache: 'no-cache' });
-        if (!r.ok) return;
-        const j = (await r.json()) as { files?: unknown };
-        if (Array.isArray(j.files)) files = j.files.filter((f): f is string => typeof f === 'string');
-      } catch {
-        return;
+      // 小工具版：容器不许 fetch，素材在构建时转成 base64 写进 assets/audio-data.js（按需插一个 <script> 读进来）。
+      let packed: Record<string, string> | null = null;
+      if (MINI) {
+        packed = await loadPacked(this.base + 'audio-data.js');
+        if (!packed) return;
+        files = Object.keys(packed).sort();
+      } else {
+        try {
+          const r = await fetch(this.base + 'manifest.json', { cache: 'no-cache' });
+          if (!r.ok) return;
+          const j = (await r.json()) as { files?: unknown };
+          if (Array.isArray(j.files)) files = j.files.filter((f): f is string => typeof f === 'string');
+        } catch {
+          return;
+        }
       }
       // [报告 9] 按优先级分两批下载（第一批全部到齐才发第二批）：先领航员、倒计时和全部循环层（开局就要），再其余的一次性音效。
       // 第一批到齐就通知 Sound 接上循环层；没到的一次性音效这期间照旧用合成声兜底（和没有素材时一样）。
@@ -122,9 +150,16 @@ export class AudioBank {
         const id = stemOf(f);
         if (!id) return;
         try {
-          const r = await fetch(this.base + encodeURI(f));
-          if (!r.ok) return;
-          const data = await r.arrayBuffer();
+          let data: ArrayBuffer;
+          if (MINI) {
+            const b64 = packed ? packed[f] : '';
+            if (!b64) return;
+            data = fromBase64(b64);
+          } else {
+            const r = await fetch(this.base + encodeURI(f));
+            if (!r.ok) return;
+            data = await r.arrayBuffer();
+          }
           // Safari 旧版只有回调式 decodeAudioData。
           const buf = await new Promise<AudioBuffer>((ok, bad) => {
             const p = ctx.decodeAudioData(data, ok, bad);

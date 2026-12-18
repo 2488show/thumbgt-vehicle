@@ -4,6 +4,7 @@
  * The tunables follow the ohmygame "game-tuning" convention: a flat list of { id, label, value, min, max, step }
  * (the same list is shipped as public/tuning.json) and a global `window.__OHMYGAME_TUNING__.set(id, value)`.
  */
+import { store } from '../platform';
 import { CONTROL_PRESETS } from '../core/controls';
 import { ARC, PILOT } from '../physics/feelParams';
 import { FEEL_PRESETS, type FeelPreset } from '../physics/feelPresets';
@@ -75,7 +76,7 @@ export const defaultSettings = (): Settings => ({ mode: 'stage', endlessBestKm: 
 export const loadSettings = (): Settings => {
   const s = defaultSettings();
   try {
-    const raw = window.localStorage.getItem(KEY);
+    const raw = store.get(KEY);
     if (raw) Object.assign(s, JSON.parse(raw) as Partial<Settings>);
   } catch {
     /* private mode or sandbox without storage: play with defaults */
@@ -99,11 +100,7 @@ let live: Settings | null = null;
 export const touchScheme = (): TouchScheme => (live?.control === 'tap' ? 'tap' : 'swipe');
 
 export const saveSettings = (s: Settings): void => {
-  try {
-    window.localStorage.setItem(KEY, JSON.stringify(s));
-  } catch {
-    /* nothing to do */
-  }
+  store.set(KEY, JSON.stringify(s));
 };
 
 export const LEVELS = [

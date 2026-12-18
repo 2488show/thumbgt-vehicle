@@ -35,6 +35,7 @@ import { CODRIVER, CodriverVoice } from './audio/Codriver';
 import type { Pacenote } from '../race/Pacenotes';
 import type { TrackSpline } from '../core/track/TrackSpline';
 import { AUDIO_TUNE } from './settings';
+import { MINI } from '../platform';
 
 const H = 384;
 /** Level of the player's own engine before the master bus (the offline check puts full load near −15 dB RMS). */
@@ -784,6 +785,8 @@ export class Sound {
   private playSilent(): void {
     if (this.ringer !== 'loud' || this.session || typeof Audio === 'undefined') return;
     try {
+      // 小工具容器不许 data: 媒体：用打包脚本放进包里的同一段静音（tools/minitool/pack.py 生成）。
+      if (!this.silentUrl && MINI) this.silentUrl = './assets/audio/silence.wav';
       if (!this.silentUrl) {
         const n = 4410;
         const bytes = new Uint8Array(44 + n);

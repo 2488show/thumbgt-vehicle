@@ -1,3 +1,5 @@
 node_modules
 dist
 .tmp
+dist-mini
+thumb-gt-minitool.zip

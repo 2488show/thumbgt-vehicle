@@ -43,18 +43,18 @@ const CELL_PER_CHARGE = 1;
 const BOOST_TIP = '漂移攒能量（最多 3 格）· 开进加速带自动放';
 
 export const HUD_CSS = /* css */ `
-.hud{position:absolute;inset:0;pointer-events:none;color:var(--ink);font-family:var(--zh);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden}
+.hud{position:absolute;top:0;right:0;bottom:0;left:0;pointer-events:none;color:var(--ink);font-family:var(--zh);user-select:none;-webkit-user-select:none;-webkit-touch-callout:none;overflow:hidden}
 .hud .panel{position:absolute;background:var(--paper);border:3px solid var(--ink);box-shadow:4px 4px 0 var(--ink);transform:skewX(-8deg);padding:4px 12px 4px 10px}
 .hud .panel>*{transform:skewX(8deg)}
 .hud .num{font-family:var(--num);font-style:italic;font-weight:900;letter-spacing:-.02em;line-height:1}
-.hud .pos{top:calc(10px + env(safe-area-inset-top));left:calc(14px + env(safe-area-inset-left));display:flex;align-items:baseline;gap:6px;background:var(--sun)}
+.hud .pos{top:calc(10px + var(--safe-area-inset-top));left:calc(14px + var(--safe-area-inset-left));display:flex;align-items:baseline;gap:6px;background:var(--sun)}
 .hud .pos .p{font-size:40px}
 .hud .pos .of{font-size:18px;opacity:.75}
-.hud .lap{position:absolute;top:calc(68px + env(safe-area-inset-top));left:calc(16px + env(safe-area-inset-left));font-size:12px;font-weight:900;display:flex;gap:6px;align-items:baseline;background:var(--ink);color:var(--paper);padding:3px 10px 3px 8px;transform:skewX(-8deg)}
+.hud .lap{position:absolute;top:calc(68px + var(--safe-area-inset-top));left:calc(16px + var(--safe-area-inset-left));font-size:12px;font-weight:900;display:flex;gap:6px;align-items:baseline;background:var(--ink);color:var(--paper);padding:3px 10px 3px 8px;transform:skewX(-8deg)}
 .hud .lap .num{font-size:19px}
 .hud.solo .pos{display:none}
-.hud.solo .lap{top:calc(12px + env(safe-area-inset-top))}
-.hud .time{top:calc(10px + env(safe-area-inset-top));right:calc(64px + env(safe-area-inset-right));text-align:right;min-width:118px}
+.hud.solo .lap{top:calc(12px + var(--safe-area-inset-top))}
+.hud .time{top:calc(10px + var(--safe-area-inset-top));right:calc(64px + var(--safe-area-inset-right));text-align:right;min-width:118px}
 .hud .time .now{font-size:26px}
 .hud .time .sub{font-size:11.5px;font-weight:800;display:flex;justify-content:space-between;gap:8px;opacity:.9;white-space:nowrap}
 .hud .time .sub .num{font-size:14px}
@@ -62,27 +62,27 @@ export const HUD_CSS = /* css */ `
 .hud .time .dl.on{display:flex}
 .hud .time .dl .up{color:#c0301a}
 .hud .time .dl .dn{color:#16806f}
-.hud .pause{position:absolute;top:calc(10px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:42px;height:42px;pointer-events:auto;background:var(--paper);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:50%;font:900 15px var(--num);color:var(--ink);padding:0;cursor:pointer}
+.hud .pause{position:absolute;top:calc(10px + var(--safe-area-inset-top));right:calc(12px + var(--safe-area-inset-right));width:42px;height:42px;pointer-events:auto;background:var(--paper);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:50%;font:900 15px var(--num);color:var(--ink);padding:0;cursor:pointer}
 .hud .pause:active{transform:translate(2px,2px);box-shadow:1px 1px 0 var(--ink)}
-.hud .camBtn{position:absolute;top:calc(58px + env(safe-area-inset-top));right:calc(12px + env(safe-area-inset-right));width:42px;height:26px;pointer-events:auto;background:var(--paper);border:2.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);border-radius:6px;font:900 11px var(--zh);color:var(--ink);padding:0;cursor:pointer}
+.hud .camBtn{position:absolute;top:calc(58px + var(--safe-area-inset-top));right:calc(12px + var(--safe-area-inset-right));width:42px;height:26px;pointer-events:auto;background:var(--paper);border:2.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);border-radius:6px;font:900 11px var(--zh);color:var(--ink);padding:0;cursor:pointer}
 .hud .camBtn:active{transform:translate(1px,1px);box-shadow:1px 1px 0 var(--ink)}
-.hud .reset{position:absolute;left:calc(14px + env(safe-area-inset-left));top:calc(104px + env(safe-area-inset-top));width:56px;height:56px;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;background:conic-gradient(var(--hot) calc(var(--p,0)*1turn),var(--sun) 0);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:50%;font:900 11px/1.15 var(--zh);color:var(--ink);padding:0;cursor:pointer}
+.hud .reset{position:absolute;left:calc(14px + var(--safe-area-inset-left));top:calc(104px + var(--safe-area-inset-top));width:56px;height:56px;pointer-events:auto;touch-action:none;-webkit-touch-callout:none;background:conic-gradient(var(--hot) calc(var(--p,0)*1turn),var(--sun) 0);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);border-radius:50%;font:900 11px/1.15 var(--zh);color:var(--ink);padding:0;cursor:pointer}
 .hud .reset span{display:block;font-size:9px;opacity:.75}
-.hud.solo .reset{top:calc(52px + env(safe-area-inset-top))}
-.hud.port .time{right:calc(66px + env(safe-area-inset-right));min-width:112px}
+.hud.solo .reset{top:calc(52px + var(--safe-area-inset-top))}
+.hud.port .time{right:calc(66px + var(--safe-area-inset-right));min-width:112px}
 .hud.port .time .now{font-size:22px}
-.hud canvas.gauge{position:absolute;left:50%;bottom:calc(8px + env(safe-area-inset-bottom));transform:translateX(-50%);transform-origin:50% 100%}
+.hud canvas.gauge{position:absolute;left:50%;bottom:calc(8px + var(--safe-area-inset-bottom));transform:translateX(-50%);transform-origin:50% 100%}
 .hud canvas.gauge.pop{animation:gpop .22s ease-out}
 .hud canvas.gauge.shake{animation:gshake .26s linear}
 @keyframes gpop{0%{transform:translateX(-50%) scale(1.12) translateY(4px)}100%{transform:translateX(-50%) scale(1)}}
 @keyframes gshake{0%{transform:translateX(-50%) translateY(6px) rotate(-1.5deg)}25%{transform:translateX(calc(-50% + 5px)) rotate(1.4deg)}50%{transform:translateX(calc(-50% - 4px)) rotate(-1deg)}75%{transform:translateX(calc(-50% + 2px))}100%{transform:translateX(-50%)}}
 .hud canvas.map{position:absolute}
-.hud.land canvas.map{left:calc(12px + env(safe-area-inset-left));bottom:calc(10px + env(safe-area-inset-bottom));width:132px;height:132px}
-.hud.port canvas.map{right:calc(10px + env(safe-area-inset-right));top:calc(84px + env(safe-area-inset-top));width:100px;height:100px}
-.hud canvas.chassis{position:absolute;left:calc(6px + env(safe-area-inset-left));bottom:calc(10px + env(safe-area-inset-bottom));width:64px;height:96px;opacity:.92}
-.hud.land canvas.chassis{left:calc(152px + env(safe-area-inset-left))}
+.hud.land canvas.map{left:calc(12px + var(--safe-area-inset-left));bottom:calc(10px + var(--safe-area-inset-bottom));width:132px;height:132px}
+.hud.port canvas.map{right:calc(10px + var(--safe-area-inset-right));top:calc(84px + var(--safe-area-inset-top));width:100px;height:100px}
+.hud canvas.chassis{position:absolute;left:calc(6px + var(--safe-area-inset-left));bottom:calc(10px + var(--safe-area-inset-bottom));width:64px;height:96px;opacity:.92}
+.hud.land canvas.chassis{left:calc(152px + var(--safe-area-inset-left))}
 .hud canvas.chassis.off{display:none}
-.hud .pace{position:absolute;left:50%;top:calc(98px + env(safe-area-inset-top));transform:translateX(-50%);display:flex;align-items:center;gap:6px;opacity:0;transition:opacity .15s;white-space:nowrap}
+.hud .pace{position:absolute;left:50%;top:calc(98px + var(--safe-area-inset-top));transform:translateX(-50%);display:flex;align-items:center;gap:6px;opacity:0;transition:opacity .15s;white-space:nowrap}
 .hud .pace.on{opacity:1}
 .hud .pace .n{background:var(--paper);border:2.5px solid var(--ink);border-radius:14px;padding:2px 11px 2px 9px;font-weight:900;font-size:16px;box-shadow:2px 2px 0 var(--ink);display:flex;align-items:center;gap:5px}
 .hud .pace .n i{font-style:normal;font-size:15px}
@@ -99,8 +99,8 @@ export const HUD_CSS = /* css */ `
 .hud .time .tg .silver{color:#6d7380}
 .hud .time .tg .bronze{color:#9a5a22}
 .hud.cock canvas.gauge,.hud.cock .arc{display:none}
-.hud .arc{position:absolute;left:50%;bottom:calc(150px + env(safe-area-inset-bottom));width:230px;height:74px;transform:translateX(-50%);opacity:0;pointer-events:none}
-.hud .drift{left:50%;top:calc(136px + env(safe-area-inset-top));transform:translateX(-50%) skewX(-8deg) rotate(-2deg);background:var(--hot);color:#fff;border-color:var(--ink);opacity:0;transition:opacity .2s;text-align:center;white-space:nowrap}
+.hud .arc{position:absolute;left:50%;bottom:calc(150px + var(--safe-area-inset-bottom));width:230px;height:74px;transform:translateX(-50%);opacity:0;pointer-events:none}
+.hud .drift{left:50%;top:calc(136px + var(--safe-area-inset-top));transform:translateX(-50%) skewX(-8deg) rotate(-2deg);background:var(--hot);color:#fff;border-color:var(--ink);opacity:0;transition:opacity .2s;text-align:center;white-space:nowrap}
 .hud .drift.on{opacity:1}
 .hud .drift.bank{background:var(--teal)}
 .hud .drift.lost{background:#6b6177}
@@ -115,39 +115,39 @@ export const HUD_CSS = /* css */ `
 @keyframes hudPopHold{0%{opacity:0;transform:translate(-50%,-50%) scale(2.2) rotate(-8deg)}12%{opacity:1;transform:translate(-50%,-50%) scale(1) rotate(-4deg)}85%{opacity:1}100%{opacity:0;transform:translate(-50%,-50%) scale(.95) rotate(-4deg)}}
 .hud .note{position:absolute;left:50%;top:22%;transform:translateX(-50%) skewX(-8deg);background:var(--ink);color:var(--paper);font-weight:900;font-size:15px;padding:5px 14px;opacity:0;transition:opacity .2s;white-space:nowrap}
 .hud .note.on{opacity:1}
-.hud .hint{position:absolute;left:50%;top:calc(22% + 42px + env(safe-area-inset-top));transform:translateX(-50%);background:rgba(26,20,32,.8);color:var(--paper);font-size:13px;font-weight:700;line-height:1.45;padding:6px 14px;border-radius:4px;opacity:0;transition:opacity .4s;width:max-content;max-width:min(300px,80vw);text-align:center}
+.hud .hint{position:absolute;left:50%;top:calc(22% + 42px + var(--safe-area-inset-top));transform:translateX(-50%);background:rgba(26,20,32,.8);color:var(--paper);font-size:13px;font-weight:700;line-height:1.45;padding:6px 14px;border-radius:4px;opacity:0;transition:opacity .4s;width:max-content;max-width:80vw;max-width:min(300px,80vw);text-align:center}
 .hud .hint.on{opacity:1}
 .hud canvas.thumb{position:absolute;left:0;top:0;opacity:0;transition:opacity .15s;will-change:transform}
 .hud canvas.thumb.on{opacity:.62}
-.hud .edge{position:absolute;inset:0;opacity:0;box-shadow:inset 0 0 0 var(--w,10px) var(--c,#fff)}
+.hud .edge{position:absolute;top:0;right:0;bottom:0;left:0;opacity:0;box-shadow:inset 0 0 0 var(--w,10px) var(--c,#fff)}
 .hud .edge.go{animation:eflash var(--t,.2s) ease-out}
 @keyframes eflash{0%{opacity:var(--o,.85)}100%{opacity:0}}
-.hud.land .pace{top:calc(12px + env(safe-area-inset-top))}
-.hud.land .drift{top:calc(60px + env(safe-area-inset-top))}
-@media (max-height:430px){.hud .lap{top:calc(58px + env(safe-area-inset-top))}.hud .pos .p{font-size:32px}.hud .big{font-size:90px}.hud .reset{width:50px;height:50px}}
+.hud.land .pace{top:calc(12px + var(--safe-area-inset-top))}
+.hud.land .drift{top:calc(60px + var(--safe-area-inset-top))}
+@media (max-height:430px){.hud .lap{top:calc(58px + var(--safe-area-inset-top))}.hud .pos .p{font-size:32px}.hud .big{font-size:90px}.hud .reset{width:50px;height:50px}}
 /* [界] 点按操作：左下、右下是 ◀ ▶ 按钮（Controls.ts），把地图和底盘小仪表让开 */
-.hud.tap.port canvas.chassis{bottom:calc(122px + env(safe-area-inset-bottom));left:calc(8px + env(safe-area-inset-left))}
-.hud.tap.land canvas.map{bottom:auto;top:calc(118px + env(safe-area-inset-top));width:118px;height:118px}
-.hud.tap.land canvas.chassis{left:calc(142px + env(safe-area-inset-left))}
+.hud.tap.port canvas.chassis{bottom:calc(122px + var(--safe-area-inset-bottom));left:calc(8px + var(--safe-area-inset-left))}
+.hud.tap.land canvas.map{bottom:auto;top:calc(118px + var(--safe-area-inset-top));width:118px;height:118px}
+.hud.tap.land canvas.chassis{left:calc(142px + var(--safe-area-inset-left))}
 /* [界] 自动刹车 / 自动倒车：速度表上方一条小字，玩家看得懂“这是车手在减速” */
-.hud .auto{position:absolute;left:50%;bottom:calc(var(--gh,110px) + 16px + env(safe-area-inset-bottom));transform:translateX(-50%) skewX(-8deg);display:flex;align-items:center;gap:5px;background:var(--paper);color:var(--ink);border:2.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);font-weight:900;font-size:12.5px;padding:2px 10px 2px 8px;white-space:nowrap;opacity:0;transition:opacity .12s}
+.hud .auto{position:absolute;left:50%;bottom:calc(var(--gh,110px) + 16px + var(--safe-area-inset-bottom));transform:translateX(-50%) skewX(-8deg);display:flex;align-items:center;gap:5px;background:var(--paper);color:var(--ink);border:2.5px solid var(--ink);box-shadow:2px 2px 0 var(--ink);font-weight:900;font-size:12.5px;padding:2px 10px 2px 8px;white-space:nowrap;opacity:0;transition:opacity .12s}
 .hud .auto>*{transform:skewX(8deg)}
 .hud .auto i{font-style:normal;display:inline-block;width:15px;height:15px;line-height:15px;text-align:center;border-radius:50%;background:#ff3b30;color:#fff;font-size:10px}
 .hud .auto.on{opacity:1}
 .hud .auto.back{background:var(--sun)}
 .hud .auto.back i{background:var(--ink);color:var(--sun);animation:aspin 1s linear infinite}
 @keyframes aspin{to{transform:rotate(-360deg)}}
-.hud.cock .auto{bottom:calc(34% + env(safe-area-inset-bottom))}
+.hud.cock .auto{bottom:calc(34% + var(--safe-area-inset-bottom))}
 /* [界] 第一次用点按：两个按钮上方各一个小气泡 */
-.hud .padtip{position:absolute;bottom:calc(116px + env(safe-area-inset-bottom));background:var(--ink);color:var(--paper);font-weight:900;font-size:12px;padding:3px 9px;border-radius:12px;white-space:nowrap;opacity:0;transition:opacity .3s;pointer-events:none}
+.hud .padtip{position:absolute;bottom:calc(116px + var(--safe-area-inset-bottom));background:var(--ink);color:var(--paper);font-weight:900;font-size:12px;padding:3px 9px;border-radius:12px;white-space:nowrap;opacity:0;transition:opacity .3s;pointer-events:none}
 .hud .padtip::after{content:'';position:absolute;top:100%;border:6px solid transparent;border-top-color:var(--ink)}
-.hud .padtip.l{left:calc(14px + env(safe-area-inset-left))}.hud .padtip.l::after{left:30px}
-.hud .padtip.r{right:calc(14px + env(safe-area-inset-right))}.hud .padtip.r::after{right:30px}
-.hud.land .padtip{bottom:calc(128px + env(safe-area-inset-bottom))}.hud.land .padtip.l{left:calc(30px + env(safe-area-inset-left))}.hud.land .padtip.r{right:calc(30px + env(safe-area-inset-right))}
+.hud .padtip.l{left:calc(14px + var(--safe-area-inset-left))}.hud .padtip.l::after{left:30px}
+.hud .padtip.r{right:calc(14px + var(--safe-area-inset-right))}.hud .padtip.r::after{right:30px}
+.hud.land .padtip{bottom:calc(128px + var(--safe-area-inset-bottom))}.hud.land .padtip.l{left:calc(30px + var(--safe-area-inset-left))}.hud.land .padtip.r{right:calc(30px + var(--safe-area-inset-right))}
 .hud .padtip.on{opacity:1;animation:pbob 1s ease-in-out infinite alternate}
 @keyframes pbob{to{transform:translateY(-4px)}}
 /* [界声] 攒能槽：三格，漂移时往下一格里“灌”（青色斜纹流动），存满发光；竖屏在速度表上方，横屏在速度表右边，车内视角在底部中间 */
-.hud .bst{position:absolute;left:50%;bottom:calc(var(--gh,110px) + 2px + env(safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:5px;opacity:0;transition:opacity .25s}
+.hud .bst{position:absolute;left:50%;bottom:calc(var(--gh,110px) + 2px + var(--safe-area-inset-bottom));transform:translateX(-50%);display:flex;align-items:center;gap:5px;opacity:0;transition:opacity .25s}
 .hud .bst.on{opacity:1}
 .hud .bst .k{position:absolute;right:100%;top:50%;margin-right:9px;font:900 11.5px/1 var(--zh);background:var(--ink);color:var(--paper);padding:3px 7px 3px 6px;transform:translateY(-50%) skewX(-14deg);white-space:nowrap;box-shadow:2px 2px 0 rgba(26,20,32,.35);transition:opacity .2s}
 .hud .bst.ahead .k{opacity:0}
@@ -170,13 +170,13 @@ export const HUD_CSS = /* css */ `
 .hud .bst .ah.on{opacity:1}
 .hud .bst .ah.near{animation:bnear .3s steps(2) infinite}
 @keyframes bnear{50%{background:var(--sun);color:var(--ink)}}
-.hud.port .auto{bottom:calc(var(--gh,110px) + 30px + env(safe-area-inset-bottom))}
-.hud.land .bst{left:calc(50% + var(--gw,240px) / 2 + 16px);bottom:calc(16px + env(safe-area-inset-bottom));transform:none}
+.hud.port .auto{bottom:calc(var(--gh,110px) + 30px + var(--safe-area-inset-bottom))}
+.hud.land .bst{left:calc(50% + var(--gw,240px) / 2 + 16px);bottom:calc(16px + var(--safe-area-inset-bottom));transform:none}
 .hud.land .bst .k{right:auto;left:-4px;top:auto;bottom:100%;margin:0 0 7px;transform:skewX(-14deg)}
 .hud.land .bst .ah{right:auto;left:48px;top:auto;bottom:100%;margin:0 0 7px;transform:skewX(-10deg)}
 .hud.land .bst.ahead .k{opacity:1}
-.hud.cock .bst,.hud.cock.land .bst{left:50%;bottom:calc(16px + env(safe-area-inset-bottom));transform:translateX(-50%)}
-.hud.cock.tap.port .bst{bottom:calc(122px + env(safe-area-inset-bottom))}
+.hud.cock .bst,.hud.cock.land .bst{left:50%;bottom:calc(16px + var(--safe-area-inset-bottom));transform:translateX(-50%)}
+.hud.cock.tap.port .bst{bottom:calc(122px + var(--safe-area-inset-bottom))}
 .hud.cock .bst .k,.hud.cock.land .bst .k{left:auto;right:100%;top:50%;bottom:auto;margin:0 9px 0 0;transform:translateY(-50%) skewX(-14deg)}
 .hud.cock .bst .ah,.hud.cock.land .bst .ah{left:50%;right:auto;top:auto;bottom:100%;margin:0 0 8px;transform:translateX(-50%) skewX(-10deg)}
 .hud.cock .bst.ahead .k{opacity:1}
@@ -527,7 +527,7 @@ export class Hud {
       c.style.width = `${W}px`;
       c.style.height = `${H}px`;
       // (The dial's centre is ~1% of its height above the bottom of the gauge, which stands 8 px off the screen edge.)
-      c.style.bottom = dome ? `calc(${Math.round(8 + this.gaugeH * 0.02 + R * Math.cos(span) - pad)}px + env(safe-area-inset-bottom))` : '';
+      c.style.bottom = dome ? `calc(${Math.round(8 + this.gaugeH * 0.02 + R * Math.cos(span) - pad)}px + var(--safe-area-inset-bottom))` : '';
     }
     const g = c.getContext('2d');
     if (!g) return;

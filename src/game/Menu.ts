@@ -2,6 +2,7 @@
  * Everything that is not driving: the garage (pick a car, hear it, set the race), pause, results and the settings
  * sheet with the feel sliders. Plain DOM over the 3D view; the car being chosen stands on the start line behind it.
  */
+import { MINI } from '../platform';
 import { CAR_SPECS, peakPower, specOf, type CarSpec } from '../core/cars';
 import { GARAGE_COURSES, LEVELS, SCHEME_NAME, TUNABLES, baseValues, choosePreset, resetTuning, setTunable, type Settings, type TouchScheme, type Tunable } from './settings';
 import { COURSES } from '../core/courses';
@@ -12,18 +13,18 @@ import { loadBest } from './bestStore';
 import { MEDAL_NAME, medalFor, stageTargets, type Medal } from '../race/targets';
 
 export const MENU_CSS = /* css */ `
-.menu{position:absolute;inset:0;font-family:var(--zh);color:var(--ink);user-select:none;-webkit-user-select:none;display:none}
+.menu{position:absolute;top:0;right:0;bottom:0;left:0;font-family:var(--zh);color:var(--ink);user-select:none;-webkit-user-select:none;display:none}
 .menu.on{display:block}
 .menu button{font-family:var(--zh);color:var(--ink);cursor:pointer;-webkit-tap-highlight-color:transparent}
 .menu .card{background:var(--paper);border:3px solid var(--ink);box-shadow:5px 5px 0 var(--ink)}
-.menu .title{position:absolute;left:calc(16px + env(safe-area-inset-left));top:calc(12px + env(safe-area-inset-top));transform:rotate(-3deg);transform-origin:left top}
+.menu .title{position:absolute;left:calc(16px + var(--safe-area-inset-left));top:calc(12px + var(--safe-area-inset-top));transform:rotate(-3deg);transform-origin:left top}
 .menu .title h1{margin:0;font:italic 900 44px var(--num);color:var(--sun);-webkit-text-stroke:3px var(--ink);paint-order:stroke fill;text-shadow:4px 4px 0 var(--ink);letter-spacing:.01em;line-height:1}
 .menu .title h1 span{font-family:var(--zh);font-style:normal}
 .menu .title p{margin:6px 0 0 4px;display:inline-block;background:var(--ink);color:var(--paper);font-weight:800;font-size:12px;padding:3px 10px;letter-spacing:.08em}
-.menu .gear{position:absolute;right:calc(12px + env(safe-area-inset-right));top:calc(12px + env(safe-area-inset-top));width:44px;height:44px;border-radius:50%;background:var(--paper);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);font-size:20px;padding:0}
+.menu .gear{position:absolute;right:calc(12px + var(--safe-area-inset-right));top:calc(12px + var(--safe-area-inset-top));width:44px;height:44px;border-radius:50%;background:var(--paper);border:3px solid var(--ink);box-shadow:3px 3px 0 var(--ink);font-size:20px;padding:0}
 .menu .sheet{position:absolute;display:flex;flex-direction:column;gap:9px}
-.menu.port .sheet{left:10px;right:10px;bottom:calc(10px + env(safe-area-inset-bottom))}
-.menu.land .sheet{right:calc(14px + env(safe-area-inset-right));top:calc(64px + env(safe-area-inset-top));bottom:calc(10px + env(safe-area-inset-bottom));width:min(360px,44vw);justify-content:flex-end}
+.menu.port .sheet{left:10px;right:10px;bottom:calc(10px + var(--safe-area-inset-bottom))}
+.menu.land .sheet{right:calc(14px + var(--safe-area-inset-right));top:calc(64px + var(--safe-area-inset-top));bottom:calc(10px + var(--safe-area-inset-bottom));width:44vw;width:min(360px,44vw);justify-content:flex-end}
 .menu .car{padding:9px 12px 10px;position:relative}
 .menu .car .row{display:flex;align-items:center;gap:8px}
 .menu .car .nav{flex:none;width:40px;height:40px;border-radius:50%;border:3px solid var(--ink);background:var(--sun);font:900 18px var(--num);box-shadow:2px 2px 0 var(--ink);padding:0}
@@ -61,9 +62,9 @@ export const MENU_CSS = /* css */ `
 .menu .splits .num{font:italic 900 14px var(--num);text-align:right}
 .menu .splits .dn{color:#16806f}.menu .splits .up{color:#c0301a}
 .menu .feelnote{font-size:11.5px;font-weight:700;line-height:1.45;background:rgba(42,167,160,.14);border-left:4px solid var(--teal);padding:4px 8px}
-.menu .toast{position:absolute;left:50%;top:calc(120px + env(safe-area-inset-top));transform:translateX(-50%);max-width:min(340px,86vw);width:max-content;box-sizing:border-box;background:var(--ink);color:var(--paper);border:3px solid var(--paper);font-weight:800;font-size:13px;line-height:1.45;padding:7px 12px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:5;text-align:center}
+.menu .toast{position:absolute;left:50%;top:calc(120px + var(--safe-area-inset-top));transform:translateX(-50%);max-width:86vw;max-width:min(340px,86vw);width:max-content;box-sizing:border-box;background:var(--ink);color:var(--paper);border:3px solid var(--paper);font-weight:800;font-size:13px;line-height:1.45;padding:7px 12px;opacity:0;transition:opacity .25s;pointer-events:none;z-index:5;text-align:center}
 .menu .toast.on{opacity:1}
-.menu .busy{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:rgba(26,20,32,.45);z-index:4}
+.menu .busy{position:absolute;top:0;right:0;bottom:0;left:0;display:none;align-items:center;justify-content:center;background:rgba(26,20,32,.45);z-index:4}
 .menu .busy.on{display:flex}
 .menu .busy b{background:var(--ink);color:var(--sun);font:900 20px var(--zh);padding:10px 22px;border:3px solid var(--sun);transform:skewX(-8deg)}
 .menu .dlg .sec{font-size:12px;font-weight:900;letter-spacing:.08em;opacity:.7;margin-top:2px}
@@ -75,9 +76,9 @@ export const MENU_CSS = /* css */ `
 .menu .how{font-size:11.5px;font-weight:600;line-height:1.45;grid-column:1/3;background:rgba(26,20,32,.07);padding:5px 8px;border-left:4px solid var(--hot)}
 .menu .snd{font-size:11.5px;font-weight:800;line-height:1.4;grid-column:1/3;background:var(--sun);padding:5px 8px;border:2px solid var(--ink)}
 .menu .go{border:3px solid var(--ink);background:var(--hot);color:#fff!important;font-weight:900;font-size:24px;letter-spacing:.2em;padding:10px 0 11px;box-shadow:5px 5px 0 var(--ink);text-shadow:2px 2px 0 var(--ink)}
-.menu .veil{position:absolute;inset:0;background:rgba(26,20,32,.55);display:none;overflow:auto;-webkit-overflow-scrolling:touch;padding:calc(14px + env(safe-area-inset-top)) 14px calc(14px + env(safe-area-inset-bottom));box-sizing:border-box}
+.menu .veil{position:absolute;top:0;right:0;bottom:0;left:0;background:rgba(26,20,32,.55);display:none;overflow:auto;-webkit-overflow-scrolling:touch;padding:calc(14px + var(--safe-area-inset-top)) 14px calc(14px + var(--safe-area-inset-bottom));box-sizing:border-box}
 .menu .veil.on{display:flex}
-.menu .dlg{width:min(430px,100%);margin:auto;box-sizing:border-box;padding:14px 16px 16px;display:flex;flex-direction:column;gap:10px}
+.menu .dlg{width:100%;width:min(430px,100%);margin:auto;box-sizing:border-box;padding:14px 16px 16px;display:flex;flex-direction:column;gap:10px}
 .menu .dlg h2{margin:0;font-size:22px;font-weight:900;display:flex;align-items:baseline;gap:10px}
 .menu .dlg h2 em{font:italic 900 46px var(--num);color:var(--hot);-webkit-text-stroke:2px var(--ink);paint-order:stroke fill;line-height:.9}
 .menu .dlg .btns{display:flex;gap:8px;flex-wrap:wrap}
@@ -94,7 +95,7 @@ export const MENU_CSS = /* css */ `
 .menu .tune .t label{display:flex;justify-content:space-between;font-size:11.5px;font-weight:700;gap:8px}
 .menu .tune .t input{width:100%;accent-color:var(--teal)}
 .menu .small{font-size:11.5px;font-weight:600;line-height:1.5;opacity:.85}
-.menu .loading{position:absolute;inset:0;display:none;align-items:center;justify-content:center;background:var(--ink);color:var(--sun);font:italic 900 34px var(--num)}
+.menu .loading{position:absolute;top:0;right:0;bottom:0;left:0;display:none;align-items:center;justify-content:center;background:var(--ink);color:var(--sun);font:italic 900 34px var(--num)}
 .menu .loading.on{display:flex}
 /* [界] 操作方式、手感说明、调校分组、吸底按钮、横屏车库可滚动 */
 .menu .pair.feel{grid-template-columns:auto minmax(0,1fr) minmax(0,1.25fr)}
@@ -122,7 +123,7 @@ export const MENU_CSS = /* css */ `
 .menu.land .sheet{justify-content:flex-start;overflow-y:auto;overflow-x:hidden;-webkit-overflow-scrolling:touch;padding:0 6px 6px 0;scrollbar-width:thin}
 .menu.land .sheet>:first-child{margin-top:auto}
 .menu.land .go{position:sticky;bottom:0;z-index:1}
-@media (max-height:520px) and (orientation:landscape){.menu .opt.g3{grid-template-columns:repeat(4,minmax(0,1fr))}.menu .opt.g3 button,.menu .opt.gt button{padding:4px 1px;font-size:11px}.menu .feelhint{font-size:10px}.menu .title h1{font-size:32px}.menu .car .tag,.menu .how{display:none}.menu .stats{grid-template-columns:auto 1fr auto auto 1fr auto;gap:2px 6px;font-size:10.5px}.menu .stats .v{font-size:11.5px}.menu .car{padding:6px 10px 7px}.menu .car .name b{font-size:19px}.menu .car .nav{width:34px;height:34px}.menu .car .badges{margin:5px 0}.menu .opts{padding:6px 8px;gap:4px 8px;font-size:11.5px}.menu .opt button{padding:4px 2px;font-size:11.5px}.menu.land .sheet{top:calc(6px + env(safe-area-inset-top));gap:6px;width:min(400px,50vw)}.menu .go{font-size:19px;padding:5px 0 6px}.menu .gear{right:auto;left:calc(14px + env(safe-area-inset-left));top:auto;bottom:calc(12px + env(safe-area-inset-bottom))}}
+@media (max-height:520px) and (orientation:landscape){.menu .opt.g3{grid-template-columns:repeat(4,minmax(0,1fr))}.menu .opt.g3 button,.menu .opt.gt button{padding:4px 1px;font-size:11px}.menu .feelhint{font-size:10px}.menu .title h1{font-size:32px}.menu .car .tag,.menu .how{display:none}.menu .stats{grid-template-columns:auto 1fr auto auto 1fr auto;gap:2px 6px;font-size:10.5px}.menu .stats .v{font-size:11.5px}.menu .car{padding:6px 10px 7px}.menu .car .name b{font-size:19px}.menu .car .nav{width:34px;height:34px}.menu .car .badges{margin:5px 0}.menu .opts{padding:6px 8px;gap:4px 8px;font-size:11.5px}.menu .opt button{padding:4px 2px;font-size:11.5px}.menu.land .sheet{top:calc(6px + var(--safe-area-inset-top));gap:6px;width:50vw;width:min(400px,50vw)}.menu .go{font-size:19px;padding:5px 0 6px}.menu .gear{right:auto;left:calc(14px + var(--safe-area-inset-left));top:auto;bottom:calc(12px + var(--safe-area-inset-bottom))}}
 @media (orientation:portrait){.menu .title h1{font-size:36px}.menu .title p{font-size:11px}.menu .how small{display:none}.menu .opts{gap:5px 8px}}
 @media (max-height:720px) and (orientation:portrait){.menu .car .tag{min-height:0}.menu .how{display:none}}
 `;
@@ -653,7 +654,7 @@ export class Menu {
     this.audioLines(d);
     const lo = el('div', 'opts', d);
     this.toggle(lo, '静音键打开时也出声', 'loud');
-    this.toggle(lo, canVibrate() ? '震动' : '震动（苹果：试验）', 'vibrate');
+    this.toggle(lo, canVibrate() || MINI ? '震动' : '震动（苹果：试验）', 'vibrate');
     el('div', 'sec', d, '操作');
     const co = el('div', 'opts', d);
     this.schemeRow(co, '手机上');
@@ -681,7 +682,7 @@ export class Menu {
             ta.select();
             this.toast('复制失败：请手动全选下面的文字复制');
           };
-          if (navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, fallback);
+          if (!MINI && navigator.clipboard?.writeText) navigator.clipboard.writeText(text).then(done, fallback);
           else fallback();
         },
       ],
