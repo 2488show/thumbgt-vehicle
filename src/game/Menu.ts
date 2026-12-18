@@ -7,8 +7,8 @@ import { GARAGE_COURSES, LEVELS, SCHEME_NAME, TUNABLES, baseValues, choosePreset
 import { COURSES } from '../core/courses';
 import { FEEL_PRESETS } from '../physics/feelPresets';
 import { buzz, canVibrate } from './haptic';
-import { formatTime } from './Hud';
-import { loadBest } from './Ghost';
+import { formatTime } from './formatTime';
+import { loadBest } from './bestStore';
 import { MEDAL_NAME, medalFor, stageTargets, type Medal } from '../race/targets';
 
 export const MENU_CSS = /* css */ `

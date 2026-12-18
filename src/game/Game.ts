@@ -31,7 +31,7 @@ import { Controls } from './Controls';
 import { Fx, SPRITE } from './Fx';
 import { TailBoost } from './vis/fx/tailBoost';
 import { Hud, formatTime } from './Hud';
-import { Menu } from './Menu';
+import { Menu, type MenuCallbacks } from './Menu';
 import { Sound } from './Sound';
 // [乙] 真机录制器
 import { Recorder } from './Recorder';
@@ -45,6 +45,10 @@ import { applyTunable, installTuning, loadSettings, saveSettings, type Settings,
 import { applyArtTunable } from './vis/artTune';
 import { pilotBot } from '../sim/bots';
 import { seeAllLayers } from './vis/layers';
+import { nextPaint, warmShaders, warmTextures, type GameBoot } from './boot/warm';
+import { loadedTextures } from './vis/tex'; // [报告 9] 分步启动、着色器预编译
+
+export type { GameBoot } from './boot/warm';
 
 type Phase = 'garage' | 'loading' | 'grid' | 'race' | 'paused' | 'results';
 
@@ -144,9 +148,16 @@ export class Game {
   private demo = window.location.hash.includes('demo');
   private readonly demoState = { steer: 0 };
 
-  constructor(canvas: HTMLCanvasElement, touch: HTMLElement, ui: HTMLElement) {
+  /** [报告 9] 启动完成（赛道、车库车、着色器都好了）。分步启动时由 main.ts 等它；没传 boot 时构造完就是好的。 */
+  readonly ready: Promise<void>;
+  private booted = false;
+  private startWanted = false;
+  /** [报告 9] 预编译着色器期间不画帧（画了就会在主线程上同步编译，等于白做）。 */
+  private holdFrames = false;
+
+  constructor(canvas: HTMLCanvasElement, touch: HTMLElement, ui: HTMLElement, boot?: GameBoot) {
     this.host = canvas.parentElement as HTMLElement;
-    this.settings = loadSettings();
+    this.settings = boot?.settings ?? loadSettings();
     seeAllLayers(this.camera); // [收尾] 主相机看所有层（车漆反射的立方体相机只看第 0 层）
     if (!CAR_SPECS.some((c) => c.id === this.settings.carId)) this.settings.carId = CAR_SPECS[0].id;
 
@@ -168,7 +179,8 @@ export class Game {
 
     this.controls = new Controls(touch);
     this.hud = new Hud(ui);
-    this.loadTrack(this.settings.trackId);
+    // [报告 9] 分步启动时赛道在 bootSteps() 里分几帧建，车库界面先能点。
+    if (!boot) this.loadTrack(this.settings.trackId);
     this.hud.setVisible(false);
     this.hud.onPause = () => this.togglePause();
     this.hud.onReset = () => {
@@ -176,8 +188,10 @@ export class Game {
     };
     // The view button cycles cockpit → chase → far chase (Camera); the cockpit hides the 2D rev counter (Hud).
     this.hud.onCamera = () => this.cycleCamera();
-    this.menu = new Menu(ui, this.settings, {
-      onCar: (id) => this.showGarageCar(id),
+    const menuCb: MenuCallbacks = {
+      onCar: (id) => {
+        if (this.booted) this.showGarageCar(id); // [报告 9] 启动完会按 settings.carId 摆车
+      },
       onRev: () => this.sound.rev(specOf(this.settings.carId)),
       onStart: () => void this.startRace(),
       onChange: () => this.applySettings(),
@@ -194,7 +208,9 @@ export class Game {
         this.sound.resume();
         this.sound.click();
       },
-    });
+    };
+    // [报告 9] 分步启动：车库界面已经由 main.ts 先建好，这里只接上回调。
+    this.menu = boot ? boot.attachMenu(menuCb) : new Menu(ui, this.settings, menuCb);
     ART_TUNE.apply = applyArtTunable; // [收尾] 美术调参项
     installTuning(this.settings, this.tuningTargets, () => this.applySettings());
     this.controls.onPause = () => this.togglePause();
@@ -228,14 +244,84 @@ export class Game {
     });
     this.resize();
     this.applySettings();
-    this.toGarage();
+    if (!boot) {
+      this.booted = true;
+      this.toGarage();
+      requestAnimationFrame((t) => this.frame(t));
+      this.ready = Promise.resolve();
+    } else {
+      this.ready = this.bootSteps(boot);
+    }
+  }
+
+  /** [报告 9] 场景实际画进去的离屏图（预编译要对着它，见 warmShaders）。只读 Post 的字段，不改 Post。 */
+  private postTarget(): THREE.WebGLRenderTarget | null {
+    const p = this.post as unknown as { enabled?: boolean; target?: THREE.WebGLRenderTarget };
+    return p.enabled !== false && p.target ? p.target : null;
+  }
+
+  /** [报告 9] 分步启动：每一步之间让出主线程（车库界面照常响应、进度条能画），最后预编译着色器再开始画。 */
+  private async bootSteps(boot: GameBoot): Promise<void> {
+    const steps = this.trackSteps(this.settings.trackId);
+    for (let i = 0; i < steps.length; i++) {
+      boot.progress?.('铺赛道', 0.1 + (0.6 * i) / steps.length);
+      await nextPaint();
+      steps[i]();
+    }
+    // 启动途中在车库里换了赛道：按新的建。
+    const want = this.settings.trackId;
+    if (want !== this.trackDef.id && COURSES.some((c) => c.id === want)) this.loadTrack(want);
+    boot.progress?.('摆车', 0.75);
+    await nextPaint();
+    if (!this.startWanted) {
+      this.phase = 'garage';
+      this.showGarageCar(this.settings.carId);
+      this.chase.cut(); // [丙]
+    }
+    // 已经点了「出发」：着色器留给 startRace 连车一起预编译，这里不重复。
+    if (!this.startWanted) {
+      boot.progress?.('准备画面', 0.85);
+      await nextPaint();
+      await warmShaders(this.renderer, this.scene, this.camera, this.postTarget(), false);
+      boot.progress?.('准备画面', 0.95);
+      await warmTextures(this.renderer, loadedTextures());
+    }
+    this.booted = true;
+    boot.progress?.('', 1);
+    this.last = performance.now();
     requestAnimationFrame((t) => this.frame(t));
+    if (this.startWanted) void this.startRace();
+    else this.toGarage();
   }
 
   /** Build (or swap to) a course: its spline, its scenery and its map. */
   private loadTrack(id: string): void {
+    for (const step of this.trackSteps(id)) step();
+  }
+
+  /** [报告 9] loadTrack 拆成几步（内容不变），分步启动时每步之间让一帧。 */
+  private trackSteps(id: string): (() => void)[] {
     const def = COURSES.find((c) => c.id === id) ?? COURSES[0];
-    if (this.trackScene && def === this.trackDef) return;
+    if (this.trackScene && def === this.trackDef) return [];
+    return [
+      () => this.trackBegin(def),
+      () => {
+        this.trackScene = buildTrackScene(this.spline, def);
+        this.scene.add(this.trackScene.group);
+      },
+      () => {
+        this.props = buildRoadsideProps(this.spline, def, (x, z) => this.trackScene.heightAt(x, z));
+        this.scene.add(this.props.group);
+      },
+      () => {
+        // [光] 这条路的光、天空、雾、环境贴图（立刻换，不过渡）。
+        this.look.setTrack(def, this.trackScene);
+        this.hud.setCourse(this.trackScene.outline);
+      },
+    ];
+  }
+
+  private trackBegin(def: (typeof COURSES)[number]): void {
     if (this.trackScene) {
       this.scene.remove(this.trackScene.group);
       this.trackScene.dispose();
@@ -248,13 +334,6 @@ export class Game {
     this.trackDef = def;
     this.settings.trackId = def.id;
     this.spline = new TrackSpline(def);
-    this.trackScene = buildTrackScene(this.spline, def);
-    this.scene.add(this.trackScene.group);
-    this.props = buildRoadsideProps(this.spline, def, (x, z) => this.trackScene.heightAt(x, z));
-    this.scene.add(this.props.group);
-    // [光] 这条路的光、天空、雾、环境贴图（立刻换，不过渡）。
-    this.look.setTrack(def, this.trackScene);
-    this.hud.setCourse(this.trackScene.outline);
   }
 
   private readonly tuningTargets = {
@@ -282,7 +361,7 @@ export class Game {
     // A feel slider takes effect at once, even mid-race.
     if (this.world && this.physics && (this.phase === 'race' || this.phase === 'paused' || this.phase === 'grid')) this.physics.setAssists(this.world.playerCarId, CONTROL_PRESETS.thumb);
     // A different course is built as soon as it is picked, so the garage shows it.
-    if (this.phase === 'garage' && this.trackScene && this.settings.trackId !== this.trackDef.id) {
+    if (this.booted && this.phase === 'garage' && this.trackScene && this.settings.trackId !== this.trackDef.id) {
       // [丁] 先让“载入中”画出来，下一帧再建赛道（B11）
       const want = this.settings.trackId;
       this.menu.busy(true);
@@ -493,6 +572,11 @@ export class Game {
     this.sound.resume();
     this.phase = 'loading';
     this.menu.showLoading(true);
+    // [报告 9] 还在分步启动：记下，启动完直接开这一局。
+    if (!this.booted) {
+      this.startWanted = true;
+      return;
+    }
     this.hud.setVisible(false);
     this.controls.enabled = false;
     // Let the "loading" card paint before the build blocks the thread.
@@ -594,6 +678,10 @@ export class Game {
     const bestKm = this.settings.endlessBestKm?.[`${this.trackDef.id}:${s.carId}`] ?? 0;
     this.hud.begin(this.bestBefore, cars.length <= 1, { targets: this.targets, notes: this.notes, track: this.spline, ...(endless ? { endless: { bestKm } } : {}) });
     this.applyView();
+    // [报告 9] 新车、座舱、影子车的着色器先在后台编译好（装车卡片还在），开局第一帧不再卡。
+    this.holdFrames = true;
+    await warmShaders(this.renderer, this.scene, this.camera, this.postTarget(), true);
+    this.holdFrames = false;
     this.subscribe(world);
 
     this.controls.enabled = true;
@@ -846,6 +934,10 @@ export class Game {
 
   private frame(now: number): void {
     requestAnimationFrame((t) => this.frame(t));
+    if (this.holdFrames) {
+      this.last = now; // [报告 9] 预编译着色器时不画（见 warmShaders）
+      return;
+    }
     const dt = clamp((now - this.last) / 1000, 0, 0.1);
     this.last = now;
     this.clock += dt;

@@ -112,25 +112,32 @@ export class AudioBank {
       } catch {
         return;
       }
-      await Promise.all(
-        files.map(async (f) => {
-          const id = stemOf(f);
-          if (!id) return;
-          try {
-            const r = await fetch(this.base + encodeURI(f));
-            if (!r.ok) return;
-            const data = await r.arrayBuffer();
-            // Safari 旧版只有回调式 decodeAudioData。
-            const buf = await new Promise<AudioBuffer>((ok, bad) => {
-              const p = ctx.decodeAudioData(data, ok, bad);
-              if (p && typeof p.then === 'function') p.then(ok, bad);
-            });
-            this.put(id, buf);
-          } catch {
-            /* 这一个当作没有 */
-          }
-        }),
-      );
+      // [报告 9] 按优先级分两批下载（第一批全部到齐才发第二批）：先领航员、倒计时和全部循环层（开局就要），再其余的一次性音效。
+      // 第一批到齐就通知 Sound 接上循环层；没到的一次性音效这期间照旧用合成声兜底（和没有素材时一样）。
+      const first = (f: string): boolean => {
+        const id = stemOf(f) ?? '';
+        return id.startsWith('cd_') || id.startsWith('count_') || defOf(id).loop;
+      };
+      const one = async (f: string): Promise<void> => {
+        const id = stemOf(f);
+        if (!id) return;
+        try {
+          const r = await fetch(this.base + encodeURI(f));
+          if (!r.ok) return;
+          const data = await r.arrayBuffer();
+          // Safari 旧版只有回调式 decodeAudioData。
+          const buf = await new Promise<AudioBuffer>((ok, bad) => {
+            const p = ctx.decodeAudioData(data, ok, bad);
+            if (p && typeof p.then === 'function') p.then(ok, bad);
+          });
+          this.put(id, buf);
+        } catch {
+          /* 这一个当作没有 */
+        }
+      };
+      await Promise.all(files.filter(first).map(one));
+      if (this.bufs.size) this.onReady?.();
+      await Promise.all(files.filter((f) => !first(f)).map(one));
       // 变体按文件名排好，随机挑选与加载顺序无关。
       if (this.bufs.size) this.onReady?.();
     })();
