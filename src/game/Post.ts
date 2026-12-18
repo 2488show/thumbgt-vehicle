@@ -159,7 +159,7 @@ export class Post {
   private frame = 0;
   private volFlip = false;
   private volHistory = false;
-  private compositeKey = '';
+  private compositeKey = -1;
   private lastTime = 0;
 
   constructor(private readonly renderer: THREE.WebGLRenderer) {
@@ -949,32 +949,39 @@ export class Post {
     const lw = this.lutW;
     const lutOk = luts !== null && lw.x + lw.y + lw.z > 0.001;
     const grain = on.grain && tier.grain && LENS.grain > 0;
-    const defs: Record<string, number | null> = {
-      FXAA: on.aa ? 1 : null,
-      DEPTH: wantDof || wantMb || wantAo || volTex ? 1 : null,
-      AO: wantAo ? 1 : null,
-      DOF: wantDof ? 1 : null,
-      VOL: volTex ? 1 : null,
-      MBLUR: wantMb ? tier.mblur : null,
-      BILATERAL: tier.bilateral ? 1 : null,
-      LUT: lutOk ? 1 : null,
-      GRAIN: grain ? 1 : null,
-      DEBUG_AO: LENS.debug === 'ao' ? 1 : null,
-      DEBUG_COC: LENS.debug === 'coc' ? 1 : null,
-      DEBUG_VOL: LENS.debug === 'vol' ? 1 : null,
-    };
-    const key = JSON.stringify(defs);
+    // [性能 9] 合成着色器的开关组合：先拼一个数字键，和上一帧一样就什么都不做（原来每帧 JSON.stringify + Object.entries，
+    // 每帧几 KB 垃圾）。只有组合变了才重设 defines、重建状态字符串。
+    const dbg = LENS.debug;
+    const mbN = wantMb ? tier.mblur : 0;
+    const flags =
+      (on.aa ? 1 : 0) | (wantDof || wantMb || wantAo || volTex ? 2 : 0) | (wantAo ? 4 : 0) | (wantDof ? 8 : 0) | (volTex ? 16 : 0) |
+      (tier.bilateral ? 32 : 0) | (lutOk ? 64 : 0) | (grain ? 128 : 0) | (dbg === 'ao' ? 256 : 0) | (dbg === 'coc' ? 512 : 0) | (dbg === 'vol' ? 1024 : 0);
+    const key = flags * 64 + mbN;
     if (key !== this.compositeKey) {
       this.compositeKey = key;
+      const defs: Record<string, number | null> = {
+        FXAA: flags & 1 ? 1 : null,
+        DEPTH: flags & 2 ? 1 : null,
+        AO: flags & 4 ? 1 : null,
+        DOF: flags & 8 ? 1 : null,
+        VOL: flags & 16 ? 1 : null,
+        MBLUR: wantMb ? tier.mblur : null,
+        BILATERAL: flags & 32 ? 1 : null,
+        LUT: flags & 64 ? 1 : null,
+        GRAIN: flags & 128 ? 1 : null,
+        DEBUG_AO: flags & 256 ? 1 : null,
+        DEBUG_COC: flags & 512 ? 1 : null,
+        DEBUG_VOL: flags & 1024 ? 1 : null,
+      };
       for (const [k, v] of Object.entries(defs)) this.setDefine(this.mat, k, v);
       this.mat.needsUpdate = true;
+      this.status.lens = Object.entries(defs)
+        .filter(([, v]) => v !== null)
+        .map(([k]) => k)
+        .join(' ');
     }
     this.status.focus = Math.round(this.uDof.value.x * 100) / 100;
     this.status.cockpit = Math.round(this.cockpitK * 100) / 100;
-    this.status.lens = Object.entries(defs)
-      .filter(([, v]) => v !== null)
-      .map(([k]) => k)
-      .join(' ');
     const u = this.mat.uniforms;
     u.uBloom.value = effects ? 1 : 0;
     u.uHaze.value = effects ? g.haze : 0;

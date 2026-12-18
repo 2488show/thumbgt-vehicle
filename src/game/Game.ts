@@ -164,6 +164,7 @@ export class Game {
     this.scene.add(hemi, this.sunLight);
     this.look = new Look(this.renderer, this.scene, hemi, this.sunLight, this.post, this.settings.quality);
     this.weather = new Weather(this.scene); // [气氛] 飘雪
+    this.look.shadowCache.dynamic.push(this.sessionGroup); // [性能 9] 车（玩家、幽灵、车库）是会动的投影物体
 
     this.controls = new Controls(touch);
     this.hud = new Hud(ui);

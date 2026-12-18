@@ -105,6 +105,8 @@ export interface SurfaceFrame {
 let reflecting = false;
 /** 上一次画一面的时间（全局，所有车共用一个预算）。 */
 let lastFaceAt = -1e9;
+/** [性能 9] 正在画车漆反射的立方体面（冰面反射据此跳过：反射里的冰面用环境贴图）。 */
+export const isCarReflecting = (): boolean => reflecting;
 
 export const makeCarSurface = (fr: SurfaceFrame): CarSurface => {
   const uDirt = { value: new THREE.Vector2(0, 0) };

@@ -26,6 +26,7 @@ import { ROAD_NOISE_GLSL } from './glsl';
 import { applyCloudShadow } from '../look/cloudShadow';
 import { getRoadDetailTex } from './detailTex';
 import { IceReflector, buildIceMask, findIceZones } from './iceReflect';
+import { isCarReflecting } from '../car/surface';
 import { loadTex, onTexReady, type TexKind, type TexName } from '../tex';
 
 export type RoadKind = 'dirt' | 'snow' | 'tarmac';
@@ -400,7 +401,8 @@ export const makeRoadMaterial = (kind: RoadKind, opts: RoadMaterialOptions = {})
       uniforms.uReflTexel = { value: new THREE.Vector2(1 / 512, 1 / 512) };
       const refl = reflector;
       mat.onBeforeRender = (renderer, scene, camera, _geo, object) => {
-        if (visQuality() !== 'high') {
+        // [性能 9] 车漆反射的立方体面里不再为冰面另画一遍整个场景（128² 的模糊反射里看不出区别，用环境贴图）。
+        if (visQuality() !== 'high' || isCarReflecting()) {
           uniforms.uReflOn.value = 0;
           return;
         }

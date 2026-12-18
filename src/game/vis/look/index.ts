@@ -20,6 +20,7 @@ import { LOOKS, lookIdOf, type LookId, type LookPreset } from './presets';
 import { TrackSpline } from '../../../core/track/TrackSpline';
 import { villageSpans } from '../props/landmarks';
 import { applySkyPreset, buildSkyEnv, makeSkyMesh, makeSkyUniforms, type SkyUniforms } from './sky';
+import { ShadowCache } from './shadowCache';
 
 export { LOOKS, lookIdOf, type LookId, type LookPreset } from './presets';
 
@@ -118,6 +119,20 @@ const SHADOW: Record<VisQuality, { map: number; half: number; radius: number } |
   low: null,
 };
 
+/** [性能 9] 阴影渲染目标：和 three 自己建的一样（深度纹理 + 比较取样），只是颜色附件是 8 位单通道（不用它）。 */
+const makeShadowTarget = (size: number): THREE.WebGLRenderTarget => {
+  const t = new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, type: THREE.UnsignedByteType, generateMipmaps: false });
+  t.texture.name = 'sun.shadowColor(unused)';
+  const d = new THREE.DepthTexture(size, size, THREE.UnsignedIntType);
+  d.name = 'sun.shadowMap';
+  d.format = THREE.DepthFormat;
+  d.compareFunction = THREE.LessEqualCompare;
+  d.minFilter = THREE.LinearFilter;
+  d.magFilter = THREE.LinearFilter;
+  t.depthTexture = d;
+  return t;
+};
+
 let active: Look | null = null;
 /** [气氛] 当前飘雪的量（0 = 不下雪），随生态区过渡和木屋村混合变化。给 weather.ts。 */
 let snowfallNow = 0;
@@ -146,6 +161,8 @@ export class Look {
   private flat = false;
   private time = 0;
   private blendT = 0;
+  /** [性能 9] 阴影图：静态部分缓存，动的东西每帧补画（vis/look/shadowCache.ts）。Game 把会动的根节点放进 shadowCache.dynamic。 */
+  readonly shadowCache: ShadowCache;
 
   constructor(
     private readonly renderer: THREE.WebGLRenderer,
@@ -172,6 +189,8 @@ export class Look {
     sun.shadow.normalBias = 0.04;
     scene.add(sun.target);
     post.sunLight = sun; // [镜头] 体积光读太阳的阴影贴图
+    // [性能 9] 阴影图：静态部分缓存、会动的每帧补画；只写深度。见 shadowCache.ts。
+    this.shadowCache = new ShadowCache(renderer, sun);
     initQuality(qualitySetting);
     this.applyQuality(visQuality());
     onQualityChange((q) => this.applyQuality(q));
@@ -195,10 +214,11 @@ export class Look {
       return;
     }
     this.sun.castShadow = true;
-    if (this.sun.shadow.mapSize.x !== s.map) {
+    if (this.sun.shadow.mapSize.x !== s.map || !this.sun.shadow.map) {
       this.sun.shadow.mapSize.set(s.map, s.map);
+      this.sun.shadow.map?.depthTexture?.dispose();
       this.sun.shadow.map?.dispose();
-      (this.sun.shadow as { map: THREE.WebGLRenderTarget | null }).map = null;
+      (this.sun.shadow as { map: THREE.WebGLRenderTarget | null }).map = makeShadowTarget(s.map);
     }
     this.sun.shadow.radius = s.radius;
     const c = this.sun.shadow.camera;
@@ -420,6 +440,9 @@ export class Look {
       const f = _v2.dot(this.sunDir);
       _v2.copy(_right).multiplyScalar(r).addScaledVector(_up, u).addScaledVector(this.sunDir, f);
     }
+    // [性能 9] 静态阴影缓存：框只在静态帧挪（最多落后几帧、几十厘米）。
+    if (s) this.shadowCache.setHalf(s.half);
+    if (!this.shadowCache.wantMove(_v2, this.sunDir)) return;
     this.sun.target.position.copy(_v2);
     this.sun.target.updateMatrixWorld();
     this.sun.position.copy(_v2).addScaledVector(this.sunDir, 300);

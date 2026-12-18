@@ -96,13 +96,20 @@ let forcedId: LookId | null = null;
 export const setSkyLook = (id: LookId | null): void => {
   forcedId = id;
 };
+const _cur: THREE.Color[] = [];
 const blendExtra = (u: SkyUniforms, out: SkyExtra): void => {
   if (forcedId) {
     Object.assign(out, SKY_EXTRA[forcedId]);
     _shade.setHex(SKY_EXTRA[forcedId].shade);
     return;
   }
-  const cur = [u.uZenith.value, u.uMid.value, u.uHorizon.value, u.uCloudCol.value, u.uHalo.value];
+  // [性能 9] 复用同一个数组（这个函数每趟渲染都调，原来每次新建）。
+  const cur = _cur;
+  cur[0] = u.uZenith.value;
+  cur[1] = u.uMid.value;
+  cur[2] = u.uHorizon.value;
+  cur[3] = u.uCloudCol.value;
+  cur[4] = u.uHalo.value;
   let wsum = 0;
   out.cum = out.cover = out.cirrus = out.deck = out.speed = out.shadow = 0;
   _shade.setRGB(0, 0, 0);

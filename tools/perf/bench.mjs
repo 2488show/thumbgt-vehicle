@@ -12,7 +12,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const [mode, dist, out, ...rest] = process.argv.slice(2);
-const opt = Object.fromEntries(rest.map((a) => a.split('=')));
+const opt = Object.fromEntries(rest.map((a) => [a.slice(0, a.indexOf('=')), a.slice(a.indexOf('=') + 1)]));
 const W = Number(opt.w || 390), H = Number(opt.h || 844), DPR = Number(opt.dpr || 1);
 const Q = opt.q || 'high';
 const here = path.dirname(new URL(import.meta.url).pathname);
@@ -45,7 +45,7 @@ async function openPage(settings, extraHash = '') {
 
 const summarize = (frames) => {
   const n = frames.length;
-  const even = frames.filter((_, i) => i % 2 === 0), odd = frames.filter((_, i) => i % 2 === 1);
+  const even = frames.filter((_, i) => i % 3 !== 1), odd = frames.filter((_, i) => i % 3 === 1);
   const mean = (arr, f) => arr.reduce((a, x) => a + f(x), 0) / Math.max(1, arr.length);
   const cats = {};
   for (const f of frames) for (const [k, v] of Object.entries(f.cat)) { const c = cats[k] || (cats[k] = { calls: 0, tris: 0, passes: 0, px: 0 }); c.calls += v.calls; c.tris += v.tris; c.passes += v.passes; c.px += v.px; }
@@ -94,6 +94,7 @@ async function perfRun() {
     const t0 = Date.now();
     const { page, logs } = await openPage({ ...baseSettings, trackId: track }, '&demo');
     await warmTrack(page, track, t0);
+    if (opt.pre) { await page.evaluate(opt.pre); await page.evaluate(() => { for (let i = 0; i < 4; i++) window.__bench.frame(); }); }
     result.tracks[track] = {};
     for (const view of views) {
       if (view === 'cockpit') await page.evaluate(() => { const g = window.__game; if (g.chase.getViewMode() !== 'cockpit') { g.cycleCamera(); if (g.chase.getViewMode() !== 'cockpit') g.cycleCamera(); } });
@@ -106,7 +107,8 @@ async function perfRun() {
         await page.evaluate((k) => {
           const B = window.__bench;
           for (let j = 0; j < k; j++) {
-            const odd = (B.frames.length % 2) === 1;
+            // 每 3 帧量一次 GPU 分段（和阴影缓存的 4 帧周期互质，取样不偏）；其余帧量 JS。
+            const odd = (B.frames.length % 3) === 1;
             B.gpuTiming = odd; window.__perf.on = !odd;
             B.frame();
           }
@@ -165,6 +167,7 @@ async function shotsRun() {
   fs.mkdirSync(out, { recursive: true });
   const { page, logs } = await openPage({ ...baseSettings, trackId: 'rally-test' });
   await page.evaluate(() => { window.__bench.frozen = true; window.__freezeTime = true; });
+  if (opt.pre) await page.evaluate(opt.pre);
   await page.waitForTimeout(3000);
   const info = {};
   for (const name of names) {
@@ -176,6 +179,7 @@ async function shotsRun() {
     await page.evaluate(() => { const B = window.__bench; B.auto = false; for (let i = 0; i < 3; i++) B.frame(); });
     await page.screenshot({ path: path.join(out, `${name}.png`), type: 'png' });
     info[name] = await page.evaluate(() => ({ calls: window.__game.debug.calls, tris: window.__game.debug.triangles, q: window.__game.post.quality }));
+    if (opt.probe) info[name].probe = await page.evaluate(opt.probe);
     await page.evaluate(() => { window.__bench.auto = true; });
   }
   info.logs = logs.slice(0, 20);
