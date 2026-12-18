@@ -64,3 +64,13 @@ export function onTexReady(name: TexName | 'mountain_far', kind: TexKind, f: (t:
   ws.push(f);
   waiters.set(file, ws);
 }
+
+/** [报告 9] 已经下载解码好、还没传上 GPU 的贴图（启动时分帧预上传用，见 boot/warm.ts）。 */
+export function loadedTextures(): THREE.Texture[] {
+  const out: THREE.Texture[] = [];
+  for (const t of cache.values()) {
+    const img = t.image as HTMLImageElement | undefined;
+    if (img && img.complete && img.naturalWidth > 0 && t.version > 0) out.push(t);
+  }
+  return out;
+}

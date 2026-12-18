@@ -25,6 +25,7 @@ const bar = document.createElement('div');
 bar.id = 'loadbar';
 bar.innerHTML = '<i></i><b></b>';
 const progress = (label: string, frac: number): void => {
+  performance.mark(`boot:${label || '完成'}:${Math.round(frac * 100)}`); // 测量脚本（tools/perf）按这些标记分段
   (bar.firstChild as HTMLElement).style.width = `${Math.round(Math.max(0.03, frac) * 100)}%`;
   (bar.lastChild as HTMLElement).textContent = label ? `${label}…` : '';
   if (frac >= 1) {

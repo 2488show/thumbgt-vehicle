@@ -44,7 +44,8 @@ import { applyTunable, installTuning, loadSettings, saveSettings, type Settings,
 import { applyArtTunable } from './vis/artTune';
 import { pilotBot } from '../sim/bots';
 import { seeAllLayers } from './vis/layers';
-import { nextPaint, warmShaders, type GameBoot } from './boot/warm'; // [报告 9] 分步启动、着色器预编译
+import { nextPaint, warmShaders, warmTextures, type GameBoot } from './boot/warm';
+import { loadedTextures } from './vis/tex'; // [报告 9] 分步启动、着色器预编译
 
 export type { GameBoot } from './boot/warm';
 
@@ -280,6 +281,8 @@ export class Game {
       boot.progress?.('准备画面', 0.85);
       await nextPaint();
       await warmShaders(this.renderer, this.scene, this.camera, this.postTarget(), false);
+      boot.progress?.('准备画面', 0.95);
+      await warmTextures(this.renderer, loadedTextures());
     }
     this.booted = true;
     boot.progress?.('', 1);

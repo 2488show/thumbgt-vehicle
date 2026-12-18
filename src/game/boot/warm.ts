@@ -2,7 +2,7 @@
  * [报告 9] 启动和开局的加载入口：分步让出主线程、着色器预编译。
  *
  * - `nextPaint()`：等下一次绘制再继续（进度条画得出来，车库界面的点按能及时响应）。
- * - `warmShaders()`：着色器预编译（见下）。有超时：最多等 `budgetMs`，没编完的留给第一帧照旧同步编译，画面不受影响。
+ * - `warmShaders()` / `warmTextures()`：着色器预编译、贴图预上传（见下）。有超时：没做完的留给第一帧照旧做，画面不受影响。
  */
 import type * as THREE from 'three';
 import type { Menu, MenuCallbacks } from '../Menu';
@@ -29,29 +29,60 @@ export const nextPaint = (): Promise<void> =>
     setTimeout(go, 100); // 后台标签页里 rAF 不走
   });
 
+/** 让出主线程一下（输入事件能插进来）；连续干活超过 `sliceMs` 才真的让，避免每件小事都等一帧。 */
+const slicer = (sliceMs = 40): (() => Promise<void>) => {
+  let t = performance.now();
+  return async () => {
+    if (performance.now() - t < sliceMs) return;
+    await new Promise<void>((ok) => setTimeout(ok, 0));
+    t = performance.now();
+  };
+};
+
+type Prog = { getUniforms(): unknown; isReady(): boolean };
+
 /**
- * `target`：场景实际画进去的离屏图（Post 的 target；Post 关着时为 null）。程序的编译参数和画到哪里有关
- * （画到屏幕要色调映射和 sRGB 输出，画到离屏图不要），所以预编译必须对着同一个目标，否则编了也白编。
+ * 着色器预编译。`target`：场景实际画进去的离屏图（Post 的 target；Post 关着时为 null）——程序的编译参数和画到哪里有关
+ * （画到屏幕要色调映射和 sRGB 输出，画到离屏图不要），预编译必须对着同一个目标，否则编了也白编。
  *
- * 有 KHR_parallel_shader_compile：compileAsync 提交编译、轮询完成，主线程不等。
- * 没有（比如软件渲染、部分旧机）：compileAsync 帮不上（它会把看不见的物体也编一遍，反而多花时间），
- * `sync` 为真时就对着同一目标直接画一次场景，把同步编译和贴图上传挪到调用方的加载卡片底下；为假时什么也不做
- * （留给第一帧，和原来一样）。
+ * 1. `renderer.compile` 把场景里所有材质的程序提交给 GPU 进程（主线程不等，GPU 进程在后台编）。
+ * 2. 只对「看得见的物体」用到的程序逐个取结果：有 KHR_parallel_shader_compile 就轮询、不阻塞；没有就逐个同步取，
+ *    每 40 ms 让一次主线程——原来第一帧里一口气卡几秒的编译，拆成几十个小段，期间车库界面照常响应。
+ * 3. `sync` 为真（开局，装车卡片还盖着）：再不做视锥剔除地画一次场景，把剩下的同步编译和贴图上传也做掉，
+ *    开局第一帧不再卡。为假（启动时车库）：留给第一帧（这时剩下的已经很少）。
  */
-export async function warmShaders(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null, sync: boolean, budgetMs = 6000): Promise<void> {
-  const r = renderer as THREE.WebGLRenderer & { compileAsync?: (s: THREE.Object3D, c: THREE.Camera) => Promise<unknown> };
-  const parallel = renderer.extensions.has('KHR_parallel_shader_compile') && typeof r.compileAsync === 'function';
-  if (!parallel && !sync) return;
+export async function warmShaders(renderer: THREE.WebGLRenderer, scene: THREE.Scene, camera: THREE.Camera, target: THREE.WebGLRenderTarget | null, sync: boolean, budgetMs = 8000): Promise<void> {
   const prev = renderer.getRenderTarget();
+  const t0 = performance.now();
+  const yieldNow = slicer();
   try {
-    if (parallel) {
-      renderer.setRenderTarget(target);
-      const job = r.compileAsync!(scene, camera);
-      renderer.setRenderTarget(prev);
-      await Promise.race([job, new Promise((ok) => setTimeout(ok, budgetMs))]);
+    renderer.setRenderTarget(target);
+    renderer.compile(scene, camera);
+    renderer.setRenderTarget(prev);
+    const progs = new Set<Prog>();
+    scene.traverseVisible((o) => {
+      const m = (o as THREE.Mesh).material;
+      if (!m) return;
+      for (const mat of Array.isArray(m) ? m : [m]) {
+        const p = (renderer.properties.get(mat) as { currentProgram?: Prog }).currentProgram;
+        if (p) progs.add(p);
+      }
+    });
+    if (renderer.extensions.has('KHR_parallel_shader_compile')) {
+      let left = [...progs];
+      while (left.length && performance.now() - t0 < budgetMs) {
+        left = left.filter((p) => !p.isReady());
+        if (left.length) await new Promise((ok) => setTimeout(ok, 16));
+      }
+    } else {
+      for (const p of progs) {
+        if (performance.now() - t0 > budgetMs) break;
+        p.getUniforms();
+        await yieldNow();
+      }
     }
     if (sync) {
-      // 画这一次时不做视锥剔除：镜头这时还在车库机位，开局才会看到的东西（座舱、发车格上的车）也要编到。
+      // 不做视锥剔除：镜头这时还在车库机位，开局才会看到的东西（座舱、发车格上的车）也要编到、贴图也要传上去。
       // 只画 visible 的物体（看不见的不编，和第一帧一致）。
       const culled: THREE.Object3D[] = [];
       scene.traverse((o) => {
@@ -71,5 +102,18 @@ export async function warmShaders(renderer: THREE.WebGLRenderer, scene: THREE.Sc
     /* 编译失败的材质第一帧照旧报错，和原来一样 */
   } finally {
     renderer.setRenderTarget(prev);
+  }
+}
+
+/** 已经下载好的贴图逐张传上 GPU（含生成 mipmap），每 40 ms 让一次主线程；没到的等它到了在第一次用时照常上传。 */
+export async function warmTextures(renderer: THREE.WebGLRenderer, textures: THREE.Texture[]): Promise<void> {
+  const yieldNow = slicer();
+  for (const t of textures) {
+    try {
+      renderer.initTexture(t);
+    } catch {
+      /* 第一次用时照常上传 */
+    }
+    await yieldNow();
   }
 }

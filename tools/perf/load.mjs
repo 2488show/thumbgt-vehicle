@@ -177,6 +177,8 @@ const one = async () => {
   const bytesTTI = bytesUntil(tButton);
   await page.waitForFunction(() => { const p = window.__game?.debug?.phase; return p === 'grid' || p === 'race'; }, null, { timeout: 600000, polling: 50 });
   const gridAt = await page.evaluate(() => { const P = window.__perf; return P.gridT || performance.now(); });
+  const timeline = await page.evaluate(() => { const ev = [...performance.getEntriesByType('mark').filter((m) => m.name.startsWith('boot:')).map((m) => [m.startTime, m.name]), ...window.__perf.long.map(([t, d]) => [t, `long ${Math.round(d)}`]), [window.__perf.gridT ?? 0, 'grid']]; return ev.sort((a, b) => a[0] - b[0]).map(([t, n]) => `${Math.round(t)} ${n}`); });
+  if (flag('timeline')) console.log(timeline.join('\n'));
   const blockAfterButton = await page.evaluate((t) => Math.round(Math.max(0, ...window.__perf.long.filter(([s]) => s >= t).map(([, d]) => d))), tButton - 50);
   // 开局 4 秒：逐帧
   await page.waitForTimeout(4000);
