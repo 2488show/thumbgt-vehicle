@@ -282,6 +282,7 @@ export class Game {
     if (!this.startWanted) {
       boot.progress?.('准备画面', 0.85);
       await nextPaint();
+      this.post.warm(); // [性能 9] 后期着色器也预编译
       await warmShaders(this.renderer, this.scene, this.camera, this.postTarget(), false);
       boot.progress?.('准备画面', 0.95);
       await warmTextures(this.renderer, loadedTextures());
@@ -680,6 +681,7 @@ export class Game {
     this.applyView();
     // [报告 9] 新车、座舱、影子车的着色器先在后台编译好（装车卡片还在），开局第一帧不再卡。
     this.holdFrames = true;
+    this.post.warm(); // [性能 9]
     await warmShaders(this.renderer, this.scene, this.camera, this.postTarget(), true);
     this.holdFrames = false;
     this.subscribe(world);

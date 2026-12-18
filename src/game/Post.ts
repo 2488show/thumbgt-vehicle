@@ -1025,6 +1025,21 @@ export class Post {
     this.havePrev = true;
   }
 
+  /** [性能 9] 预编译 9 个后期着色器（按当前开关组合；不然第一帧才同步编译，开局卡一下）。 */
+  warm(): void {
+    const mats = [this.mat, this.brightMat, this.blurMat, this.shaftMat, this.aoMat, this.aoBlurMat, this.prepMat, this.gatherMat, this.volMat];
+    try {
+      for (const m of mats) {
+        this.quad.material = m;
+        this.renderer.compile(this.scene, this.cam);
+      }
+    } catch {
+      /* 编译不了的第一次画时照常编 */
+    } finally {
+      this.quad.material = this.mat;
+    }
+  }
+
   dispose(): void {
     this.target.dispose();
     for (const t of [this.qA, this.qB, this.qC, this.hAo, this.hAoB, this.hC, this.hD, this.vA, this.vB]) t.dispose();
