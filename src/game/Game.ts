@@ -463,7 +463,8 @@ export class Game {
     if (ud.rest === undefined || off < ud.rest) ud.rest = off;
     else ud.rest += (off - ud.rest) * 0.01;
     const lift = Math.max(0, off - ud.rest);
-    mat.opacity = ud.base * (real ? 0.55 : 1) * (1 - smooth(0.05, 2.2, lift) * 0.85);
+    // [修] 有真阴影时这块只是接触阴影：离地 0.9 米就完全没了（腾空时由阴影贴图投出真的影子），不再留一块放大的淡色方片。
+    mat.opacity = real ? ud.base * 0.55 * (1 - smooth(0.02, 0.9, lift)) : ud.base * (1 - smooth(0.05, 2.2, lift) * 0.85);
     const k = 1 + Math.min(0.5, lift * 0.22);
     shadow.scale.set(k, k, k);
   }

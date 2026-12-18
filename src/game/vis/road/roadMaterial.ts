@@ -81,6 +81,9 @@ varying vec2 vRUv; varying vec3 vRW; varying vec3 vRN;
 uniform sampler2D uDetail;
 uniform float uRoadW;
 uniform vec3 uVergeA; uniform vec3 uVergeB;
+#ifdef ROAD_DIRT
+uniform vec3 uSkyH;   // 水坑倒映的天色（地平线 = 场景雾色）
+#endif
 #ifdef ROAD_ICE
 uniform sampler2D uIce; uniform float uIceLen;
 uniform sampler2D uRefl; uniform mat4 uReflMat; uniform float uReflOn; uniform vec2 uReflTexel;
@@ -93,7 +96,7 @@ const mat2 TR1 = mat2(0.92, -0.39, 0.39, 0.92);    // 第一层旋转约 23°
 const mat2 TR2 = mat2(0.485, 0.875, -0.875, 0.485); // 第二层旋转约 -61°
 /* 两层颜色混合后对比度会下降，按混合比例补回来。 */
 float rTexK(float w){ return 1.0 / sqrt(w * w + (1.0 - w) * (1.0 - w)); }
-float rRough = 1.0; vec3 rNW = vec3(0.0, 1.0, 0.0); vec3 rEmis = vec3(0.0); float rIce = 0.0;
+float rRough = 1.0; vec3 rNW = vec3(0.0, 1.0, 0.0); vec3 rEmis = vec3(0.0); float rIce = 0.0; float rPud = 0.0;
 /* 车辙：两条高斯沟。x：到路中心的横向距离（米）。返回 (深度 0..1, 对 x 的斜率)。 */
 vec2 rRut(float x, float c, float sig){
   float a = (x - c) / sig; float b = (x + c) / sig;
@@ -222,12 +225,16 @@ vec3 rAlb;
     // 积水坑：只在一些路段、偏车辙和路中间低处；深色，光滑，平，能反射天空（环境贴图 + 菲涅尔）。
     float pz = smoothstep(0.62, 0.74, rNoise(vec2(s * 0.011, 4.0)));
     float pm = rFbm(wp * 0.16 + 11.0) + rut * 0.16 - grass * 0.5 - (1.0 - smoothstep(1.0, 2.0, edgeD)) * 0.3;
+    // [修] 车辙加成会把水坑连成沿车辙的两条长带（宣传片里像两条黑带子）：用 ~2 米的噪声把它打碎成一个个水坑。
+    pm -= (1.0 - smoothstep(0.32, 0.62, rNoise(wp * 0.42 + 17.0))) * 0.2;
+    pm -= (1.0 - smoothstep(0.42, 0.62, rNoise(vec2(s * 0.16, x * 0.3 + 5.0)))) * 0.35;   // 沿路每 5~8 米断开
     float wet = smoothstep(0.58, 0.66, pm) * pz;
     float pud = smoothstep(0.665, 0.685, pm) * pz;
     rAlb = mix(rAlb, rAlb * 0.55, wet);
     rRough = mix(rRough, 0.45, wet);
     rAlb = mix(rAlb, rLin(vec3(0.20, 0.15, 0.11)), pud);
     rRough = mix(rRough, 0.03, pud);
+    rPud = pud;
     nk *= 1.0 - wet * 0.85;
     slopeX *= 1.0 - pud;
     st *= 1.0 - pud;
@@ -339,6 +346,19 @@ diffuseColor.rgb *= rAlb;
 
 const FRAG_EMIS = /* glsl */ `
 totalEmissiveRadiance += rEmis;
+#ifdef ROAD_DIRT
+// [修] 积水坑要倒映天空：只靠环境贴图（强度 0.5、正视时菲涅尔 4%）在追车视角下整片发黑，看起来像沥青带子。
+// 这里补一个便宜的天空倒影（地平线 = 雾色，往上偏蓝），菲涅尔下限抬到 0.2（有泥的水面 + 卡通风格）。
+if (rPud > 0.01) {
+  vec3 Vv = normalize(cameraPosition - vRW);
+  float ndv = clamp(dot(rNW, Vv), 0.0, 1.0);
+  float F = mix(0.2, 0.85, pow(1.0 - ndv, 4.0));
+  vec3 Rr = reflect(-Vv, rNW);
+  vec3 sky = mix(uSkyH, uSkyH * vec3(0.6, 0.78, 1.08), smoothstep(0.0, 0.7, Rr.y));
+  totalEmissiveRadiance += sky * F * rPud * 0.85;
+  diffuseColor.rgb *= 1.0 - F * rPud * 0.6;
+}
+#endif
 #ifdef ROAD_ICE
 if (uReflOn > 0.5 && rIce > 0.01) {
   vec3 Vv = normalize(cameraPosition - vRW);
@@ -411,6 +431,14 @@ export const makeRoadMaterial = (kind: RoadKind, opts: RoadMaterialOptions = {})
         (uniforms.uReflTexel.value as THREE.Vector2).set(1 / refl.target.width, 1 / refl.target.height);
       };
     } else mask.tex.dispose();
+  }
+  if (kind === 'dirt') {
+    const skyH = new THREE.Color(0.75, 0.8, 0.86);
+    uniforms.uSkyH = { value: skyH };
+    mat.onBeforeRender = (_r, scene) => {
+      const fog = scene.fog as THREE.Fog | THREE.FogExp2 | null;
+      if (fog) skyH.copy(fog.color);
+    };
   }
   mat.defines = defines;
 

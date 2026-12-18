@@ -301,8 +301,8 @@ export class TailBoost {
             float seg = h1(floor(vD * 1.6));
             a *= smoothstep(uEnd, uEnd + 0.25, seg * 1.1 + (1.0 - vU) * 0.25);
           }
-          // 贴着镜头的不画。
-          a *= smoothstep(2.5, 6.0, vZ);
+          // 贴着镜头的不画（追车镜头离车 5~6 米，原来 2.5–6 米淡出几乎把整条拖影淡没了，只剩灯下一小截）。
+          a *= smoothstep(1.6, 4.2, vZ);
           if (a < 0.002) discard;
           // 中心偏白热（只在靠灯的一段），外沿红。
           vec3 hot = mix(vec3(1.0, 0.3, 0.16), vec3(1.0, 0.62, 0.45), (1.0 - vU) * (1.0 - vU));

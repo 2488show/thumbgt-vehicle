@@ -2394,7 +2394,10 @@ export const shadowTexture = (): THREE.CanvasTexture => {
   cv.width = 64;
   cv.height = 128;
   const g = cv.getContext('2d') as CanvasRenderingContext2D;
-  g.fillStyle = 'rgba(20,14,30,0.62)';
+  // [修] 原来是 rgba(20,14,30)：贴图没标 sRGB，按线性色画出来是一块偏紫的淡色方片（跳台腾空时车下很显眼）。
+  // 改成纯黑、软边（接触阴影 / 环境遮蔽的样子），并标成 sRGB。
+  g.filter = 'blur(5px)';
+  g.fillStyle = 'rgba(0,0,0,0.62)';
   const r = 16;
   g.beginPath();
   g.moveTo(8 + r, 8);
@@ -2405,6 +2408,7 @@ export const shadowTexture = (): THREE.CanvasTexture => {
   g.closePath();
   g.fill();
   shadowTex = new THREE.CanvasTexture(cv);
+  shadowTex.colorSpace = THREE.SRGBColorSpace;
   return shadowTex;
 };
 
