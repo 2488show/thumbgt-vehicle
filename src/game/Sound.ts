@@ -424,6 +424,10 @@ export type RingerMode = 'loud' | 'mix';
 export const DEFAULT_RINGER: RingerMode = 'loud';
 
 /** Mixer groups. The offline check renders them one at a time. */
+/** 冲线后引擎声的衰减：时间常数（秒）和最后停住的比例。 */
+const END_TAU = 2.2;
+const END_FLOOR = 0.15;
+
 export type SoundGroup = 'engine' | 'shift' | 'tyre' | 'fx' | 'wind' | 'chassis';
 const GROUPS: SoundGroup[] = ['engine', 'shift', 'tyre', 'fx', 'wind', 'chassis'];
 
@@ -723,6 +727,10 @@ export class Sound {
       },
     );
   }
+
+  /** 冲线后过了多久（秒），和由此算出的引擎音量系数（1 = 比赛中）。 */
+  private endFor = 0;
+  private endK = 1;
 
   private out(g: SoundGroup): GainNode {
     return this.groups[g] as GainNode;
@@ -1189,6 +1197,8 @@ export class Sound {
     this.loops = null;
     this.codriver?.reset();
     this.shiftAge = 9;
+    this.endFor = 0;
+    this.endK = 1;
   }
 
   private dropRival(r: Rival): void {
@@ -1222,6 +1232,11 @@ export class Sound {
     CODRIVER.lead = AUDIO_TUNE.codriverLead;
     if (!world || !this.player) return;
     const me = world.cars[world.playerCarId];
+    // 冲线以后引擎声（自己和对手的）慢慢收小：约 1.5 秒降到一半，最后停在原来的 15%，不再一直满音量吵着。
+    const entry = world.race.entryByCar[me.id];
+    const over = !!entry && entry.status !== 'racing';
+    this.endFor = over ? this.endFor + dt : 0;
+    this.endK = over ? END_FLOOR + (1 - END_FLOOR) * Math.exp(-this.endFor / END_TAU) : 1;
     this.drive(frameOf(me), dt);
     if (this.codriver && !this.paused) {
       const e = world.race.entryByCar[me.id];
@@ -1251,7 +1266,7 @@ export class Sound {
         r = { carId: car.id, voice, pan };
         this.rivals.set(car.id, r);
       }
-      const gain = (PLAYER_GAIN * 0.85) / (1 + (d / 9) * (d / 9)) * smooth(RIVAL_FAR, RIVAL_NEAR, d);
+      const gain = ((PLAYER_GAIN * 0.85) / (1 + (d / 9) * (d / 9))) * smooth(RIVAL_FAR, RIVAL_NEAR, d) * this.endK;
       const closing = -((car.velocity.x - me.velocity.x) * dx + (car.velocity.z - me.velocity.z) * dz) / d;
       r.voice.set(car.engine.rpm, car.engine.throttle, car.engine.boost, car.engine.limiter, gain, 1 + Math.max(-0.12, Math.min(0.12, closing / 340)));
       r.pan.set(Math.max(-0.9, Math.min(0.9, ((dx * right.x + dz * right.z) / d) * 0.9)), t);
@@ -1291,7 +1306,7 @@ export class Sound {
       rpm += (E.limiter * 0.96 - rpm) * 0.6 * flare;
       throttle = Math.max(throttle, 0.5 * flare);
     }
-    this.player.set(rpm, throttle, f.boost, f.limiter, PLAYER_GAIN);
+    this.player.set(rpm, throttle, f.boost, f.limiter, PLAYER_GAIN * this.endK);
     if (f.release !== undefined && f.release > 0) this.boostRelease(f.release);
     if (f.landed) this.landed(f.landed, 0.8);
 
