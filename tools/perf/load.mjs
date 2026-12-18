@@ -154,8 +154,9 @@ const one = async () => {
   await page.goto(`http://127.0.0.1:${port}/`, { waitUntil: 'commit' });
   const bytesUntil = (tMs) => { let b = 0; for (const r of reqs.values()) if (r.end && (r.end - t0) * 1000 <= tMs) b += r.bytes; return b; };
   // 「出发」按钮可见（车库界面画出来了）
-  await page.waitForFunction(() => { const b = document.querySelector('.menu .go'); return !!b && b.offsetParent !== null && document.querySelector('.menu.on'); }, null, { timeout: 600000, polling: 50 });
-  const tButton = Date.now() - nav0;
+  // 同一次轮询里把按钮位置也取回来（另发一次 evaluate 要等主线程空出来，会把点击推迟到启动的长任务之后）
+  const box = await (await page.waitForFunction(() => { const b = document.querySelector('.menu .go'); if (!b || b.offsetParent === null || !document.querySelector('.menu.on')) return null; const r = b.getBoundingClientRect(); return { x: r.x, y: r.y, width: r.width, height: r.height, t: performance.now() }; }, null, { timeout: 600000, polling: 50 })).jsonValue();
+  const tButton = Math.round(box.t);
   const fcp = await page.evaluate(() => Math.round(performance.getEntriesByName('first-contentful-paint')[0]?.startTime ?? -1));
   let garageTex = 0, tScene = -1;
   if (clickMode === 'scene') {
@@ -166,7 +167,7 @@ const one = async () => {
     garageTex = await page.evaluate(() => window.__perf.tex);
   }
   // 点「出发」（真实鼠标点击：按钮中心）。首次可交互 = 按钮出现时间 + 这一下点击等主线程的时间（输入延迟）。
-  const box = await page.locator('.menu .go').boundingBox();
+  if (clickMode === 'scene') Object.assign(box, await page.locator('.menu .go').boundingBox());
   const clickAt = Date.now() - nav0;
   await page.mouse.click(box.x + box.width / 2, box.y + box.height / 2);
   await page.waitForFunction(() => window.__perf.taps.length > 0, null, { timeout: 600000, polling: 50 });
