@@ -13,12 +13,14 @@
     "check": "vite build --ssr src/physics/checks.ts --outDir .tmp/check && node .tmp/check/checks.js",
     "race": "vite build --ssr src/sim/race.ts --outDir .tmp/race && node .tmp/race/race.js",
     "regress": "bash scripts/regress.sh",
-    "build:mini": "vite build --mode minitool && python3 tools/minitool/pack.py"
+    "build:mini": "vite build --mode minitool && python3 tools/minitool/pack.py",
+    "e6": "vite build --ssr src/lab/baseline/compare.ts --outDir .tmp/e6 && ln -sfn \"$PWD/node_modules\" .tmp/e6/node_modules && node .tmp/e6/compare.js"
   },
   "dependencies": {
     "three": "^0.185.1"
   },
   "devDependencies": {
+    "@dimforge/rapier3d-compat": "0.12.0",
     "@types/three": "^0.185.4",
     "typescript": "^7.0.2",
     "vite": "^8.2.2"
