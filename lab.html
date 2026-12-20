@@ -1,0 +1,19 @@
+<!doctype html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <title>拇指 GT 车辆引擎 · 实验台</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <style>
+      html, body { margin: 0; height: 100%; background: #111; overflow: hidden; }
+      #stage { position: fixed; left: 50%; top: 50%; width: 1920px; height: 1080px; transform-origin: center; }
+      canvas { display: block; width: 1920px; height: 1080px; }
+      #msg { position: fixed; left: 12px; top: 12px; color: #ddd; font: 14px "Noto Sans CJK SC", sans-serif; }
+    </style>
+  </head>
+  <body>
+    <div id="msg">计算实验中……</div>
+    <div id="stage"><canvas id="c" width="1920" height="1080"></canvas></div>
+    <script type="module" src="/src/lab/main.ts"></script>
+  </body>
+</html>
