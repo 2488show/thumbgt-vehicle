@@ -12,7 +12,7 @@ import { copyInput, createEmptyCarState } from '../core/world';
 import { finishCar, makeScratchSample, originOf, prepareCar, substepCar, updateAxes, type SimContext } from './CarSim';
 import { resolveCarPair, resolveWalls } from './Collisions';
 import { PhysCar } from './PhysCar';
-import { MISC, SUBSTEPS, WAKE, buildTune, type CarTune } from './tuning';
+import { MISC, SUBSTEPS, WAKE, buildTune, type CarTune, type DiffType } from './tuning';
 
 type SessionWorld = Pick<World, 'trackDef' | 'track' | 'teams' | 'drivers' | 'teamById' | 'driverById' | 'config'>;
 
@@ -97,6 +97,26 @@ export class VehiclePhysics implements IVehiclePhysics {
   setAssists(carId: number, assists: Assists): void {
     const c = this.cars[carId];
     if (c) Object.assign(c.assists, assists);
+  }
+
+  /** 旋钮：某辆车的内部状态（只给对外入口和实验用；游戏本身不用）。 */
+  physCar(carId: number): PhysCar | undefined {
+    return this.cars[carId];
+  }
+
+  /** 旋钮：角速度阻尼（1/s，默认 MISC.angularDamping = 0.25，0 = 纯物理）。 */
+  setAngularDamping(carId: number, value: number): void {
+    const c = this.cars[carId];
+    if (c) c.angularDamping = Math.max(0, value);
+  }
+
+  /** 旋钮：前/后轴差速器类型（默认 'viscous' 粘性限滑 = 现状）。 */
+  setDiffType(carId: number, front: DiffType, rear: DiffType = front): void {
+    const c = this.cars[carId];
+    if (c) {
+      c.diffTypeF = front;
+      c.diffTypeR = rear;
+    }
   }
 
   dispose(): void {

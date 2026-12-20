@@ -31,6 +31,12 @@ for (const a of args) {
   if (m && m[1] in ARC) (ARC as Record<string, number>)[m[1]] = Number(m[2]);
 }
 
+// 旋钮覆盖（实验用）：assist=0..1 辅助强度上限，damp=角速度阻尼，diff=viscous|open|locked（前后轴同）。默认不改。
+const knob = (name: string): string | undefined => args.find((a) => a.startsWith(name + '='))?.slice(name.length + 1);
+const KNOB_ASSIST = knob('assist');
+const KNOB_DAMP = knob('damp');
+const KNOB_DIFF = knob('diff') as 'viscous' | 'open' | 'locked' | undefined;
+
 type RawPoint = [number, number, number] | [number, number, number, { width?: number; barrierL?: number; barrierR?: number }];
 
 /** Two 2.4 km straights joined by 200 m radius semicircles, 380 m of asphalt across so there is room to slide and to straighten up again (the barrier is 230 m out). */
@@ -100,7 +106,11 @@ export const session = (def: TrackDefinition, specIds: string[], assists: Assist
   });
   const physics = new VehiclePhysics();
   const cars = physics.createSession({ trackDef: def, track, teams: TEAMS, drivers: DRIVERS, teamById: TEAM_BY_ID, driverById: DRIVER_BY_ID, config }, entries);
-  for (const c of cars) physics.setAssists(c.id, assists);
+  for (const c of cars) {
+    physics.setAssists(c.id, KNOB_ASSIST !== undefined ? { ...assists, assist: Number(KNOB_ASSIST) } : assists);
+    if (KNOB_DAMP !== undefined) physics.setAngularDamping(c.id, Number(KNOB_DAMP));
+    if (KNOB_DIFF) physics.setDiffType(c.id, KNOB_DIFF);
+  }
   const race: RaceState = { sessionType: 'practice', phase: 'racing', time: 0, lightsOn: 0, totalLaps: 10, leaderLap: 0, entries: [], entryByCar: [], splitCount: 1, results: null };
   const world: World = { mode: 'live', config, trackDef: def, track, cars, race, env: createEnvironment(14), playerCarId: 0, time: 0, realTime: 0, paused: false, racingLine: null, teams: TEAMS, drivers: DRIVERS, teamById: TEAM_BY_ID, driverById: DRIVER_BY_ID };
   return { world, physics, cars, inputs: cars.map(() => createDefaultInput()), track };

@@ -335,4 +335,14 @@ export const MISC = {
   gravelSink: 0.035,
   /** Forward-only cars reset themselves after this long stuck or pointing the wrong way (s). */
   stuckSeconds: 2.6,
+  /**
+   * 角速度阻尼（1/s）：每个子步把车身角速度乘以 1 - angularDamping·h。
+   * 它不是物理量：真实的偏航阻尼来自轮胎侧偏力，这里没有的部分（空气、悬挂内摩擦、轮胎松弛）
+   * 用一个小的数值阻尼垫着，同时压住高速、大侧倾时角速度的数值抖动。
+   * 默认 0.25 = 现状；设 0 即纯物理（每辆车可单独改：PhysCar.angularDamping）。
+   */
+  angularDamping: 0.25,
 } as const;
+
+/** 差速器类型：viscous 粘性限滑（现状，扭矩 ∝ 左右轮速差）；open 开放（左右扭矩相等）；locked 锁止（左右同转速）。 */
+export type DiffType = 'viscous' | 'open' | 'locked';
