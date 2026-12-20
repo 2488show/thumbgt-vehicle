@@ -29,13 +29,16 @@ import { createDefaultInput, createEnvironment } from '../core/world';
 import { VehiclePhysics } from '../physics/VehiclePhysics';
 import { updateAxes } from '../physics/CarSim';
 import type { PhysCar } from '../physics/PhysCar';
-import type { CarTune } from '../physics/tuning';
+import type { CarTune, DiffType } from '../physics/tuning';
 import type { CarSnap, LabInput, LabRunner, WheelSnap } from './types';
 
 void events;
 void CAR_SPECS;
 
-export type LabSurface = 'asphalt' | 'gravel' | 'snow' | 'ice';
+/** split = 左半幅是冰、右半幅是沥青（车放在中线上，左侧两个轮在冰上），给差速器实验用。 */
+export type LabSurface = 'asphalt' | 'gravel' | 'snow' | 'ice' | 'split';
+/** 额外读数（不在公共接口里；基线车可以不提供，实验台读不到就不画对应指示）。 */
+export interface RunnerExtras { gear: number; rpm: number; absFactor: number[]; tcFactor: number; wheelSlipRatio: number[]; wheelSlipAngle: number[]; /** 每轮转向角 rad，+ 为向左，只有前轮非零 */ wheelSteer: number[] }
 export type TuneFn = (tune: CarTune, assists: Assists) => void;
 
 export interface ThumbGtRunnerOptions {
@@ -44,6 +47,8 @@ export interface ThumbGtRunnerOptions {
   surface?: LabSurface;
   /** 在默认辅助（PEDALS）上覆盖的开关。 */
   assists?: Partial<Assists>;
+  /** 差速器类型 [前轴, 后轴]（旋钮：physics.setDiffType），默认不动（粘性限滑）。 */
+  diff?: [DiffType, DiffType];
   /** 改参数回调（见文件头）。 */
   tune?: TuneFn;
   /** 显示名，默认“拇指 GT 引擎”。 */
@@ -71,7 +76,7 @@ const padPoints = (): RawPoint[] => {
   return pts;
 };
 
-const LOOSE_OF: Record<LabSurface, LooseSurface | null> = { asphalt: null, gravel: 'dirt', snow: 'snow', ice: 'ice' };
+const LOOSE_OF: Record<LabSurface, LooseSurface | null> = { asphalt: null, gravel: 'dirt', snow: 'snow', ice: 'ice', split: 'ice' };
 
 const padDef = (surface: LabSurface): TrackDefinition => {
   const loose = LOOSE_OF[surface];
@@ -95,7 +100,7 @@ const padDef = (surface: LabSurface): TrackDefinition => {
     flat: true,
     noPit: true,
     // 整条第一段直道（0..2400 m）铺同一种路面，两侧各 190 m 宽
-    looseZones: loose ? [{ cp: 0, at: 0, len: 2400, side: 0, surface: loose }] : undefined,
+    looseZones: loose ? [{ cp: 0, at: 0, len: 2400, side: surface === 'split' ? 1 : 0, surface: loose }] : undefined,
   };
 };
 
@@ -140,6 +145,7 @@ export class ThumbGtRunner implements LabRunner {
     this.world = { mode: 'live', config, trackDef: def, track, cars, race, env: createEnvironment(14), playerCarId: 0, time: 0, realTime: 0, paused: false, racingLine: null, teams: TEAMS, drivers: DRIVERS, teamById: TEAM_BY_ID, driverById: DRIVER_BY_ID };
     this.phys = (this.physics as unknown as Internals).cars[0];
     // 改参数回调：tune 是这辆车自己的一份（每个 runner 一个 VehiclePhysics，调校表不共用），assists 是它正在用的那份
+    if (opts.diff) this.physics.setDiffType(0, opts.diff[0], opts.diff[1]);
     if (opts.tune) opts.tune(this.phys.tune, this.phys.assists);
     void specOf;
   }
@@ -242,7 +248,7 @@ export class ThumbGtRunner implements LabRunner {
   }
 
   /** 额外读数（不在公共接口里）：挡位、转速、ABS/牵引力控制当前系数，供实验页显示。 */
-  extras(): { gear: number; rpm: number; absFactor: number[]; tcFactor: number; wheelSlipRatio: number[]; wheelSlipAngle: number[] } {
+  extras(): RunnerExtras {
     const st = this.state;
     return {
       gear: st.engine.gear,
@@ -251,6 +257,7 @@ export class ThumbGtRunner implements LabRunner {
       tcFactor: this.phys.tcFactor,
       wheelSlipRatio: st.wheels.map((w) => w.slipRatio),
       wheelSlipAngle: st.wheels.map((w) => w.slipAngle),
+      wheelSteer: st.wheels.map((w) => w.steerAngle),
     };
   }
 

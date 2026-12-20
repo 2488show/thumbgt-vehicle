@@ -64,6 +64,8 @@ export default defineConfig(({ mode }) => {
           target: 'es2022',
           sourcemap: false,
           chunkSizeWarningLimit: 4000,
+          // 实验台页（lab.html）是第二个入口，游戏入口（index.html）的产物不受影响
+          rollupOptions: { input: { main: fileURLToPath(new URL('./index.html', import.meta.url)), lab: fileURLToPath(new URL('./lab.html', import.meta.url)) } },
         },
   };
 });
