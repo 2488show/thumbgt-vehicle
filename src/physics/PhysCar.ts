@@ -4,7 +4,7 @@
  */
 import * as THREE from 'three';
 import type { Assists, CarState, DriverDef, SurfaceType, TeamDef } from '../core/types';
-import type { CarTune } from './tuning';
+import { MISC, type CarTune, type DiffType } from './tuning';
 
 export class PhysCar {
   readonly state: CarState;
@@ -55,6 +55,12 @@ export class PhysCar {
   readonly tyreFx = new Float64Array(4);
   readonly tyreFy = new Float64Array(4);
   readonly lockedPrev: [boolean, boolean, boolean, boolean] = [false, false, false, false];
+
+  /** 角速度阻尼（1/s），默认 MISC.angularDamping = 0.25；非物理，见 tuning.ts 的说明。每辆车单独可调。 */
+  angularDamping: number = MISC.angularDamping;
+  /** 前/后轴差速器类型（默认粘性限滑 = 现状）。tune 是同型号共用的，所以类型放在车上。 */
+  diffTypeF: DiffType = 'viscous';
+  diffTypeR: DiffType = 'viscous';
 
   /** Road-wheel steering angle after rate limiting (rad, + = left) and the current lock. */
   steer = 0;

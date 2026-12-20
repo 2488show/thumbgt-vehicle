@@ -24,7 +24,7 @@ import {
   tempFactor,
   wearFactor,
 } from './Tyres';
-import { MISC, type CarTune } from './tuning';
+import { MISC, type CarTune, type DiffType } from './tuning';
 import { PILOT, STORE, bodySlip, feelApply, feelBlend, feelFoot, feelLanding, feelPedals, feelPrepare, feelSteer } from './Feel';
 
 const _pedals = { throttle: 0, brake: 0, auto: false, hard: false };
@@ -225,7 +225,8 @@ export function prepareCar(car: PhysCar, ctx: SimContext, dt: number): void {
   }
   // 手感模型（拇指模式）：输入是想要的甩尾角，不是方向盘角度。
   const arcade = !!assists.arcade && !car.frozen && racing && !backing;
-  car.arcBlend = arcade ? feelBlend(speedAbs) : 0;
+  // 辅助强度 assist（默认 1）：把手感模型的接管程度限制在 [0, assist]；0 时手感模型整个不介入（纯轮胎）。
+  car.arcBlend = arcade ? Math.min(feelBlend(speedAbs), clamp01(assists.assist ?? 1)) : 0;
   let lock: number;
   let target: number;
   let rate = S.rate;
@@ -613,8 +614,12 @@ const computeDrive = (car: PhysCar, h: number): void => {
 
   const tF = tAxle * fd;
   const tR = tAxle * rd;
-  const tdF = T.diffLockF * (om[0] - om[1]);
-  const tdR = T.diffLockR * (om[2] - om[3]);
+  // 差速器类型：viscous = 现状（扭矩 ∝ 轮速差）；open = 左右扭矩相等；locked = 强耦合到左右同转速。
+  // 锁止的耦合系数取 0.45·Iw/h：显式积分下每子步把轮速差消掉约 90%，既几乎同转速又不会振荡（K ≥ Iw/h 会发散）。
+  const diffK = (type: DiffType, k: number, inertia: number): number =>
+    type === 'open' ? 0 : type === 'locked' ? (0.45 * inertia) / h : k;
+  const tdF = diffK(car.diffTypeF, T.diffLockF, T.TYRE.inertiaF) * (om[0] - om[1]);
+  const tdR = diffK(car.diffTypeR, T.diffLockR, T.TYRE.inertiaR) * (om[2] - om[3]);
   // (The handbrake opens the centre coupling, as a rally car's does, so locked rears do not drag the fronts.)
   const tc = car.handbrake > 0 ? 0 : T.centreLock * (0.5 * (om[0] + om[1]) - 0.5 * (om[2] + om[3]));
   car.driveTorque[0] = 0.5 * tF - tdF - 0.5 * tc;
@@ -996,7 +1001,7 @@ export function substepCar(car: PhysCar, h: number): void {
   _wl.x += _tl.x * invI.x * h;
   _wl.y += _tl.y * invI.y * h;
   _wl.z += _tl.z * invI.z * h;
-  w.copy(_wl).applyQuaternion(q).multiplyScalar(1 - 0.25 * h);
+  w.copy(_wl).applyQuaternion(q).multiplyScalar(1 - car.angularDamping * h);
   com.addScaledVector(v, h);
   const hx = w.x * h * 0.5;
   const hy = w.y * h * 0.5;
