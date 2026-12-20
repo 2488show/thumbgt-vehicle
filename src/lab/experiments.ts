@@ -7,6 +7,9 @@
  */
 import { ThumbGtRunner } from './thumbgtRunner';
 import { THUMB } from '../engine';
+import { createRapierCar } from './baseline/rapierCar';
+import { createEngineRunner } from './baseline/engineRunner';
+import E6_REPLAY from './data/e6-replay.json';
 import type { Assists } from '../core/types';
 import type { Log } from './sim';
 import type { LabInput, LabRunner } from './types';
@@ -91,6 +94,8 @@ export interface Experiment {
   showHash?: boolean;
   /** 占位实验：默认不进成片。 */
   pending?: boolean;
+  /** 结果卡上的公平性说明（小字）。 */
+  fairness?: string;
   /** 框内显示哪些介入指示：abs 防抱死在介入、tc 牵引力控制在介入、lock 有轮抱死、spin 有驱动轮空转。 */
   pills?: ('abs' | 'tc' | 'lock' | 'spin')[];
 }
@@ -131,7 +136,7 @@ const lonChart: Chart = { label: '纵向加速度', unit: 'g（+ 向前）', min
 const yawChart: Chart = { label: '横摆角速度', unit: '°/s（+ 向左）', min: -60, max: 60, f: (l, i) => deg(l.snaps[i].yawRate) };
 const betaChart: Chart = { label: '车身侧偏角', unit: '°', min: -40, max: 40, f: (l, i) => deg(l.snaps[i].sideslip) };
 
-const std = { camera: { height: 14, back: 11, look: 0.3 } };
+const std = { camera: { height: 14, back: 11, look: 0.12 } };
 const start = (speedKmh: number, x = 0, z = 100): Experiment['start'] => ({ pos: [x, 0, z], yaw: 0, speed: speedKmh / 3.6 });
 const car = '同一台车：疾风 20T（后驱，约 1250 kg）';
 const stepNote = '固定步长 1/120 s；两组在同一时刻读同一帧输入';
@@ -211,7 +216,7 @@ const E2: Experiment = {
       zb,
     };
   },
-  rulers: (a) => [{ kind: 'dist', x: -3.6, z0: num(E2measure(a).zb), len: 45, step: 5, label: 10, title: '刹车距离' }],
+  rulers: (a) => [{ kind: 'dist', x: -3.6, z0: num(E2measure(a).zb), len: 40, step: 5, label: 10, title: '刹车距离' }],
   marks: (l, m) => (num(m.stopStep) > 0 ? [{ step: num(m.stopStep), z: l.snaps[num(m.stopStep)].pos[2], text: `停车 ${fm(m.dist, 1)} m` }] : []),
   headline: '刹车距离与避让',
   pills: ['abs', 'lock'],
@@ -335,37 +340,48 @@ const E5: Experiment = {
 };
 
 /* ───────────── E6 对照业界常用做法 ───────────── */
-const PENDING_BASE = '待接入：Rapier 射线车基线（目前两边都是本引擎）';
+/** 引擎车被闭环驾驶员开出来的 1080 帧输入（全精度，见基线报告）：steer / throttle / brake / handbrake，每帧 1/120 s。 */
+const REPLAY = E6_REPLAY as LabInput[];
+const longestRun = (l: Log, t1: number, pred: (i: number) => boolean): number => {
+  let best = 0;
+  let cur = 0;
+  for (let i = 1; i <= Math.min(l.steps, Math.round(t1 / l.dt)); i++) {
+    cur = pred(i) ? cur + l.dt : 0;
+    best = Math.max(best, cur);
+  }
+  return best;
+};
 const E6: Experiment = {
   id: 'E6',
   title: '对照业界常用做法',
-  hypothesis: '业界常见的“射线悬挂 + 简化轮胎”车（Rapier 射线车，质量、功率、轮距与本引擎对齐），在同一段漂移输入下难以保持稳定的漂移角；本引擎的轮胎力模型可以。',
-  variable: '车辆模型：Rapier 射线车 → 本引擎（辅助 0）',
-  controls: [car + '（基线与之对齐质量、功率、轮距）', '同一段输入：80 km/h 驶入，0.5 s 起向左打方向 0.5，0.5–1.0 s 拉手刹，油门 0.7，2.5 s 起回正', '同一块场地：干沥青平地', stepNote],
-  readouts: '漂移角保持时间（|β| > 15°）、峰值侧偏角、出弯车速',
+  hypothesis: '业界常见的“射线悬挂 + 单一摩擦系数”的车（Rapier 射线车），同一段漂移输入下保持不了漂移角；本引擎的轮胎力模型靠载荷转移和轮胎滑移保持住了。',
+  variable: '车辆物理模型：Rapier 射线车 → 本引擎（辅助 0）；同一段输入回放，只换物理模型',
+  controls: ['同质量（1256 kg）、同惯量、同轮距、同扭矩曲线、同刹车力、同转向速率与满舵角', 'Rapier 车的摩擦系数按“稳态最大侧向 g 相同”校准（frictionSlip = 1.094）', '同一段输入：25 m/s（90 km/h）驶入，1 s 起入弯，拉手刹，5.5 s 松手；共 1080 帧，全精度原样回放', '同一块场地：干沥青平地；' + stepNote],
+  readouts: '漂移角保持时间（连续 |β| > 15°）、松手前最大侧偏角、松手时车速',
   field: '干沥青平地',
-  start: start(80),
-  duration: 5,
-  input: (s) => ({ steer: s < 0.5 ? 0 : s < 2.5 ? 0.5 : 0, throttle: s < 0.5 ? 0.3 : 0.7, brake: 0, handbrake: s >= 0.5 && s < 1 ? 1 : 0 }),
-  control: { label: 'Rapier 射线车', make: () => new ThumbGtRunner({ name: 'Rapier 射线车（占位）' }), pending: PENDING_BASE },
-  test: { label: '本引擎（辅助 0）', make: () => new ThumbGtRunner({ name: '本引擎' }) },
-  ...std,
+  start: { pos: [-100, 0, 300], yaw: 0, speed: 25 },
+  duration: 9,
+  input: (s) => REPLAY[Math.min(REPLAY.length - 1, Math.round(s / SIM_DT_E))],
+  control: { label: 'Rapier 射线车', make: () => createRapierCar({ name: 'Rapier 射线车' }) },
+  test: { label: '本引擎（辅助 0）', make: () => createEngineRunner({ name: '本引擎（辅助 0）' }) },
+  camera: { height: 16, back: 12.5, look: 0.1 },
   ggRange: 1.5,
-  charts: [speedChart, latChart, yawChart, { ...betaChart, min: -60, max: 60 }],
+  charts: [{ ...speedChart, max: 110 }, latChart, yawChart, { ...betaChart, min: -40, max: 40 }],
   rows: [
-    { key: 'hold', label: '漂移角保持时间（|β| > 15°）', unit: 's', digits: 2, better: 'higher' },
-    { key: 'peak', label: '峰值侧偏角', unit: '°', digits: 1 },
-    { key: 'vexit', label: '4.5 s 车速', unit: 'km/h', digits: 0 },
+    { key: 'hold', label: '漂移角保持时间（连续 |β| > 15°，松手前）', unit: 's', digits: 2, better: 'higher' },
+    { key: 'peak', label: '松手前最大侧偏角', unit: '°', digits: 1 },
+    { key: 'vrel', label: '松手时车速（5.5 s）', unit: 'km/h', digits: 0, better: 'higher' },
   ],
   measure: (l) => ({
-    hold: l.snaps.reduce((s, x) => s + (Math.abs(deg(x.sideslip)) > 15 ? l.dt : 0), 0),
-    peak: Math.max(...l.snaps.map((x) => Math.abs(deg(x.sideslip)))),
-    vexit: kmh(speedAt(l, 4.5)),
+    hold: longestRun(l, 5.5, (i) => Math.abs(deg(l.snaps[i].sideslip)) > 15),
+    peak: Math.max(...l.snaps.slice(0, Math.round(5.5 / l.dt) + 1).map((x) => Math.abs(deg(x.sideslip)))),
+    vrel: kmh(speedAt(l, 5.5)),
   }),
   headline: '漂移角保持',
-  pending: true,
-  conclude: (a, b) => `（占位）漂移角保持 ${fm(a.hold, 2)} s → ${fm(b.hold, 2)} s。基线车接入后重录。`,
+  fairness: '公平性：同质量、同惯量、同轮距、同扭矩曲线、同刹车力；Rapier 车的摩擦系数按“稳态最大侧向 g 相同”校准。输入由本引擎车被闭环驾驶员开出，原样回放，这一点偏向本引擎（基线报告有反向检查：Rapier 车自己的驾驶员重新开也只能稳住更窄的参数范围）。',
+  conclude: (a, b) => `同一段输入回放，只换物理模型：本引擎保持 15° 以上的漂移 ${fm(b.hold, 1)} s（最大 ${fm(b.peak, 0)}°），Rapier 射线车 ${fm(a.hold, 1)} s（最大 ${fm(a.peak, 0)}°，基本不漂）。`,
 };
+const SIM_DT_E = 1 / 120;
 
 /* ───────────── E7 确定性 ───────────── */
 const E7: Experiment = {
@@ -380,8 +396,8 @@ const E7: Experiment = {
   duration: 60,
   rate: 5,
   input: (s) => ({
-    steer: 0.09 * Math.sin(0.55 * s) + 0.05 * Math.sin(1.7 * s + 1),
-    throttle: 0.5 + 0.2 * Math.sin(0.3 * s),
+    steer: 0.045 * Math.cos(0.55 * s) + 0.025 * Math.cos(1.7 * s + 1),
+    throttle: 0.36 + 0.16 * Math.sin(0.3 * s),
     brake: Math.sin(0.17 * s + 2) > 0.9 ? 0.3 : 0,
   }),
   control: { label: '第一次运行', make: () => new ThumbGtRunner({ name: '第一次运行' }) },

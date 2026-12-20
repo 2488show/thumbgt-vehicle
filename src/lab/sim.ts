@@ -72,6 +72,13 @@ export const runGroup = async (exp: Experiment, group: GroupDef): Promise<Log> =
   const n = Math.round(exp.duration / SIM_DT);
   const log: Log = { group, dt: SIM_DT, snaps: [runner.snap()], inputs: [{ steer: 0, throttle: 0, brake: 0 }], extras: [runner.extras ? runner.extras() : null], hashes: [], steps: n, info: runner.info ? runner.info() : null };
   log.hashes.push(chainHash('', log.snaps[0]));
+  // 没有 extras 的车（Rapier 射线车）：用和它相同的转向模型（速率 2.6 rad/s、满舵 0.44 rad）从输入估计前轮转角，只用来画箭头方向
+  let est = 0;
+  const estExtras = (inp: LabInput): StepExtras => {
+    const want = inp.steer * 0.44;
+    est += Math.max(-2.6 * SIM_DT, Math.min(2.6 * SIM_DT, want - est));
+    return { gear: 0, rpm: 0, absFactor: [1, 1, 1, 1], tcFactor: 1, wheelSlipRatio: [0, 0, 0, 0], wheelSteer: [est, est, 0, 0] };
+  };
   for (let i = 1; i <= n; i++) {
     const t = (i - 1) * SIM_DT;
     const input = exp.input(t);
@@ -79,7 +86,7 @@ export const runGroup = async (exp: Experiment, group: GroupDef): Promise<Log> =
     const s = runner.snap();
     log.snaps.push(s);
     log.inputs.push(input);
-    log.extras.push(runner.extras ? runner.extras() : null);
+    log.extras.push(runner.extras ? runner.extras() : estExtras(input));
     log.hashes.push(chainHash(log.hashes[i - 1], s));
   }
   runner.dispose();

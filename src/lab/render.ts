@@ -146,7 +146,8 @@ const text = (ctx: Ctx, s: string, x: number, y: number, o: { px?: number; bold?
 const wrap = (ctx: Ctx, s: string, x: number, y: number, maxW: number, lineH: number, o: { px?: number; bold?: boolean; color?: string; mono?: boolean } = {}): number => {
   ctx.font = font(o.px ?? 28, o.bold, o.mono);
   let line = '';
-  for (const ch of s) {
+  // 数字、字母、小数点、单位连在一起不拆开（避免 “4.” / “0 s” 断行）
+  for (const ch of s.match(/(?:[A-Za-z0-9.,°%+−\-/_]+|[\s\S])[，。；：、）)”！？]*/gu) ?? []) {
     const t = line + ch;
     if (ctx.measureText(t).width > maxW && line) {
       text(ctx, line, x, y, o);
@@ -370,7 +371,9 @@ const drawCar = (ctx: Ctx, cam: Cam, s: CarSnap, steer: number[] | undefined, ti
   const boxes: { d: number; m: BoxModel }[] = [];
   const body: BoxModel = { c: at(0, 0.55, 0), ax: [lf, up, fx], hs: [0.875, 0.27, 2.15], color: '#d5dae0', top: tint };
   const cab: BoxModel = { c: at(0, 1.06, -0.25), ax: [lf, up, fx], hs: [0.74, 0.24, 1.0], color: '#eef0f3', top: '#f7f8fa', glass: true };
-  boxes.push({ d: 0, m: body }, { d: 0, m: cab });
+  const nose: BoxModel = { c: at(0, 0.45, 2.2), ax: [lf, up, fx], hs: [0.86, 0.14, 0.07], color: '#2b3038' };
+  const tail: BoxModel = { c: at(0, 0.62, -2.18), ax: [lf, up, fx], hs: [0.8, 0.09, 0.05], color: '#c0392b' };
+  boxes.push({ d: 0, m: body }, { d: 0, m: cab }, { d: 0, m: nose }, { d: 0, m: tail });
   for (let i = 0; i < 4; i++) {
     const w = s.wheels[i];
     const st = steer ? steer[i] : 0;
@@ -582,7 +585,8 @@ export const drawView = (ctx: Ctx, p: Prepared, g: 0 | 1, step: number): void =>
   const s = log.snaps[step];
   const ex = log.extras[step];
   const origin: V3 = [exp.start.pos[0], 0, exp.start.pos[2]];
-  const tgt: V3 = [s.pos[0] + s.vel[0] * exp.camera.look, 0, s.pos[2] + s.vel[2] * exp.camera.look];
+  // 相机目标：车身稍后一点（车在画面偏上，下方留给仪表），再加一点速度前瞻
+  const tgt: V3 = [s.pos[0] + s.vel[0] * exp.camera.look, 0, s.pos[2] - 4.5 + s.vel[2] * exp.camera.look];
   const cam = makeCam(tgt, exp.camera.height, exp.camera.back, box);
 
   ctx.save();
@@ -756,8 +760,7 @@ const drawChart = (ctx: Ctx, p: Prepared, ci: number, x: number, y: number, w: n
     for (let i = 0; i <= step; i += stride) (i ? ctx.lineTo(mapX(i), mapY(arr[i])) : ctx.moveTo(mapX(i), mapY(arr[i])));
     ctx.lineTo(mapX(step), mapY(arr[step]));
     ctx.strokeStyle = g === 0 ? COL_A : COL_B;
-    ctx.lineWidth = g === 0 ? 3.2 : 2.6;
-    ctx.setLineDash(g === 0 ? [] : [9, 5]);
+    ctx.lineWidth = g === 0 ? 5 : 2.4;
     ctx.lineJoin = 'round';
     ctx.stroke();
     ctx.setLineDash([]);
@@ -830,14 +833,14 @@ export const drawCover = (ctx: Ctx, exps: Experiment[]): void => {
   text(ctx, '拇指 GT 车辆引擎', 110, 270, { px: 112, bold: true });
   text(ctx, '实验报告', 110, 380, { px: 84, bold: true, color: GRAY });
   text(ctx, '轮胎物理 · 辅助驾驶 · 确定性：每一项都做成“只改一个变量”的对照实验', 110, 460, { px: 34 });
-  let y = 560;
+  let y = 530;
   for (const e of exps) {
     text(ctx, e.id, 110, y, { px: 34, bold: true, mono: true });
     text(ctx, e.title, 200, y, { px: 34, bold: true });
     text(ctx, e.headline, 560, y, { px: 30, color: GRAY });
-    y += 62;
+    y += 52;
   }
-  text(ctx, '左框对照组（蓝），右框实验组（橙）：同一台车、同一段输入、同一块场地，只差表头写的那一个参数。', 110, 940, { px: 28 });
+  text(ctx, '左框对照组（蓝），右框实验组（橙）：同一台车、同一段输入、同一块场地，只差表头写的那一个参数。', 110, 950, { px: 28 });
 };
 
 export const drawTitleCard = (ctx: Ctx, p: Prepared, idx: number, total: number): void => {
@@ -931,7 +934,7 @@ const drawMiniPath = (ctx: Ctx, p: Prepared, x: number, y: number, w: number, h:
     ctx.setLineDash([]);
   });
   ctx.restore();
-  text(ctx, `轨迹（俯视，车头朝上，比例 1 : ${Math.round(1000 / k / 1)} 像素/米 ${k.toFixed(1)}）`, x + 10, y + h - 10, { px: 13, color: GRAY });
+  text(ctx, `两组轨迹（俯视，北向朝上，等比例）`, x + 10, y + h - 10, { px: 14, color: GRAY });
 };
 
 export const drawResultCard = (ctx: Ctx, p: Prepared, idx: number, total: number): void => {
@@ -941,9 +944,10 @@ export const drawResultCard = (ctx: Ctx, p: Prepared, idx: number, total: number
   text(ctx, e.id, 110, 190, { px: 72, bold: true, mono: true });
   text(ctx, `${e.title} · 测量结果`, 280, 190, { px: 52, bold: true });
   const cols = { label: 110, a: 1090, b: 1330, d: 1560, r: 1790 };
+  const nRows = e.rows.length + (e.pairRows?.length ?? 0);
+  const pitch = nRows > 5 ? 56 : 68;
   let y = 270;
   text(ctx, '读数', cols.label, y, { px: 24, color: GRAY, bold: true });
-  text(ctx, `对照组 ${e.control.label}`.slice(0, 14), cols.a, y - 28, { px: 20, color: COL_A, bold: true, align: 'right' });
   text(ctx, '对照组', cols.a, y, { px: 24, color: COL_A, bold: true, align: 'right' });
   text(ctx, '实验组', cols.b, y, { px: 24, color: COL_B, bold: true, align: 'right' });
   text(ctx, '差值', cols.d, y, { px: 24, color: GRAY, bold: true, align: 'right' });
@@ -967,21 +971,26 @@ export const drawResultCard = (ctx: Ctx, p: Prepared, idx: number, total: number
       text(ctx, relStr(na, nb), cols.r, y, { px: 30, mono: true, align: 'right', color: GRAY });
     }
     ctx.fillStyle = 'rgba(40,50,60,0.14)';
-    ctx.fillRect(110, y + 36, W - 220, 1);
-    y += 68;
+    ctx.fillRect(110, y + pitch / 2 + 2, W - 220, 1);
+    y += pitch;
   }
   for (const r of e.pairRows ?? []) {
     text(ctx, r.label, cols.label, y, { px: 27 });
     text(ctx, `${fm(pair[r.key], r.key === 'maxdiff' ? 0 : 0)} ${r.unit}`, cols.b, y, { px: 34, mono: true, bold: true, align: 'right' });
-    y += 68;
+    y += pitch;
   }
   text(ctx, '粗体 = 该读数里相对更好的一组（按读数含义定义的方向）', 110, y - 8, { px: 18, color: GRAY });
-  const top = Math.max(y + 30, 640);
+  let top = Math.max(y + 24, 620);
+  if (e.fairness) {
+    top = Math.max(top, y + 150);
+    wrap(ctx, e.fairness, 110, y + 18, W - 220, 30, { px: 21, color: GRAY });
+  }
+  const avail = H - 100 - top;
   ctx.fillStyle = INK;
-  ctx.fillRect(110, top, 8, 250);
+  ctx.fillRect(110, top, 8, avail);
   text(ctx, '结论', 140, top + 34, { px: 26, color: GRAY, bold: true });
   wrap(ctx, e.conclude(ma, mb, pair), 140, top + 90, 1080, 52, { px: 38, bold: true });
-  drawMiniPath(ctx, p, 1300, top - 30, 510, 300);
+  drawMiniPath(ctx, p, 1300, top, 510, avail);
 };
 
 export const drawSummary = (ctx: Ctx, ps: Prepared[]): void => {

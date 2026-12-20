@@ -207,6 +207,8 @@ export class ThumbGtRunner implements LabRunner {
     const n = Math.max(1, Math.round(dt / PHYSICS_DT));
     for (let i = 0; i < n; i++) {
       this.physics.step(this.world, PHYSICS_DT);
+      // 平地试验不该触发“逆行/停住就被放回赛道”的规则（漂一圈就会触发），每步清零（与 baseline/engineRunner 相同）
+      this.phys.stuckTimer = 0;
       this.world.time += PHYSICS_DT;
       this.time += PHYSICS_DT;
     }
