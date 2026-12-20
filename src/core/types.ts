@@ -223,6 +223,12 @@ export interface Assists {
    * gearbox, suspension and body motion are still simulated; they are what the player sees and hears.
    */
   arcade?: boolean;
+  /**
+   * 辅助强度上限 0..1（默认 1 = 现状）。手感模型接管程度 arcBlend 被限制在 [0, assist] 之内：
+   * 0 = 侧向力完全由轮胎给，手感模型的附加力（feelLat/feelTau/compAccel/helpAx 等）全为 0；1 = 不限制。
+   * 只在 arcade 打开时有意义（不开 arcade 时 arcBlend 本来就是 0）。
+   */
+  assist?: number;
 }
 
 export interface SessionConfig {
